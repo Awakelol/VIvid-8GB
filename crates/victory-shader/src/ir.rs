@@ -913,7 +913,7 @@ pub(crate) fn without_early_outs(p: &Program) -> Option<Program> {
     Some(rename(blocks, p.wave64, p.vgprs))
 }
 
-/// (foxhound 454ffea) `VICTORY_SKIP_STALLS=1` (default off here; part of the translation, the
+/// `VICTORY_SKIP_STALLS=1` (default off here; part of the translation, the
 /// shader cache keys on it): [`without_skips`] keeps a skip whose region holds a loop that never
 /// ends once no lane is left in it (see `stalls` there).
 pub(crate) fn skip_stalls() -> bool {
@@ -1020,7 +1020,7 @@ pub(crate) fn without_skips(p: &Program, deep: bool) -> Option<Program> {
     // the inner mask operation's "no lane") turns for ever. The lowering's bound on a loop's
     // turns then ends the program before what follows the region. Such a skip stays: taken
     // wave-wide ([`crate::emit`]'s `widen`) it is the console's.
-    // (foxhound 454ffea; `VICTORY_SKIP_STALLS=1`, default off here.)
+    // (`VICTORY_SKIP_STALLS=1`, default off here.)
     // Seen in `water_shading:CS_TransmissionVolumetrics_Tiled` (the game, build 1.0.2.1, capture
     // water4, RTX 4070 SUPER): the skip at 0x2da8 around the loop at 0x2e60, which writes the
     // slices up to the tile's farthest and compares its counter behind the skip at 0x2e6c. A

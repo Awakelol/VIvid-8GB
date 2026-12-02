@@ -1,4 +1,4 @@
-//! (ours) KLBF Lab Bench BM-v1. On with `KLBF_BENCH=bm-v1` only; nothing
+//! Benchmark BM-v1. On with `KLBF_BENCH=bm-v1` only; nothing
 //! changes otherwise.
 //!
 //! The player loads the fixed save and touches nothing: the measurement starts at the first world
@@ -12,10 +12,10 @@
 //! the run ends. During the run the time (no figures) shows in the game window's title and in a
 //! small label at the window's top-left corner.
 //!
-//! Hooks into the rest of the layer, and how to add the module to another VIctory-derived tree:
+//! Hooks into the rest of the layer, and how to add the module to another source tree:
 //! `docs/klbf/ADD-THE-BENCH.md`.
 //!
-//! The card is shown the way Neptune's overlay shows its panel: a premultiplied [`Bitmap`] in a
+//! The card is shown as a premultiplied [`Bitmap`] in a
 //! click-through, topmost layered window (`UpdateLayeredWindow`), GDI as the glyph rasteriser.
 
 use std::collections::BTreeMap;
@@ -187,7 +187,7 @@ fn run() -> std::sync::MutexGuard<'static, Run> {
 
 // ---------------------------------------------------------------------------------------------
 // The tree: everything the module reads from the rest of the layer, here and nowhere else (plus
-// `crate::pixels`). A port to another VIctory-derived tree changes only these lines; a figure the
+// `crate::pixels`). A port to another source tree changes only these lines; a figure the
 // tree does not have may return 0 (docs/klbf/ADD-THE-BENCH.md).
 
 /// Shaders translated, pipelines made, draws run, draws asked for (run or dropped), so far.
@@ -1816,7 +1816,7 @@ fn exit_now() {
     }
 }
 
-/// Sets the layered window's picture and position in one go (as Neptune's overlay does).
+/// Sets the layered window's picture and position in one go.
 ///
 /// # Safety
 /// `window` is a live layered window of this thread.
@@ -2160,7 +2160,7 @@ const GEORGIA: Font = Font("Georgia", 400);
 const GEORGIA_BOLD: Font = Font("Georgia", 700);
 const UI: Font = Font("Segoe UI", 400);
 
-/// GDI as a glyph rasteriser only (as Neptune's overlay): `s` drawn white on black into a scratch
+/// GDI as a glyph rasteriser only: `s` drawn white on black into a scratch
 /// DIB; its grey level is the coverage. `extra`: pixels added after each character.
 fn text(font: Font, px: f32, extra: f32, s: &str) -> Mask {
     let t: Vec<u16> = s.encode_utf16().collect();

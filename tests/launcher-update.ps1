@@ -1,4 +1,4 @@
-# KLBF Lab: the launcher's updater, headless (no window, no network): a fake v26.11.1 build and a fake v26.11.2
+# the launcher's updater, headless (no window, no network): a fake v26.11.1 build and a fake v26.11.2
 # release (JSON + zip made by scripts\package-release.ps1). powershell -NoProfile -File tests\launcher-update.ps1
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot

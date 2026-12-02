@@ -1,5 +1,5 @@
-//! (KLBF Lab, 27/11) Keyboard and mouse as a gamepad: the stand-in pad takes its buttons, sticks and
-//! triggers from a keymap (`controls.json` in KLBF Lab's home), and the camera (right stick) from the
+//! Keyboard and mouse as a gamepad: the stand-in pad takes its buttons, sticks and
+//! triggers from a keymap (`controls.json` in the launcher's data folder), and the camera (right stick) from the
 //! mouse's raw movement. It is merged with every real pad, so both work at once.
 //!
 //! The mouse is the player's own until a click in the game picture takes it: the cursor is hidden and
@@ -121,7 +121,7 @@ const SCANS: [u32; 36] = [
 ];
 
 /// The input code of a keymap name; `vk_of_scan` is the active layout's key at a scan code.
-/// F8 to F11 are KLBF Lab's own keys, so they are not offered.
+/// F8 to F11 are reserved keys, so they are not offered.
 fn input(name: &str, vk_of_scan: &impl Fn(u32) -> u8) -> Option<u16> {
     let upper = name.to_ascii_uppercase();
     if let [c] = upper.as_bytes()
@@ -412,7 +412,7 @@ pub mod host {
 
     use super::{Keymap, Look, PadState, WHEEL_DOWN, WHEEL_UP};
 
-    /// KLBF Lab's home (`KLBF_HOME`, else `%USERPROFILE%\Saved Games\KLBF Lab`), as the launcher's.
+    /// The launcher data folder (`KLBF_HOME`, else `%USERPROFILE%\Saved Games\KLBF Lab`).
     pub fn path() -> Option<PathBuf> {
         let home = std::env::var_os("KLBF_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
             let user = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty())?;

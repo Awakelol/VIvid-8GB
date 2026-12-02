@@ -119,7 +119,7 @@ impl Reader<'_> {
 }
 
 impl Tables {
-    /// The tables VIctory ships with.
+    /// The bundled tables.
     pub fn builtin() -> Result<Tables, Error> {
         Tables::parse(include_bytes!("bcpack-tables.bin"))
     }
@@ -719,7 +719,6 @@ const ANCHOR3B: [u8; 64] = [
 
 /// The channel rotation of a BC7 block's control word. Only modes 4 and 5 carry a rotation field; in the other
 /// modes bits 3-4 belong to something else, and read as a rotation they swapped alpha with a colour channel.
-/// (Same fix as upstream VIctory #3111; found through ZigZagBoi1/ScarlettPort 01d5cf9, re-written here.)
 fn bc7_rotation(ctrl: u16) -> usize {
     if matches!(ctrl & 7, 4 | 5) { usize::from(ctrl >> 3 & 3) } else { 0 }
 }

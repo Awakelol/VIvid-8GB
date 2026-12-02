@@ -1,4 +1,4 @@
-# Ray tracing in this fork: what the title does and what has been built
+# Ray tracing implementation
 
 Status, 2026-11-25, midday: **with `VICTORY_BVH_BUILDER=1` rooms get their
 indirect light** (runs light-10, light-11, n19), for some 40 ms more of the
@@ -32,10 +32,10 @@ The title does not use a ray-tracing API:
 So mapping this onto the host's own ray tracing (DXR) is not practical: the
 layer would have to know the geometry behind structures the title never
 describes to it, and the traversal loops live in 64 of the title's own
-programs. This fork runs the title's builder and traversal as translated
+programs. The runner executes the title's builder and traversal as translated
 shaders and emulates the one instruction.
 
-## What this fork adds
+## Implementation
 
 1. **The builder programs translate** (all 52, with host pipelines on the RX
    7900 XTX; the title creates 53 such pipelines). They pass buffer addresses in a spilled parameter table
@@ -149,9 +149,7 @@ directional value; each pixel takes it between the points by depth, with its
 normal and a shade in creases. So level and tint follow the hour, the room and
 its lamps. What the program left counts up to four times the estimate.
 
-Where it can be put, and the crease shade, are beloooo's (VIctory-Belobug-AMD
-06031237, 4f45ab88, cd9f78ce); `VICTORY_AMBIENT=constant:<level>` is that
-fork's constant.
+Set `VICTORY_AMBIENT=constant:<level>` to use a uniform ambient level.
 
 | variable | does |
 |---|---|

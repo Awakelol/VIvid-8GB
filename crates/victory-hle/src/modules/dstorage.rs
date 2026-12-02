@@ -547,9 +547,9 @@ impl Drop for Queue {
 type QueueRef = *const Instance<Queue>;
 
 /// (2 Dec: default 1, oldest batch first: runDS1-8, the boat montage's worst streaming waits 864 ms -> 294-596 ms at no fps cost;
-/// =2 starved high-priority reads, faceless mannequins in runDS3; =0 the fox order as before.)
-/// (F10) `VICTORY_DSTORAGE_OLDEST_FIRST` (fox port: default 0 = the fox
-/// base's order until an A/B run; 1 our tree's default; 2: over priority
+/// =2 starved high-priority reads, faceless mannequins in runDS3; =0 legacy order as before.)
+/// (F10) `VICTORY_DSTORAGE_OLDEST_FIRST` (default 0 =
+/// legacy order until an A/B run; 1 our tree's default; 2: over priority
 /// classes too): workers take the reads of the oldest
 /// batch first. The title retires its batches strictly oldest first and
 /// blocks its frame thread when 16 are outstanding, so the oldest one
@@ -559,10 +559,10 @@ fn oldest_first() -> u8 {
     *MODE.get_or_init(|| std::env::var("VICTORY_DSTORAGE_OLDEST_FIRST").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1u8).min(2))
 }
 
-/// How many storage workers run at once (soldsawn 0bba762,
+/// How many storage workers run at once (
 /// `VICTORY_DSTORAGE_WORKERS=<n>` sets it outright, 1..=64;
 /// `VICTORY_DSTORAGE_WORKERS=physical`: the PC's PHYSICAL cores, not its
-/// logical processors, our tree's default; unset: the fox base's every
+/// logical processors, our tree's default; unset: every
 /// logical processor). The pool reads, inflates and
 /// unpacks in parallel; SMT twins add little and crowd the submitting
 /// thread and the copies. The author on an 8c/16t PC: copying back
@@ -723,9 +723,9 @@ fn scheduler() -> Option<&'static Scheduler> {
         .as_ref()?;
     STARTED.call_once(|| {
         let workers = worker_count();
-        // (foxhound 454ffea) `VICTORY_DSTORAGE_PRIORITY=<-2..2>`: the workers' thread priority
-        // (0 or unset: normal, as before; foxhound's default is -1). While a scene streams in,
-        // all of them unpack at once; foxhound measured the threads a frame waits for standing
+        // `VICTORY_DSTORAGE_PRIORITY=<-2..2>`: the workers' thread priority
+        // (0 or unset: normal). While a scene streams in,
+        // all of them unpack at once; measurements showed the threads a frame waits for standing
         // "woken, not running yet" for 9.5 ms of each frame's chain (a crowded cutscene, 16
         // workers of 10 ms a frame each). Below normal they take the processors no thread of
         // the frame wants; the process runs above normal, so they still come before other
@@ -979,7 +979,7 @@ impl Lanes {
     }
 
     /// [`Lanes::start`] with `VICTORY_DSTORAGE_OLDEST_FIRST` = `mode`: 0 the
-    /// lane of the class that has started the fewest bytes (the fox base);
+    /// lane of the class that has started the fewest bytes;
     /// 1 (default) the class as before, then the lane whose next read was
     /// submitted first (submission numbers are over all queues, a lane's
     /// reads in order, so that read belongs to the oldest batch not yet all
@@ -1690,7 +1690,7 @@ fn bcpack_tables() -> Result<&'static Tables, HRESULT> {
     }
 }
 
-/// The tables VIctory ships with.
+/// The bundled tables.
 #[cfg(not(test))]
 fn load_bcpack_tables() -> Result<Tables, String> {
     Tables::builtin().map_err(|e| format!("the built-in BCPack tables: {e}"))

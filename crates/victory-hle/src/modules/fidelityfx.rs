@@ -45,7 +45,7 @@ pub fn enabled() -> bool {
     path().is_some()
 }
 
-/// (KLBF Lab, 27/11) Before the title starts: the PC FSR DLL is loaded and an upscaler context made on
+/// Before the title starts: the PC FSR DLL is loaded and an upscaler context made on
 /// this PC's card. If either fails, FSR is turned off for the run (`VICTORY_FSR_DLL`, `KLBF_X_FSR` and
 /// frame generation's `KLBF_FRAMEGEN`) and the title uses its own upscaler (the caption then says
 /// "Title upscaler"), instead of a title that cannot upscale. Call it before anything reads them.
@@ -279,7 +279,7 @@ extern "system" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut u8, _a
             swap_device(&mut patches, node, 16, 24, device);
         }
         if ty == CREATE_UPSCALE && victory_gpu::framegen::on() {
-            // (KLBF Lab) Frame generation is made from the upscaler's flags (depth and motion
+            // Frame generation is made from the upscaler's flags (depth and motion
             // vector bits) and its largest render size.
             // SAFETY: `ffxCreateContextDescUpscale`: flags at +16, maxRenderSize at +20.
             let (flags, max_render) = unsafe {
@@ -372,8 +372,8 @@ extern "system" fn ffxConfigure(context: *mut *mut c_void, desc: *mut u8) -> u32
 
 /// (27/11) `ffxQueryDescUpscaleGetJitterPhaseCount` is answered here, from its render and display
 /// widths (words at +16 and +20, the answer's pointer at +24), with AMD's formula: the title divides
-/// by it (+0x28f03e8), and the PC DLL's answer came back 0 at a render scale of 0.5 (avatarmanz
-/// run res-6; the same `0xc0000094` in justlovett0's Series X runs on Marvisak/VIctory#1793).
+/// by it (+0x28f03e8), and the PC DLL's answer came back 0 at a render scale of 0.5.
+/// Series X runs also hit `0xc0000094`.
 extern "system" fn ffxQuery(context: *mut *mut c_void, desc: *mut u8) -> u32 {
     // SAFETY: a description: its type first.
     if !desc.is_null() && unsafe { desc.cast::<u64>().read_unaligned() } == QUERY_JITTER_PHASE_COUNT {
@@ -413,7 +413,6 @@ fn jitter_phase_count(render: u32, display: u32) -> i32 {
 /// compute shaders) went to PIXEL_SHADER_RESOURCE | COPY_SOURCE, a declared UNORDERED_ACCESS
 /// to NON_PIXEL_SHADER_RESOURCE, and AMD's DLL recorded its barriers from states the textures
 /// were not in (Series S path). `KLBF_VE_FFX_STATES_OLD=1`: the older layout, as before.
-/// Based on Bl4Ck0uuT's Neptune-VE 2026-11-26c.
 fn d3d12_state(ffx: u32) -> u32 {
     static OLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let old = *OLD.get_or_init(|| std::env::var_os("KLBF_VE_FFX_STATES_OLD").is_some_and(|v| v == "1"));
@@ -497,7 +496,7 @@ extern "system" fn ffxDispatch(context: *mut *mut c_void, desc: *mut u8) -> u32 
             }
             code = (api.dispatch)(context, desc);
             if code == OK && ty == DISPATCH_UPSCALE {
-                // (KLBF Lab, 27/11) Its render and upscaled sizes (`ffxDispatchDescUpscale`'s words 4..8
+                // Its render and upscaled sizes (`ffxDispatchDescUpscale`'s words 4..8
                 // from +360), for the bench card and the window's caption.
                 let word = |i: usize| desc.add(360 + 4 * i).cast::<u32>().read_unaligned();
                 victory_gpu::klbf_bench::note_upscale([word(4), word(5)], [word(6), word(7)]);
@@ -518,10 +517,10 @@ extern "system" fn ffxDispatch(context: *mut *mut c_void, desc: *mut u8) -> u32 
     code
 }
 
-/// (KLBF Lab, `KLBF_FRAMEGEN=1`) The frame generation prepare, on the upscale's host list right
+/// (`KLBF_FRAMEGEN=1`) The frame generation prepare, on the upscale's host list right
 /// after it: the depth and motion vectors it read (already the host textures, in the states the
 /// upscale was told and leaves them in), its jitter, motion vector scale, render size, frame time,
-/// reset and camera (`ffxDispatchDescUpscale`'s words from +360). After gleaf-6's.
+/// reset and camera (`ffxDispatchDescUpscale`'s words from +360).
 ///
 /// # Safety
 /// `desc` is the upscale description just dispatched, its resources patched to the host's.
@@ -567,7 +566,7 @@ pub(crate) fn module() -> HleModule {
 mod tests {
     use super::*;
 
-    /// (KLBF Lab) A PC FSR DLL that cannot load turns FSR and frame generation off for the run: the
+    /// A PC FSR DLL that cannot load turns FSR and frame generation off for the run: the
     /// title keeps its own upscaler.
     #[test]
     fn fsr_that_cannot_start_falls_back_to_the_titles_upscaler() {

@@ -1,4 +1,4 @@
-//! (KLBF Lab, 27/11) The title's own hang watchdog, turned off at load (`KLBF_TITLE_WATCHDOG=1`
+//! The title's own hang watchdog, turned off at load (`KLBF_TITLE_WATCHDOG=1`
 //! keeps it).
 //!
 //! What the title does (image offsets): +0x2215a20 starts a thread on +0x2215a60 that wakes once a

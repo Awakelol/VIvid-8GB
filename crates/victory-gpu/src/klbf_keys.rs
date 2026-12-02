@@ -1,5 +1,5 @@
-//! (27/11) KLBF Lab's in-game keys and menu, one press each while the game window has the focus: F10
-//! closes the game for the launcher's settings (exit code 10, play.ps1 opens KLBF Lab Settings, Play
+//! (27/11) In-game keys and menu, one press each while the game window has the focus: F10
+//! closes the game for the launcher's settings (exit code 10, play.ps1 opens the launcher settings, Play
 //! starts it again), F11 restarts it with the same settings (11), F8 saves a screenshot of the game
 //! image (`klbf_bench::save_screenshot`), F7 pauses frame generation and starts it again
 //! (`framegen::toggle`, only while it runs). With our launcher (`KLBF_LAUNCHER`) the caption says them at

@@ -193,13 +193,13 @@ fn host_blend(blend: &D3D12_BLEND_DESC, targets: &D3D12_RT_FORMAT_ARRAY) -> D3D1
     host
 }
 
-/// (fxceless a35c557) The formats of what a draw draws into, as the host has them: the
+/// The formats of what a draw draws into, as the host has them: the
 /// eight render targets (0 where there is none), then depth (0 for none).
 pub(crate) type TargetFormats = [u32; 9];
 
-/// (fxceless a35c557) Whether a draw into views of the formats `bound` cannot go to the
+/// Whether a draw into views of the formats `bound` cannot go to the
 /// host with a pipeline that declares `declared`: a render target slot for which the
-/// pipeline declares a format AND a view of another format is bound (fxceless run 289, a
+/// pipeline declares a format AND a view of another format is bound (in run 289, a
 /// full-screen zoom and blur: R10G10B10A2_UNORM declared, R11G11B10_FLOAT bound; on the
 /// host an invalid draw). Only that case: an empty slot, a view in a slot the pipeline
 /// declares nothing for, and the depth view do not count.
@@ -221,7 +221,7 @@ pub(crate) fn formats_for(declared: &TargetFormats, bound: &TargetFormats) -> Ta
 }
 
 impl GraphicsState {
-    /// (fxceless a35c557) The formats the state declares ([`TargetFormats`]): nothing past
+    /// The formats the state declares ([`TargetFormats`]): nothing past
     /// its count of render targets.
     pub(crate) fn formats(&self) -> TargetFormats {
         let mut formats = [0; 9];
@@ -233,7 +233,7 @@ impl GraphicsState {
         formats
     }
 
-    /// (fxceless a35c557) The same state for a draw into views of the formats `bound`
+    /// The same state for a draw into views of the formats `bound`
     /// (what [`formats_for`] gives): those render target formats, everything else the
     /// title's. Blending for integer targets is decided again when the pipeline is made
     /// ([`GraphicsState::host_blend`]). Its [`GraphicsState::describe`] differs (the
@@ -274,7 +274,7 @@ impl GraphicsState {
 impl GraphicsState {
     /// Whether the draws are a pass over the screen: no vertex input, no
     /// depth or stencil, a target. Such passes fill tables once; their shaders
-    /// are few. (After Belobug/VIctory-Belobug-AMD 18e57db8.)
+    /// are few.
     pub(crate) fn screen_pass(&self) -> bool {
         self.inputs.is_empty()
             && (self.depth_format == DXGI_FORMAT_UNKNOWN
@@ -365,7 +365,7 @@ impl GraphicsState {
         }
     }
 
-    /// Blending off for integer render targets (fxceless#501): D3D12 refuses
+    /// Blending off for integer render targets: D3D12 refuses
     /// pipelines that blend integer targets with `E_INVALIDARG`.
     pub(crate) fn integer_targets_unblended(&mut self) {
         let integer = |f: DXGI_FORMAT| {
@@ -1249,7 +1249,7 @@ mod tests {
     use super::*;
 
  
-    /// (fxceless a35c557) A draw needs another host pipeline only for a bound view whose
+    /// A draw needs another host pipeline only for a bound view whose
     /// format its pipeline does not name for that slot.
     #[test]
     fn bound_formats_are_compared_slot_by_slot() {

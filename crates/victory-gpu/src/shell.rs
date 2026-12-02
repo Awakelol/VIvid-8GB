@@ -121,7 +121,7 @@ pub fn display_name() -> Option<&'static str> {
     NAME.get_or_init(|| display_name_in(manifest()?)).as_deref()
 }
 
-/// The window's caption (ours, PastiiJay/klbf-lab's form): `KLBF Lab · F FPS · M ms` over the
+/// The window's caption: `KLBF Lab · F FPS · M ms` over the
 /// last interval (`fps` 0: no frame was presented in it, `–` ms). No game name on screen. (27/11) Single
 /// spaces: `klbf_bench::caption` adds the bench's figures after it.
 pub fn caption(fps: f64) -> String {
@@ -208,7 +208,7 @@ static ICONS: Mutex<Vec<(usize, [usize; 2])>> = Mutex::new(Vec::new());
 /// of its own: decoding them takes a few milliseconds and is nothing the
 /// window or presenting waits for. Whatever fails, the window keeps the
 /// icon it has and one line says why.
-/// (KLBF Lab, 27/11) The game and KLBF Lab Settings (the launcher sets the same id) group under one
+/// The game and the launcher settings (the launcher sets the same id) group under one
 /// taskbar button, shown with our flask (the windows' icon).
 pub fn set_app_id() {
     use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
@@ -274,7 +274,7 @@ fn no_icons(hwnd: HWND) {
         });
 }
 
-/// (ours) KLBF Lab's colours on the window's frame (Windows 11 DWM): violet border, near-black
+/// (ours) the game's colours on the window's frame (Windows 11 DWM): violet border, near-black
 /// caption, white caption text. Windows 10 has no such attributes and refuses, silently.
 /// On a thread of its own, as the icons: the window's thread is the title's. Off by default since
 /// VIvid 1/12 (the user: Windows' own white title bar, no violet outline); `KLBF_WINDOW_COLORS=1` turns them on.
@@ -302,7 +302,7 @@ fn colorref(rgb: u32) -> u32 {
     (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF)
 }
 
-/// (ours) The KLBF Lab icon of the executable (resource 1, `apps/victory/build.rs`) as the
+/// The of the executable (resource 1, `apps/victory/build.rs`) as the
 /// window's small and big icons; false when the executable has none (the game's logos then).
 fn our_icons(hwnd: usize) -> bool {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;

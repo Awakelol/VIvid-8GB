@@ -6,8 +6,8 @@
 //! reads by address has no more (`victory_shader`'s `Lower::memory`): memory
 //! from the process heap lies above 2^40 and was read at another address, as
 //! zeros. So this memory is taken in blocks of 64 KiB out of arenas in
-//! [4 GiB, 2^37), as upstream VIctory 0f637570 and 6d021fe3 place it (there
-//! an allocation of its own each). An arena is a title buffer to the host
+//! [4 GiB, 2^37), as in the earlier layout (there each block was
+//! allocated separately). An arena is a title buffer to the host
 //! copies ([`crate::shadow`]) and lives as long as the process: the directory
 //! of memory by address ([`crate::memory`]) keeps the copy it found at an
 //! address for good, so the same addresses must stay the same copy.
@@ -57,12 +57,12 @@ fn gap(taken: &[bool], n: usize) -> Option<usize> {
 const MEM_WRITE_WATCH: u32 = 0x20_0000;
 const MEM_TOP_DOWN: u32 = 0x10_0000;
 
-/// (CGBJ main, `VICTORY_KEEP_ROOM=1`, default off) Bytes of [4 GiB, 2^37) [`reserve`] keeps for
+/// (`VICTORY_KEEP_ROOM=1`, default off) Bytes of [4 GiB, 2^37) [`reserve`] keeps for
 /// itself from the moment the host GPU is made ([`keep_room`]), at the top of the range.
 ///
 /// Memory that shaders reach by address (the directory of title memory by address, its pages, the
 /// lists' uploads) must lie below 2^37. NVIDIA's NGX (DLSS) reserves some 104 GiB when it starts
-/// and took that range in CGBJ's runs: every request was refused and every program that reads by
+/// and took that range in test runs: every request was refused and every program that reads by
 /// address read nothing. 4 GiB holds the directory, the most pages it hands out (3 GiB) and the
 /// lists' uploads; past it a request is a fresh allocation, as before. (Memory by address is in use
 /// with the ray-tracing structure builder.)

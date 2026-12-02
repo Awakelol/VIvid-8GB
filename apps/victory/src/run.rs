@@ -83,7 +83,7 @@ pub fn run(
 
     if execute {
         check_cpu_features()?;
-        // (KLBF Lab) AMD FSR tried on this PC first; the built-in upscaler if it cannot start.
+        // AMD FSR tried on this PC first; the built-in upscaler if it cannot start.
         #[cfg(windows)]
         victory_hle::modules::fidelityfx::check_at_start();
         #[cfg(windows)]
@@ -214,7 +214,7 @@ pub fn run(
         // SAFETY: the image stays mapped, and nothing of it has run yet.
         unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };
         // The title's output size and render scale on Series X (KLBF_X_OUTPUT, KLBF_X_RENDER_SCALE;
-        // off without them), from avatarmanz/VIctory-7900XTX.
+        // off without them).
         // SAFETY: the image stays mapped and nothing of it has run yet.
         unsafe { victory_loader::resolution::apply_asked(image.base(), size) };
         // The title's own hang watchdog off (KLBF_TITLE_WATCHDOG=1 keeps it): a 30 s stall of its main
@@ -247,7 +247,7 @@ pub fn run(
         return Ok(());
     }
     victory_loader::report_crashes();
-    // (KLBF Lab, 27/11) Beside the run logs when our launcher names their folder (KLBF_LOG_DIR).
+    // Beside the run logs when our launcher names their folder (KLBF_LOG_DIR).
     victory_loader::log_crashes_to(crashes_log(std::env::var_os("KLBF_LOG_DIR"), &temp));
     victory_hle::runtime::use_console_timers();
     #[cfg(feature = "diagnostics")]
@@ -263,7 +263,7 @@ pub fn run(
     victory_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
-    // (Fox port A) The title-code hooks of `VICTORY_READBACK_SET`,
+    // The title-code hooks of `VICTORY_READBACK_SET`,
     // `VICTORY_READBACK_LOCKS`, `VICTORY_STREAM_METER`, `VICTORY_CHUNK_METER`,
     // `VICTORY_CHUNK_COUNT` (all off unless asked for).
     // SAFETY: the mapped title image, none of whose code has run yet.
@@ -585,7 +585,7 @@ mod tests {
     }
 }
 
-/// (KLBF Lab, 27/11) Where the crash log goes: the run logs' folder our launcher names (`KLBF_LOG_DIR`,
+/// Where the crash log goes: the run logs' folder our launcher names (`KLBF_LOG_DIR`,
 /// "Report a bug" points there), else beside the title's temporary files as before.
 #[cfg(any(windows, test))]
 fn crashes_log(log_dir: Option<std::ffi::OsString>, temp: &Path) -> std::path::PathBuf {

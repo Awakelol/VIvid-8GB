@@ -134,7 +134,7 @@ pub(crate) fn signature(elements: &[SigElement], input: bool) -> Vec<u8> {
 /// front face, or an input read at its vertices, that float written (outputs) or not read
 /// (inputs).
 pub(crate) fn one_mode_per_register(elements: &mut [SigElement], read: bool) {
-    // (portB: soldsawn's, `VICTORY_ONE_MODE_PER_REGISTER=1`; cool_fox keeps each mode)
+    // With `VICTORY_ONE_MODE_PER_REGISTER` off, each mode is kept.
     if !super::base_switch("VICTORY_ONE_MODE_PER_REGISTER") {
         return;
     }

@@ -107,7 +107,7 @@ const BACK: u64 = 256 << 10;
 /// Pages taken from the faults, of one frame and in all, at most: a ray in a
 /// structure that is not right goes anywhere, and 2,048 a frame took all the
 /// pages there are in the first seconds (run light-4).
-/// `VICTORY_FAULTS` and `VICTORY_FAULTS_ALL` say otherwise ([`fault_caps`], CGBJ main).
+/// `VICTORY_FAULTS` and `VICTORY_FAULTS_ALL` say otherwise ([`fault_caps`]).
 const FAULTS: usize = 128;
 const FAULTS_ALL: usize = 2048;
 /// The most those switches can ask for. Of one frame: half of [`SPARE`], so a builder list
@@ -127,7 +127,7 @@ fn cap(value: Option<&str>, default: usize, most: usize) -> usize {
 
 /// Pages taken from the faults, of one frame and in all, at most (`VICTORY_FAULTS`, 1 to 512, and
 /// `VICTORY_FAULTS_ALL`, 1 to 16384; [`FAULTS`] and [`FAULTS_ALL`] unless they say otherwise).
-/// With the title's ray tracing CGBJ found the 2,048 taken two minutes in, and the rays' programs
+/// With the title's ray tracing all 2,048 were taken two minutes in, and the rays' programs
 /// then touched about a thousand pages a frame that had no copy (their run raytrace9).
 fn fault_caps() -> (usize, usize) {
     static CAPS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
@@ -141,9 +141,9 @@ fn fault_caps() -> (usize, usize) {
     })
 }
 
-/// (CGBJ main, `VICTORY_MEMORY_RETRY=1`, default off: tried at every draw that needs it, as
+/// (`VICTORY_MEMORY_RETRY=1`, default off: tried at every draw that needs it, as
 /// before) Frames between tries to make [`Memory`] after one failed: each failed try reserved 16
-/// MiB below 2^37 afresh, which filled the range (CGBJ run E18).
+/// MiB below 2^37 afresh, which filled the range (run E18).
 const TRY_AGAIN: u64 = 300;
 
 /// The frame from which [`Memory::new`] is tried again (0: at once).

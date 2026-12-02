@@ -1403,7 +1403,7 @@ fn mip_drop_base_with(desc: &ResourceDesc, drop: u32, min_size: u64) -> u32 {
 }
 
 /// The first level a placed texture's view shows: of views of one 2D
-/// texture (the others show whole textures). After victory-amd 4436f8f1.
+/// texture (the others show whole textures).
 pub(crate) fn first_mip(view: &[u32]) -> u32 {
     const TEXTURE_2D_VIEW: u32 = 4;
     match *view {
@@ -2503,7 +2503,7 @@ fn sweep_idle(trim: Option<([u64; 4], u64)>) -> (u64, u64) {
             crate::host::retire(made);
         }
     }
-    // (Fox port C, `VICTORY_UNMAP_EXACT`) Copies under memory the title
+    // (`VICTORY_UNMAP_EXACT`) Copies under memory the title
     // really unmapped go first, whatever the room rule says.
     if trim.is_none() {
         let_go_unmapped();
@@ -2959,8 +2959,8 @@ pub(crate) fn rule_census() -> (u64, u64, [u64; 4]) {
 #[cfg(windows)]
 pub(crate) static ROOM_LET_GO: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
-/// (Fox port C, vram-plan #1's raw stop; `VICTORY_VRAM_RAW_PCT`, unset = off =
-/// cool_fox) The room rule goes by the net use (the system's count less the
+/// (`VICTORY_VRAM_RAW_PCT`, unset means off)
+/// The room rule goes by the net use (the system's count less the
 /// free space of our texture blocks); the system goes by the raw count, and
 /// past the budget it moves card memory into the PC's (run-103: raw 16.3 GB
 /// of a 14.9 GB budget at 13.0 GB net, 6.2 GB of the PC's memory shared with
@@ -2994,14 +2994,14 @@ fn raw_guard(budget: u64, raw: u64) -> Option<(u64, u64)> {
 #[cfg(windows)]
 static RAW_GUARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// (Fox port C, from victory-dev; `VICTORY_UNMAP_EXACT=1`; default 0 =
-/// cool_fox's behaviour, copies go by the room rule alone; A/B candidate) Whether a host
+/// (`VICTORY_UNMAP_EXACT=1`; default 0 =
+/// copies go by the room rule alone; A/B candidate) Whether a host
 /// copy of a placed texture the title fills goes at the next sweep once the
 /// title really unmapped its memory: the runtime tells of each unmapping
 /// (`crate::title_memory_unmapping`, [`note_unmapped_exact`]) and the sweep
 /// lets a copy go when no page of it is mapped now ([`mapped_now`]) and
 /// nothing holds it (no list, no slot; a held one is looked at again at the
-/// next sweep). This is the game's own release signal: cool_fox kept every
+/// next sweep). This is the game's own release signal: the earlier behavior kept every
 /// copy for ten minutes under 88 % of the card (`vram_keep`, tuned on 24 GB),
 /// so streamed-out textures held the card until the room rule ran; ours let
 /// go 33,846 (8.8 GB) this way in run-98.
@@ -3241,7 +3241,7 @@ mod exact_tests {
     }
 }
 
-/// (Fox port C, from victory-dev) Once every five seconds, from the sweep:
+/// Once every five seconds, from the sweep:
 /// one line of what the layer holds and gave back, in our tree's wording
 /// (scripts read "card N MB in use (N MB counting free heap space) of N MB",
 /// "texture copies alive N MB", "made again N MB (N MB in the last 5 s)",
@@ -3793,8 +3793,8 @@ fn host_texture(
     };
     // A texture the title fills, whose every subresource is uploaded before
     // anything reads it: cut from a block (what the piece held before shows
-    // in no texel). Not one asked for without memory (levels on demand, `crate::tiles`;
-    // ScarlettPort 1deb0be): a texture from a block is a committed one, which cannot be
+    // in no texel). Not one asked for without memory (levels on demand, `crate::tiles`):
+    // a texture from a block is a committed one, which cannot be
     // given levels, so every such texture was dropped and made whole again.
     if !reserved
         && fills(desc)
@@ -4420,7 +4420,7 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
         return None;
     }
     map.insert((address, *desc), out as usize);
-    // (Fox port C2, F11) A description seen at another address: a level change moved it.
+    // (F11) A description seen at another address: a level change moved it.
     #[cfg(feature = "diagnostics")]
     crate::texdetail::texture_made(address, desc);
     crate::texture::placed_in_host_written(address, desc);
@@ -5922,7 +5922,7 @@ float4 lit() : SV_Target { return 1.0; }
     }
 }
 
-/// (KLBF Lab, FSR port) Whether `this` is a live title texture of ours.
+/// Whether `this` is a live title texture of ours.
 #[cfg(windows)]
 pub(crate) fn is_texture(this: This) -> bool {
     textures().contains(&(this as usize))

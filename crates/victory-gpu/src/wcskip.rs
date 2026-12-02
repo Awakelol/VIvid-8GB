@@ -5,9 +5,8 @@
 //! card's copy. Buffers under `VICTORY_SKIP_WC_MIN_KB` (1024 by default) are still fetched:
 //! skipping the small ones left rooms dark and frames black.
 //!
-//! Port of fxceless/victory-fork#868 by Chipsraine (reservation fix by iGoldenNinja), with the
-//! 1 MiB gate from Proudnoob4's fxceless/victory-fork#1268, as in PastiiJay/klbf-lab
-//! 0b779d5 + 6488e18 (here without the census lines and the compare skip).
+//! Includes the reservation fix and a 1 MiB gate.
+//! The census lines and compare skip are omitted.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;

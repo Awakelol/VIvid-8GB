@@ -1,4 +1,4 @@
-# KLBF Lab: the run logs, "Report a bug" and the preparation's steps, headless (no window, no game).
+# The run logs, "Report a bug" and the preparation's steps, headless (no window, no game).
 # powershell -NoProfile -File tests\launcher-logs.ps1
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -11,7 +11,7 @@ function Check([string]$What, [bool]$Ok) { if ($Ok) { "ok    $What" } else { "FA
 
 try {
     # (27/11, hotfix) A PC where Add-Type cannot compile (antivirus, restricted PC): the screens, the centre and
-    # the settings window still work (an empty screen list crashed the window on Load)
+    # The settings window still work (an empty screen list crashed the window on Load)
     function Add-Type([string[]]$AssemblyName, [string]$TypeDefinition, [string]$MemberDefinition, [string]$Name, [string]$Namespace) {
         if (-not $AssemblyName) { throw 'compiler blocked (test)' }
         foreach ($n in $AssemblyName) { $null = [Reflection.Assembly]::LoadWithPartialName($n) }

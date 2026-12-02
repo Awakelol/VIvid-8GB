@@ -535,7 +535,7 @@ fn system_memory() -> (u64, u64) {
 /// Every how many memory lines (one each 5 s) the address space is walked
 /// for the memory map line ([`log_memory_map`]): `VICTORY_MEMORY_MAP=<n>`,
 /// 6 if unset (every 30 s, as before), `0` leaves the walk out. (This module
-/// is in diagnostics builds only.) (C3, from another-victory-fork fb28d49:
+/// is in diagnostics builds only.) (
 /// the walk asks Windows about every region, ~250,000 of them in a street
 /// (0.9 s), and its questions hold the process's memory map: other threads'
 /// write-watch askings and the title's faults wait meanwhile, 11-17 ms.)

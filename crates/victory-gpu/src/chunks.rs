@@ -90,7 +90,7 @@ pub fn take() -> [u64; 6] {
     [0, 1, 2, 3, 4, 5].map(|i| COUNTS[i].swap(0, Ordering::Relaxed))
 }
 
-/// (Fox port C2, F21; `VICTORY_CHUNK_FINAL=1`, default off = cool_fox) Bytes of
+/// (F21, `VICTORY_CHUNK_FINAL=1`, default off) Bytes of
 /// the arena's chunk segment are final from the close of the list that used
 /// them (0x1424749d0 retires the chunk with the list's fence token) until the
 /// title reuses the chunk, which it does only after that token passed and

@@ -155,7 +155,7 @@ static SPARE: Mutex<Vec<Memory>> = Mutex::new(Vec::new());
 /// At most this much is kept (of the card's memory, with [`on_card`]).
 ///
 /// (Fox F, memory audit item 2) `VICTORY_SEND_SPARE_MB=<n>`: at most n MiB
-/// kept (unset: 768 MiB, 256 with [`on_card`], as cool_fox; sized for a big
+/// kept (unset: 768 MiB, 256 with [`on_card`]; sized for a big
 /// PC). A/B candidate on a 32 GB PC: 128 (a submission sends 73-93 MB a frame
 /// at most, run card-3: what is kept covers one; a bigger send makes its
 /// buffer anew, an upload buffer of 8-128 MiB).

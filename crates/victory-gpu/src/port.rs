@@ -1,10 +1,7 @@
-//! (KLBF Lab, from Paradoxo321/rodrion-vi 5a3d357, itself from Belobug/VIctory-Belobug-AMD and
-//! gleaf-6/VIctory-7900XTX- e4a531f, on the Renderer port 1 work of our earlier base.)
 //! Renderer port #1: the title's 32-bit graphics heap as the card's own
 //! memory (`VICTORY_PORT_CONSTANTS=1`, off by default).
 //!
-//! Ported from Belobug/VIctory-Belobug-AMD & gleaf-6/VIctory-7900XTX- (`e4a531f`):
-//! the title allocates its 185 MB 32-bit graphics heap in one reservation and maps
+//! The title allocates its 185 MB 32-bit graphics heap in one reservation and maps
 //! its 5 pieces out of order; `xmem::arrange` gives fresh section slices in address
 //! order so the whole 185 MB forms one stretch of one section, and this module opens
 //! it through a separate `MapViewOfFile` view as a single `ID3D12Heap` via

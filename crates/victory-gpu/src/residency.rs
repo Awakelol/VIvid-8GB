@@ -153,13 +153,13 @@ pub(crate) fn critical_commit() -> bool {
     now < RETRY_UPLOAD_AT.load(Ordering::Relaxed) || sample_commit(now) < 1536 * MIB
 }
 
-/// (Fox port C) Which host-RAM caps the texture pass picked by index takes
-/// (`VICTORY_TEXTURE_RAM_CAPS`, default 1 = cool_fox's behaviour, all
+/// Which host-RAM caps the texture pass picked by index takes
+/// (`VICTORY_TEXTURE_RAM_CAPS`, default 1 = all
 /// caps; A/B candidate): 0 only the critical clause
 /// (commit under 1.5 GiB or an out-of-memory return in the last 500 ms:
-/// 16 MiB a frame); 1 also the soft ones of cool_fox (64 MiB a frame under
+/// 16 MiB a frame); 1 also the soft caps (64 MiB a frame under
 /// pressure or on a <= 32 GiB PC with >= 1 GiB of staging alive, and the
-/// 128 MiB base on a <= 32 GiB PC, as in cool_fox). On our PC (32 GB, run-100) pressure
+/// 128 MiB base on a <= 32 GiB PC). On our PC (32 GB, run-100) pressure
 /// was on for most of the run from 2.9 GB free physical memory alone, and
 /// the soft caps cut the pass to a third of ours (192 MiB): textures came
 /// later ("due" 58,726 against 29,900). The critical clause alone still

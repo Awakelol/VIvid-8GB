@@ -12,9 +12,8 @@
 //! the container as `CreateGraphicsPipelineState` and
 //! `CreateComputePipelineState` would.
 //!
-//! Ported from LukeFarch's branch of Codec's repo (5611a2f, 93d2aa3,
-//! 34fffb3), where it was found by decoding the methods' descriptions, as
-//! CGBJ main carries it. Here only the compute method (0x218), behind
+//! The method was found by decoding the method descriptions.
+//! Only the compute method (0x218), behind
 //! `VICTORY_PRECOMPILED=1`.
 
 use std::collections::HashMap;

@@ -112,10 +112,10 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     }
 }
 
-/// (Fox port C) The most empty blocks of staging buffers kept while the PC
+/// The most empty blocks of staging buffers kept while the PC
 /// has room (`VICTORY_STAGING_SPARE_BLOCKS`; unset: as many as texture
-/// blocks, [`SPARE_KEPT`] = 4 GiB of the PC's memory below 85 % of the card,
-/// cool_fox's behaviour). Staging blocks are the PC's own memory, not the
+/// blocks, [`SPARE_KEPT`] = 4 GiB of the PC's memory below 85 % of the card).
+/// Staging blocks are the PC's own memory, not the
 /// card's, so the device-loss guard of [`crate::host::keep_freed`] is about
 /// texture blocks; run-101 held 2,560 MB of staging blocks at 37 GB private
 /// on a 32 GB PC. A/B candidate: 8 (`STAGING_KEPT`, 512 MiB).
@@ -137,8 +137,8 @@ fn spares(memory: Option<[u64; 4]>, keep: bool) -> usize {
 const REST: u64 = 2500;
 
 /// (Fox F, memory audit item 1) Milliseconds until a piece of a staging block
-/// given back is used again (`VICTORY_STAGING_REST_MS`; unset: [`REST`], as
-/// cool_fox). A staging piece comes back only when the last host list that
+/// given back is used again (`VICTORY_STAGING_REST_MS`; unset: [`REST`]).
+/// A staging piece comes back only when the last host list that
 /// recorded its copy is reset, and a list is reset only after every
 /// submission of it has run ([`crate::list`], `host::HostList::reset`): the
 /// card is done reading it then, so the rest is a second guard only. At
@@ -161,7 +161,7 @@ fn staging_rest() -> u64 {
 /// (Fox F, memory audit item 1) `VICTORY_STAGING_PACK=1`: a staging piece goes
 /// into the fullest block it fits (as `VICTORY_HEAP_PACK` for textures), and
 /// at most [`STAGING_PACKED_KEPT`] empty staging blocks stay, so blocks
-/// empty and go. Default off = cool_fox: first block with room, up to
+/// empty and go. Default off: first block with room, up to
 /// [`STAGING_KEPT`] empty blocks.
 fn staging_pack() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1056,7 +1056,7 @@ struct Reclaim {
     texture: usize,
 }
 
-/// (Fox port C, from victory-dev; `VICTORY_HEAP_PACK`; default off = cool_fox:
+/// (`VICTORY_HEAP_PACK`; default off:
 /// first block with room, lowest place) Texture blocks are packed so that sparse
 /// ones empty and go back (fragmentation: run-103 held 16.3 GB of the card "counting
 /// free heap space" for 13.0 GB in use, on a 14.9 GB budget):
@@ -1077,7 +1077,7 @@ pub(crate) fn heap_pack() -> (bool, bool) {
 }
 
 /// (Fox F, holes design step 2; `VICTORY_POOL_CLASSES=1`, default off =
-/// cool_fox: one first-fit pool) Texture blocks by size class, best fit, and a
+/// one first-fit pool) Texture blocks by size class, best fit, and a
 /// cap on making new blocks by the card's raw use, so that holes are taken
 /// again instead of new blocks made (run-121: 2.0-2.9 GB free inside blocks
 /// that hold something; raw over budget by that much):

@@ -10,8 +10,8 @@ from the same played cache's `pipelines` folder:
 
 Place the files beside this README in the launcher's distribution staging
 folder, under `assets/pipeline-book/`. The default launcher cache is
-`%USERPROFILE%\Saved Games\KLBF Lab\cache`, unless overridden with `-Cache`.
-The runner uses the configured Victory cache. To seed an empty book from a
+the launcher's cache folder under Saved Games, unless overridden with `-Cache`.
+The runner uses the configured cache. To seed an empty book from a
 different launcher, set `VICTORY_BOOK_SEED` to the folder containing the files.
 
 Keep the recorded files out of Git. They contain game-derived data and are

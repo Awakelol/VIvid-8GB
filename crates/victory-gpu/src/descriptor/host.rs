@@ -114,8 +114,7 @@ impl Made {
 
 /// Each host heap's identity, handed out in order: a range of dynamic slots
 /// is given back to the heap that took it, and a heap made later at the same
-/// address is not that heap ([`HostHeap::release`]; after fxceless/victory-fork
-/// #1324 by cccw).
+/// address is not that heap ([`HostHeap::release`]).
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct HostHeap {
@@ -914,9 +913,8 @@ pub(crate) fn remapped(at: usize, len: usize) {
     ranges.push((start, end));
 }
 
-/// Ranges of memory, those that touch made one (DexNom/VIctory 921d8d3b:
-/// several threads map and write, some 5,000 ranges a frame, the same
-/// textures' over and over, and each was looked up).
+/// Merge overlapping or adjacent memory ranges. Several threads can map and
+/// write about 5,000 ranges per frame, repeatedly looking up the same textures.
 fn join(ranges: &mut Vec<(u64, u64)>) {
     ranges.sort_unstable();
     ranges.dedup_by(|next, last| {
@@ -1068,7 +1066,7 @@ pub(crate) fn queue_lock_line(frames: f64) {
     );
 }
 
-/// (Fox T, port of foxhound 2ad55e6) Which title slots the texture queue holds,
+/// Which title slots the texture queue holds,
 /// readable without its lock: per slot the write number of its entry (0:
 /// none). Changed only by the queue itself, under its lock; read without it
 /// (`VICTORY_QUEUE_MARKS=1`) by the places that would change nothing if they
@@ -1103,7 +1101,7 @@ impl QueueMarks {
 /// `VICTORY_QUEUE_MARKS=1` (default off): the texture queue's marks
 /// ([`QueueMarks`]) spare its lock where a note would change nothing, and
 /// the due slots are ordered after the lock is let go
-/// ([`TextureQueue::due_and_census`], foxhound 2de963d).
+/// ([`TextureQueue::due_and_census`]).
 fn queue_marks() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_QUEUE_MARKS").is_some_and(|v| v == "1"))
@@ -1216,7 +1214,7 @@ impl TextureQueue {
         due.order(max)
     }
 
-    /// (`VICTORY_QUEUE_MARKS`, foxhound 2de963d) [`TextureQueue::due`]'s
+    /// (`VICTORY_QUEUE_MARKS`) [`TextureQueue::due`]'s
     /// slots, not in order yet, and [`TextureQueue::census`], in one look:
     /// what the lock is held for; the order is made after it is let go.
     fn due_and_census(&self, frame: u64) -> (Due, [u64; 5]) {
@@ -1445,7 +1443,7 @@ pub(crate) fn is_texture_view(view: &View) -> bool {
     }
 }
 
-/// (kemerd-rt PR #24, from fxceless PR 1266 by lichenlang89, dd5e8c9e) `VICTORY_RAW_VIEW_CLAMP=1`
+/// `VICTORY_RAW_VIEW_CLAMP=1`
 /// (default off here): a raw buffer view made in a dynamic slot ([`HostHeap::raw_at`],
 /// [`HostHeap::raw_uav_at`]) stays inside its host buffer: a range past the buffer's end is
 /// shortened to the whole dwords that fit, and a start not on 16 bytes, or with no whole dword left,
@@ -1537,9 +1535,9 @@ fn raw_view_range(
     range
 }
 
-/// (CGBJ main) `VICTORY_SPANS_QUICK=1` (default off): a slot's write of no placed texture view
+/// `VICTORY_SPANS_QUICK=1` (default off): a slot's write of no placed texture view
 /// leaves the heap's placed spans (and their lock) alone when the slot was never noted there
-/// ([`HostHeap::spanned`]): forgetting a slot that is not there does nothing. CGBJ (heapsync-ab3):
+/// ([`HostHeap::spanned`]): forgetting a slot that is not there does nothing. In the heapsync-ab3 run:
 /// 13,300 of 13,500 such writes a frame left it alone; making views 1.7 ms a frame against 2.4.
 fn spans_quick() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1978,7 +1976,7 @@ fn dynamic_slots(count: u32, null: u32) -> u32 {
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(DYNAMIC << 2)
     });
-    // (Fox port C2, from victory-dev; F19 `VICTORY_CHUNK_COUNT=N`, unset = fox)
+    // (F19 `VICTORY_CHUNK_COUNT=N`, unset uses the default)
     // The title's view heap spans its chunk segment: 8,192 slots per 256 KiB
     // chunk (32 chunks = 2^18). With more chunks asked for and no
     // `VICTORY_DYNAMIC_SLOTS`, the dynamic slots scale with them (on a capped
@@ -5453,7 +5451,7 @@ fn from_base(desc: &mut D3D12_SHADER_RESOURCE_VIEW_DESC, base: u32) {
 /// since the start: the slot kept showing the old view.
 pub(crate) static KEPT_VIEWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// (fxceless #927 via trustno1 77e13a9) The unsigned integer format with the layout of a
+/// The unsigned integer format with the layout of a
 /// 16-bit float or signed integer format (one, two or four channels), if `format` is one.
 pub(crate) fn half_format(format: u32) -> Option<u32> {
     match format {
@@ -5467,7 +5465,7 @@ pub(crate) fn half_format(format: u32) -> Option<u32> {
     }
 }
 
-/// (fxceless #927) `view` as a shader is shown it where it moves a buffer's 16-bit channels
+/// `view` as a shader is shown it where it moves a buffer's 16-bit channels
 /// as unsigned integers (`victory_shader::emit::HostShader::half_views`): a buffer view in a
 /// 16-bit float or signed format, in the unsigned format of the same layout, through which
 /// every 16-bit pattern is read and stored as it is. `None` for every other view: the
@@ -5495,7 +5493,7 @@ pub(crate) fn half_view(view: &View) -> Option<View> {
     }
 }
 
-/// (fxceless #927) The format of `view`, a buffer view through which a shader moves 16-bit
+/// The format of `view`, a buffer view through which a shader moves 16-bit
 /// channels as unsigned integers, if those integers are not what the console gives (wider,
 /// normalised or signed 8-bit channels, which the console converts). `None` for the formats
 /// the integers serve exactly, and for anything not a buffer view.
@@ -6080,7 +6078,7 @@ mod tests {
         }
     }
 
-    /// (Fox T, `VICTORY_QUEUE_MARKS`, port of foxhound 2ad55e6/2de963d) The
+    /// `VICTORY_QUEUE_MARKS`: The
     /// queue's marks say which slots it holds, by the write of each entry; the
     /// slots due taken with the census and ordered after are the same.
     #[test]
@@ -6125,7 +6123,7 @@ mod tests {
         assert!(plain.take_out(40));
     }
 
-    /// (fxceless #927) The unsigned twin of a 16-bit float or signed format has its layout,
+    /// The unsigned twin of a 16-bit float or signed format has its layout,
     /// and only buffer views in such a format are shown as another view.
     #[test]
     fn only_16_bit_float_and_signed_buffer_views_get_an_unsigned_twin() {

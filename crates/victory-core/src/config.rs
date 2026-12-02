@@ -146,7 +146,7 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// (KLBF Lab, 27/11) `%USERPROFILE%/Saved Games/KLBF Lab/<name>`, as the launcher's (elsewhere the XDG or
+/// `%USERPROFILE%/Saved Games/KLBF Lab/<name>`, as the launcher's (elsewhere the XDG or
 /// home cache's `victory`). Not AppData: a process started from a packaged (MSIX) app sees its own private
 /// copy of AppData, and the saves of the same player split in two folders (27/11).
 /// `KLBF_HOME/<name>` first, as play.ps1's `Get-KlbfHome`. ponytail: `USERPROFILE\Saved Games`, not the

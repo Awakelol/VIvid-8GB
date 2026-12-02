@@ -293,7 +293,7 @@ impl Drop for SyncedHeaps {
 /// to `Create*View` are already mirrored by [`mirror`]; raw CPU copies leave
 /// only write-watch pages to reveal which slots changed.
 ///
-/// Upstream VIctory 86a5ed6 does the same and counts 1,300 to 14,400 such
+/// Earlier measurements counted 1,300 to 14,400 such
 /// slots a frame in the world of the title this fork works on, against a
 /// few hundred views made by calls; without it those host slots stayed
 /// null, or went on showing what they showed before.
@@ -861,7 +861,7 @@ struct Views {
     /// Entries of views that no resource releases (constant buffer views
     /// and views of placed memory that did not fit a record), oldest first,
     /// with the generation each was made at: past [`ownerless_cap`] the
-    /// oldest is freed (trustno1 89fd936).
+    /// oldest is freed.
     ownerless: std::collections::VecDeque<(u32, u32)>,
 }
 
@@ -881,13 +881,13 @@ static VIEWS: std::sync::RwLock<Views> = std::sync::RwLock::new(Views {
 
 /// How many table entries of views without a resource are kept
 /// ([`Views::ownerless`]). Once the shapes of placed views are full (4,194,304
-/// after half an hour of play on trustno1's runs), every placed view becomes
+/// after half an hour of play in a test run), every placed view becomes
 /// such an entry, some 15,000 a second: kept for the run they took 16.7 GB
 /// after 70 minutes. A descriptor names the view it was written with for a
 /// frame or a few, so the oldest of a million are long out of use; one
 /// naming a freed entry reads as stale (no view), as one naming a released
 /// resource's view does. `VICTORY_OWNERLESS_VIEWS=<n>` keeps `n` (their
-/// default 1048576); unset or 0 keeps all, as before. From trustno1 89fd936.
+/// default 1048576); unset or 0 keeps all, as before.
 fn ownerless_cap() -> usize {
     static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *CAP.get_or_init(|| {
@@ -900,7 +900,7 @@ fn ownerless_cap() -> usize {
 
 /// `VICTORY_PLACED_PAD_IGNORE=1`: placed views leave out the padding words
 /// of the resource description (1 and 13) and the view words their kind does
-/// not use (trustno1 4eead67, 144aca0), so the same view written with other
+/// not use, so the same view written with other
 /// garbage there is one shape, not a new one each time. Off by default (on
 /// in tests).
 fn placed_pad_ignore() -> bool {
@@ -1459,7 +1459,7 @@ fn placed_view_of(
 
 /// Copy only the fields of a placed resource description. Padding (words 1
 /// and 13 of the 56 bytes) can differ between two views of the same texture
-/// and the caller may leave it unwritten (trustno1 4eead67).
+/// and the caller may leave it unwritten.
 fn placed_resource_words(desc: *const [u32; 14]) -> Option<[u32; 14]> {
     let src = words(desc)?;
     let mut fields = [0; 14];
@@ -1470,7 +1470,7 @@ fn placed_resource_words(desc: *const [u32; 14]) -> Option<[u32; 14]> {
 }
 
 /// The words of a placed view's description with those its kind does not
-/// use set to zero (trustno1 144aca0). The first ten words are the PC's view
+/// use set to zero. The first ten words are the PC's view
 /// description: for a shader resource view, the format, the dimension, the
 /// component mapping, a word of padding (the union that follows starts on 8
 /// bytes) and the union's six words; for an unordered access view, the
@@ -1906,7 +1906,7 @@ mod tests {
         assert_ne!(constant_words(0x1000, 1 << 14), constant_words(0x1000, 64));
     }
 
-    /// (trustno1 4eead67) Placed views alike but for the resource
+    /// Placed views alike but for the resource
     /// description's padding words are one record.
     #[test]
     fn placed_views_share_resources_across_description_padding() {
@@ -1934,7 +1934,7 @@ mod tests {
         }
     }
 
-    /// (trustno1 144aca0) Two placed views alike but for the words their
+    /// Two placed views alike but for the words their
     /// kind does not use are one record; a used word still tells them apart.
     #[test]
     fn placed_views_ignore_unused_view_words() {
@@ -1970,7 +1970,7 @@ mod tests {
         assert_eq!(view(handle), Some(View::Placed(false, resource, tex)));
     }
 
-    /// (trustno1 89fd936) Entries of views no resource releases stay under
+    /// Entries of views no resource releases stay under
     /// their cap: the oldest go stale, the newest still name their views,
     /// entries are reused, and views of resources are never dropped.
     #[test]

@@ -1,4 +1,4 @@
-//! (Neptune) Pixel maths with no OS calls: the overlay's canvas (premultiplied RGBA), compositing
+//! Pixel maths with no OS calls: the overlay's canvas (premultiplied RGBA), compositing
 //! it onto a screenshot, PNG row filters, and hardware-name shortening.
 
 /// A premultiplied RGBA bitmap, top-down.

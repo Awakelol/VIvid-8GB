@@ -477,7 +477,7 @@ pub struct HostShader {
     pub root_uavs: Vec<u8>,
     /// Heap descriptors that can be selected from root state at bind time.
     pub root_indexed_views: Vec<crate::resource::RootIndexedView>,
-    /// (fxceless #927 via trustno1 77e13a9) Table descriptors (root parameter, dword
+    /// Table descriptors (root parameter, dword
     /// offset in the table) through which the shader moves sixteen bits a channel as
     /// they are: a d16 typed access, or a format load of whole dwords whose every use
     /// reads one half as a half float (the head program's reads of the face network's
@@ -717,12 +717,12 @@ pub fn emit(
         s.wave = form;
         s
     });
-    // (portB: the retry of a program that translated, soldsawn's, `VICTORY_WHOLE_SECTIONS=1`)
+    // (portB: the retry of a program that translated, `VICTORY_WHOLE_SECTIONS=1`)
     if r.is_ok() && (!permutes_outside_sections(p) || !base_switch("VICTORY_WHOLE_SECTIONS")) {
         return r;
     }
-    // (A lane mask parked in lanes another scalar shares: cool_fox's own split lives of a
-    // parked lane (`ir::unspill`) stand for soldsawn's `with_shared_slots` retry, not ported.)
+    // (A lane mask parked in lanes another scalar shares: the existing split lives of a
+    // parked lane (`ir::unspill`) stand for `with_shared_slots` retry, not ported.)
     // A whole-wave section that a jump splits (two reductions a branch chooses between that
     // share their end): once more with each such section in one block
     // ([`ir::whole_sections`]), where the simulation follows it. The original's result if that
@@ -808,29 +808,29 @@ fn emit_any(
     r.map(|(shader, _)| shader)
 }
 
-/// (portB) Switches of soldsawn-base changes that alter what cool_fox emits for programs it
-/// already translated; off (cool_fox's output) unless set to 1.
-/// Unit tests run with these on: the tests ported with them check soldsawn's forms.
+/// (portB) Switches of optional changes that alter what the translator emits for programs it
+/// already translated; off (the default output) unless set to 1.
+/// Unit tests run with these on: the tests ported with them check the optional forms.
 pub(crate) fn base_switch(name: &'static str) -> bool {
     cfg!(test) || std::env::var_os(name).is_some_and(|v| v == "1")
 }
 
 /// (portB) `VICTORY_WAVE_PAIRS_FIRST=1`: the paired form before an approximate form and before
-/// cool_fox's wave-wide default (soldsawn's order); unset: cool_fox's forms win where they
+/// the wave-wide default; unset: the default forms win where they
 /// translate, and the paired form only takes what nothing else did.
 fn pairs_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| base_switch("VICTORY_WAVE_PAIRS_FIRST"))
 }
 
-/// (cool_fox 8cc31ab, D1 T3) `VICTORY_WAVE64_REFUSE` (default 1; =0: a 64-lane result is
+/// (D1 T3) `VICTORY_WAVE64_REFUSE` (default 1; =0: a 64-lane result is
 /// handed over, as before).
 fn wave64_refuse() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE64_REFUSE").is_none_or(|v| v != "0"))
 }
 
-/// (portB) Programs the paired form took where cool_fox's wave-wide default (two archived
+/// (portB) Programs the paired form took where the wave-wide default (two archived
 /// kernels, driver active-lane loops) would have widened them.
 pub static PAIRED_BEFORE_WIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -861,8 +861,8 @@ fn emit_forms(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<(HostShader, Option<u32>), ShaderError> {
-    // (POPS: cool_fox's own rasterizer-ordered views and `pops_collision` stand for
-    // soldsawn's `ir::without_pops_wait`, not ported.)
+    // (POPS: the existing rasterizer-ordered views and `pops_collision` stand for
+    // `ir::without_pops_wait`, not ported.)
     // (what an earlier program's lowering on this thread left behind)
     lower::take_needs();
     let wave64_on_32 = native.stage == HwStage::Cs && native.wave64 && lower::host_max_wave() == 32;
@@ -1041,12 +1041,12 @@ fn emit_forms(
                 // those places taken as the console takes them, by the whole wave at once
                 // ([`widen`]), at two group barriers per such branch.
                 if wide_on || driver_loop {
-                    // (portB) cool_fox turns this barrier form on by itself for two archived
+                    // (portB) the translator turns this barrier form on by itself for two archived
                     // kernels and the driver's active-lane loops; with
                     // `VICTORY_WAVE_PAIRS_FIRST=1` the paired form (exact, no barriers inside
                     // loops) is tried first for them and the wave-wide form stays their
                     // fallback. Unset (default) or an explicit `VICTORY_WAVE_WIDE=1`:
-                    // cool_fox's order.
+                    // the default order.
                     if wide_option.is_none() && pairs_on() && pairs_first() {
                         let again = paired(c, native, p, io, res);
                         report("paired lanes, before cool_fox's wave-wide default", &again);
@@ -1184,8 +1184,8 @@ fn emit_forms(
         }
         other => other,
     };
-    // (cool_fox 8cc31ab; `VICTORY_WAVE64_REFUSE=0`: handed over as a 64-lane shader, which
-    // the driver then refuses, as victory-dev before D1)
+    // (`VICTORY_WAVE64_REFUSE=0`: handed over as a 64-lane shader, which
+    // the driver then refuses)
     let supported = |(shader, wave): (HostShader, Option<u32>)| {
         if wave == Some(64) && lower::host_max_wave() == 32 && wave64_refuse() {
             Err(ShaderError::Unsupported {
@@ -1414,8 +1414,8 @@ fn paired(
     lower::with_paired_lanes(|| emit_program(c, native, p, &st, io, res))
 }
 
-/// [`emit_program_plain`]; with `VICTORY_LOOPS_WAVE` ([`lower::loops_wave`], foxhound
-/// 454ffea), a program that comes out depending on the host's waves is translated once more
+/// [`emit_program_plain`]; with `VICTORY_LOOPS_WAVE` ([`lower::loops_wave`]),
+/// a program that comes out depending on the host's waves is translated once more
 /// with the per-lane branches that close or leave its loops taken by each host wave together
 /// ([`structure::structure_wide_host`]), and that translation is the one given if it needs no
 /// wider waves. (The paired form takes every per-lane branch wave-wide already: no loop
@@ -1502,7 +1502,6 @@ fn emit_program_plain(
             _ => 0,
         };
     }
-    // (DexNom/VIctory 5f4c3df4.)
     if native.stage == HwStage::Vs
         && let Some(psv) = c.part(FourCC::PSV0)
     {
@@ -1739,7 +1738,7 @@ mod tests {
     use super::lower::LOOP_LIMIT;
     use super::parse_loop_limit;
 
-    /// (PastiiJay/klbf-lab #113, Adiker) `VICTORY_HALF_VIEWS` is in the shader cache key, so =0
+    /// `VICTORY_HALF_VIEWS` is in the shader cache key, so =0
     /// and the default never share a cached shader.
     #[test]
     fn half_view_setting_is_part_of_the_shader_cache_fingerprint() {

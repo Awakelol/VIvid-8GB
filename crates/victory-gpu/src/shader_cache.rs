@@ -275,7 +275,7 @@ fn encode(s: &HostShader) -> Vec<u8> {
             word(&mut out, value);
         }
     }
-    // (fxceless #927, portB) The table places the shader moves halves through.
+    // The table places the shader moves halves through.
     word(&mut out, s.half_views.len() as u32);
     for &(slot, dword) in &s.half_views {
         word(&mut out, u32::from(slot));

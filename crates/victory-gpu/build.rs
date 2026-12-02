@@ -57,7 +57,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-env=VICTORY_TRANSLATOR={}", hash.finalize().to_hex());
-    // KLBF Lab Bench card (PastiiJay/klbf-lab): owner/repo from the origin (credentials never
+    // Benchmark card: owner/repo from the origin (credentials never
     // kept), else a name declared with KLBF_PROJECT_NAME. Without git (a `git archive` build),
     // KLBF_GIT_SHA / KLBF_GIT_REMOTE give the commit and the origin.
     let git = |args: &[&str]| {

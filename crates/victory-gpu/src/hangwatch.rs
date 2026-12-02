@@ -142,7 +142,7 @@ pub fn set_stacks(dump: fn()) {
 }
 
 /// The layer's state for the report (locks held, flights): set by the
-/// code that knows it (the host's, once ported to the fox base); "-" else.
+/// code that knows it (the host's, when registered); "-" else.
 static STATE: OnceLock<fn() -> String> = OnceLock::new();
 
 /// Registers [`STATE`] (once).
@@ -177,7 +177,7 @@ pub(crate) fn start() {
     }
 }
 
-/// Progress: frames begun, draws run on the host (the fox base counts no
+/// Progress: frames begun, draws run on the host (the counter excludes
 /// presents of its own outside the host).
 #[cfg(windows)]
 fn progress() -> (u64, u64) {

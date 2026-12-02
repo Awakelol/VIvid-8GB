@@ -315,7 +315,7 @@ pub extern "system" fn XApuEnqueueCommand(
                 None => result.error = INVALID_STREAM,
             }
             if opus_result() {
-                // As scarlettport's independent implementation: output ready, more input wanted; the pitch asked.
+                // Output ready, more input wanted; the pitch asked.
                 result.state = 1 | 2;
                 result.pitch = target;
                 RESULT_SET.fetch_add(1, Relaxed);

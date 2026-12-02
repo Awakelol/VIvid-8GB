@@ -485,7 +485,7 @@ fn does_of(written: &[(usize, usize)], runs: &[&HostList]) -> (Vec<Does>, Vec<(u
                 },
                 // Host work runs on the CPU at submission: it cannot be done on the card, so with
                 // `VICTORY_HOST_READ_WAIT=1` what it reads of flights' writes stops the plan
-                // (VIctoryUnified card_steps.rs:452; off, `asked: false` as before, and
+                // (off, `asked: false` as before, and
                 // `expand_rects` may read vertices still being written).
                 &Step::Host(_, (from, to)) if from < to => Does::Read {
                     from,
@@ -677,7 +677,6 @@ pub(super) struct Taken {
     copied: Vec<(Arc<Shadow>, usize, usize)>,
 }
 
-/// after readmet3xt-lab/foxhound 1af17abf3
 type Slot = (usize, u32, u64, u32);
 
 pub(super) struct Slots {

@@ -570,7 +570,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         return;
     }
     let _site = crate::hangwatch::at(&"title call: ExecuteCommandLists (queue::execute)");
-    // (Fox port C) The title's submit calls, for the frame log.
+    // The title's submit calls, for the frame log.
     #[cfg(windows)]
     struct Timed(std::time::Instant);
     #[cfg(windows)]
@@ -916,7 +916,7 @@ extern "system" fn present(
 ) -> HRESULT {
     #[cfg(not(windows))]
     let _ = this;
-    // (Fox port C) The title's present call, for the frame log.
+    // The title's present call, for the frame log.
     struct Presenting(std::time::Instant);
     impl Drop for Presenting {
         fn drop(&mut self) {
@@ -1113,9 +1113,8 @@ fn show_planes(
     let _ = (shown, what.resource);
 }
 
-/// KLBF Lab Bench: hands each present to the bench, with its world frame (0 on menus and
-/// loading screens, 1 on the first frame with 500 draws or more, then +1 per present; PR #78 by
-/// Vladimir-Human in PastiiJay/klbf-lab).
+/// Hands each present to the bench, with its world frame (0 on menus and
+/// loading screens, 1 on the first frame with 500 draws or more, then +1 per present).
 #[cfg(windows)]
 fn klbf_bench_present(black: bool) {
     use std::sync::atomic::{AtomicU64, Ordering};

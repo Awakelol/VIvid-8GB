@@ -1,4 +1,4 @@
-//! (KLBF Lab) Our launcher's settings built into the executable, for launchers that start it bare
+//! Our launcher's settings built into the executable, for launchers that start it bare
 //! (`victory.exe run <game> --execute`: community launchers). They then get what
 //! `play.ps1` gives, not the base's defaults.
 //!
@@ -29,7 +29,7 @@ const SET: &[(&str, &str)] = &[
     ("VICTORY_LATE_WAIT_LISTS", "1024"),
     ("VICTORY_CARD_FILLS_BATCH", "0"),
     ("VICTORY_GATHER_DISPATCH", "0"),
-    // cool_fox's launcher set (without Series S, VICTORY_THIN and the stand-in ambient light)
+    // Default launcher settings (without Series S, VICTORY_THIN and the stand-in ambient light)
     ("VICTORY_RELAY", "2"),
     ("VICTORY_WIDE_BACK", "1"),
     ("VICTORY_RELAY_COPY", "1"),
@@ -52,7 +52,7 @@ const SET: &[(&str, &str)] = &[
     // Draw set-up
     ("VICTORY_TABLE_MEMO", "1"),
     ("VICTORY_LIST_ALIAS_EXACT", "1"),
-    // v12: every written descriptor slot passed on in the same frame (Yaekai's 8 GB caps: black textures)
+    // v12: every written descriptor slot passed on in the same frame (the 8 GB caps: black textures)
     ("VICTORY_HEAP_CHANGED_MAX", "0"),
     ("VICTORY_HEAP_PASS_MAX", "0"),
     // Pipelines written down for `victory warm` (the launcher makes them ahead before the game starts)
@@ -60,8 +60,8 @@ const SET: &[(&str, &str)] = &[
     // Picture
     ("VICTORY_BAKE_TEXTURES_MS", "10000"),
     ("VICTORY_PLANE_NOW", "1"),
-    // (VIvid 29/11) A texture the title fills by a GPU copy keeps the copy when our late upload lands (Xeltax/VIcky
-    // 3f398f6e): A printed shirt speckled without it (run207), clean with it (runs 208, 210); =0 turns it off
+    // A texture the title fills by a GPU copy keeps the copy when our late upload lands.
+    // A printed shirt speckled without it (run207), clean with it (runs 208, 210); =0 turns it off
     ("VICTORY_COPY_DEST_KEEP", "1"),
     // (VIvid 29/11) Card memory: give empty texture blocks / idle copies back when Windows counts us over budget, and make no new
     // block while raw use is over 95 % of it. Ray tracing stalled or collapsed without them (runs 204, 232), held with them

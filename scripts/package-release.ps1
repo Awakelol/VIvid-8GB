@@ -1,4 +1,4 @@
-# KLBF Lab: the players' zip (release.yml, and a local dry run). Only our own files: never any file of the
+# the players' zip (release.yml, and a local dry run). Only our own files: never any file of the
 # title, and no third-party binary (the launcher fetches Microsoft's Agility SDK and AMD's FSR DLLs from
 # their official sources on the first start, Install-KlbfComponent in launcher-menu.ps1).
 #

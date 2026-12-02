@@ -111,7 +111,7 @@ pub extern "system" fn CreateWindowExW(
     param: *const c_void,
 ) -> HWND {
     let main = main_window(parent, style, menu);
-    // (KLBF Lab) The game window always has its taskbar button.
+    // The game window always has its taskbar button.
     let ex_style = if main { (ex_style | wm::WS_EX_APPWINDOW) & !wm::WS_EX_TOOLWINDOW } else { ex_style };
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // (02 Dec, user) The game window has our name from its creation: the title's own name (its codename)
@@ -147,7 +147,7 @@ pub extern "system" fn CreateWindowExA(
     param: *const c_void,
 ) -> HWND {
     let main = main_window(parent, style, menu);
-    // (KLBF Lab) The game window always has its taskbar button.
+    // The game window always has its taskbar button.
     let ex_style = if main { (ex_style | wm::WS_EX_APPWINDOW) & !wm::WS_EX_TOOLWINDOW } else { ex_style };
     let (x, y, width, height) = fit(parent, x, y, width, height);
     // (02 Dec, user) As in `CreateWindowExW`: the main window has our name from its creation.
@@ -172,7 +172,7 @@ pub extern "system" fn CreateWindowExA(
 /// its proportions, and centred; what it shows is scaled to it (the swap
 /// chain stretches). `VICTORY_WINDOW_MAX=WIDTHxHEIGHT` applies a smaller
 /// limit without changing the title's render targets.
-/// (KLBF Lab, 27/11) `KLBF_WINDOW_MONITOR=<n>` (the launcher's Display, 0 = the first monitor Windows
+/// `KLBF_WINDOW_MONITOR=<n>` (the launcher's Display, 0 = the first monitor Windows
 /// lists): that monitor's work area instead of the primary's, the window always centred on it.
 fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
     let mut area = RECT::default();
@@ -274,14 +274,14 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
     )
 }
 
-/// (KLBF Lab, 27/11) The title's main window: the first top-level window with a caption and no menu.
+/// The title's main window: the first top-level window with a caption and no menu.
 fn main_window(parent: HWND, style: u32, menu: HMENU) -> bool {
     static SEEN: AtomicBool = AtomicBool::new(false);
     let top = parent.is_null() && style & wm::WS_CHILD == 0 && style & wm::WS_CAPTION == wm::WS_CAPTION && menu.is_null();
     top && !SEEN.swap(true, Ordering::Relaxed)
 }
 
-/// (KLBF Lab, 27/11) Borderless fullscreen: the window without its frame, on its monitor,
+/// Borderless fullscreen: the window without its frame, on its monitor,
 /// keeping the picture's proportions (`letterbox`; black bars from a backdrop window behind it). The
 /// swap chain and output keep their size (scaled into the window). Alt+Enter toggles it; the window's
 /// place, style and menu come back. `KLBF_BORDERLESS=1` (the launcher's Display mode) starts in it.
@@ -300,7 +300,7 @@ fn borderless_at_start(hwnd: HWND) {
     }
 }
 
-/// (KLBF Lab, 27/11) Once the game window shows, it comes in front with the keyboard focus. Started by a
+/// Once the game window shows, it comes in front with the keyboard focus. Started by a
 /// hidden launcher, Windows' foreground lock kept the focus elsewhere: F8, F10, F11 and Alt+F4 did nothing
 /// until a click in the game (play.ps1 now lets us take the foreground, `AllowSetForegroundWindow`). Tried
 /// for a few seconds (the title may show or activate its window later); the log says how it went. The
@@ -389,7 +389,7 @@ unsafe fn to_front(hwnd: HWND) {
     }
 }
 
-/// (KLBF Lab, 27/11) The borderless backdrop, if any, is below the game in the z-order: checked, put back
+/// The borderless backdrop, if any, is below the game in the z-order: checked, put back
 /// right behind the game when it is not, and logged.
 ///
 /// # Safety
@@ -552,7 +552,7 @@ fn toggle_borderless(hwnd: HWND) {
     }
 }
 
-/// (KLBF Lab) The process groups with KLBF Lab Settings under one taskbar button.
+/// The process groups with the launcher settings under one taskbar button.
 pub fn set_app_id() {
     victory_gpu::shell::set_app_id();
 }
@@ -569,16 +569,16 @@ fn hook(hwnd: HWND) {
         wm::SetPropW(hwnd, TITLE_PROC, title as *mut c_void);
         wm::SetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC, window_proc as *const () as isize);
     }
-    // KLBF Lab Bench: the card's close ends the title the same way.
+    // During a benchmark, the card's close ends the title the same way.
     victory_gpu::klbf_bench::on_exit(|| end_title("bench finished", Box::new(|| {})));
-    // KLBF Lab's F10 / F11 (and the menu's Settings / Restart): the same end, with the exit code play.ps1 reads.
+    // F10 / F11 (and the menu's Settings / Restart): the same end, with the exit code play.ps1 reads.
     victory_gpu::klbf_keys::on_exit(|code| {
         EXIT_CODE.store(code as u32, Ordering::SeqCst);
         end_title(if code == victory_gpu::klbf_keys::EXIT_SETTINGS { "KLBF Lab settings" } else { "KLBF Lab restart" }, Box::new(|| {}));
     });
 }
 
-/// The process's exit code at its end ([`end`]): 0, or KLBF Lab's for the launcher.
+/// The process's exit code at its end ([`end`]): 0, or a code for the launcher.
 static EXIT_CODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 extern "system" fn window_proc(
@@ -603,7 +603,7 @@ extern "system" fn window_proc(
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
         return 0;
     }
-    // KLBF Lab: Alt+Enter toggles borderless fullscreen (the Enter that follows as a character is eaten,
+    // Alt+Enter toggles borderless fullscreen (the Enter that follows as a character is eaten,
     // or Windows beeps).
     if (message == wm::WM_SYSKEYDOWN && wparam == 0x0D && lparam & (1 << 29) != 0 && !victory_gpu::klbf_bench::active())
         || (message == wm::WM_SYSCHAR && wparam == 0x0D)
@@ -613,11 +613,11 @@ extern "system" fn window_proc(
         }
         return 0;
     }
-    // KLBF Lab: keyboard and mouse (a click takes the mouse for the camera, F9 lets it go).
+    // keyboard and mouse (a click takes the mouse for the camera, F9 lets it go).
     if let Some(result) = super::gameinput::kbm_message(hwnd, message, wparam, lparam) {
         return result;
     }
-    // KLBF Lab: F8, F10, F11.
+    // F8, F10, F11.
     if victory_gpu::klbf_keys::on_message(message, wparam, lparam) {
         return 0;
     }
@@ -773,7 +773,7 @@ pub(crate) fn module() -> HleModule {
 mod tests {
     use super::*;
 
-    /// (KLBF Lab) Only the title's first captioned top-level window is the game's (taskbar button, focus,
+    /// Only the title's first captioned top-level window is the game's (taskbar button, focus,
     /// borderless); a child, a popup without caption or a later window is not.
     #[test]
     fn the_game_window_is_the_first_captioned_top_level_one() {
@@ -784,7 +784,7 @@ mod tests {
         assert!(!main_window(null, wm::WS_OVERLAPPEDWINDOW, null), "once");
     }
 
-    /// (KLBF Lab, 27/11) The keyboard reaches the game only in front with the focus on it (or a child); the
+    /// The keyboard reaches the game only in front with the focus on it (or a child); the
     /// input attached for the call is the window's and the foreground's threads', each once, never ours.
     #[test]
     fn the_game_gets_the_keyboard_only_in_front_with_the_focus() {
@@ -800,7 +800,7 @@ mod tests {
         assert_eq!(to_attach(1, 2, 0), [2, 0], "no foreground window");
     }
 
-    /// (KLBF Lab, 27/11) The z-order walk: a window made after another, then put behind it, is below it.
+    /// The z-order walk: a window made after another, then put behind it, is below it.
     #[test]
     fn the_backdrop_is_found_below_the_game() {
         // SAFETY: two hidden windows of a system class, made and destroyed here.
@@ -815,7 +815,7 @@ mod tests {
         }
     }
 
-    /// (KLBF Lab) Borderless fullscreen keeps the picture's proportions: bars at the sides of a wide
+    /// Borderless fullscreen keeps the picture's proportions: bars at the sides of a wide
     /// monitor (one left of the main one too), none on a 16:9 one.
     #[test]
     fn borderless_fills_the_monitor_at_the_pictures_shape() {
@@ -832,7 +832,7 @@ mod tests {
         assert_eq!(r.right, 5120, "no client size: the whole monitor");
     }
 
-    /// (KLBF Lab) A 3840x2160 window on a 2560x1440 monitor left of the primary (negative x), and on a
+    /// A 3840x2160 window on a 2560x1440 monitor left of the primary (negative x), and on a
     /// 5120x1440 primary: shrunk to fit, the same proportions, centred on it.
     #[test]
     fn a_window_is_centred_on_the_chosen_monitor() {

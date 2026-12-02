@@ -397,7 +397,7 @@ pub fn run(
 pub fn precompile(paths: Vec<PathBuf>, jobs: Option<usize>) -> Result<()> {
     let cfg = victory_core::Config::load()?;
     victory_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
-    // (CGBJ main) The index of precompiled pipelines' programs, written afresh.
+    // The index of precompiled pipelines' programs, written afresh.
     victory_hle::modules::d3d12x::record_precompiled_on();
     let paths = crate::default_paths(paths)?;
     let threads =

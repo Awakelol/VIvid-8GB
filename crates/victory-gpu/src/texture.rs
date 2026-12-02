@@ -187,7 +187,7 @@ static THROUGH: Mutex<Option<HashMap<usize, Arc<Through>>>> = Mutex::new(None);
 /// it, or read it itself). Leaves `placed` in the copy destination state,
 /// as [`upload`] does. False if the copy cannot be made: the caller fills
 /// the texture from title memory, as before.
-/// (fxceless 19a45d1) Since the start: copies [`alias`] made into a view the
+/// Since the start: copies [`alias`] made into a view the
 /// list had used before (an upload from title memory), which it skipped before.
 pub(crate) static ALIAS_AFTER_UPLOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -297,7 +297,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
         }
     };
     let first = list.first_use(placed as usize);
-    // (fxceless 19a45d1, V1 visual fixes) An upload of this view from title
+    // (V1 visual fixes) An upload of this view from title
     // memory earlier in the list has used its first use already: only a copy
     // from the same card-written source satisfies this read (before: the
     // copy was skipped and the shader read the uploaded bytes, zero where the
@@ -789,7 +789,7 @@ pub(crate) struct Digest(pub(crate) u128);
 
 /// [`upload`] of the levels from `first` on, the ones a view shows: of a
 /// texture the title placed there may be no memory of the larger ones, and
-/// what lies there is another texture's. (After victory-amd 4436f8f1.)
+/// what lies there is another texture's.
 pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
     let first = if crate::resource::held_only() { first } else { 0 };
     let host_written = HOST_WRITTEN
@@ -1738,7 +1738,7 @@ impl Staging {
             let f = footprint.Footprint;
             let pitch = f.RowPitch as usize;
             // The last row of the last subresource is not padded to its pitch
-            // (VIctory 4fc9d70): to the end of the buffer at most, where a
+            // To the end of the buffer at most, where a
             // block of the pool goes on with another texture's.
             let len = (pitch * rows as usize * f.Depth as usize)
                 .min(self.bytes.saturating_sub(footprint.Offset) as usize);
@@ -2022,8 +2022,8 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
     if *BY_VIEWS.get_or_init(|| std::env::var_os("VICTORY_MAPPED_BY_VIEWS").is_none_or(|v| v != "0"))
         && let Some(there) = crate::inplace::shown_bytes(start, len)
     {
-        // (Fox port C, `VICTORY_MAPPED_CHECK=1`; default 0 = cool_fox's
-        // behaviour, the views' answer alone; A/B candidate) A texture the views show only in part is asked of
+        // (`VICTORY_MAPPED_CHECK=1`; default 0:
+        // the views' answer alone; A/B candidate) A texture the views show only in part is asked of
         // the host too, and the larger answer taken: run-100 had 52,004
         // uploads of textures "not all mapped" and 4,681 "uploaded in
         // part" at a time, against 72 and 1 in our tree asking the host for
@@ -2047,14 +2047,14 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
     host_mapped_bytes(at, len)
 }
 
-/// (Fox port C) Whether a partial answer of the views is checked with the
+/// Whether a partial answer of the views is checked with the
 /// host ([`mapped_bytes`], `VICTORY_MAPPED_CHECK`).
 fn mapped_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_MAPPED_CHECK").is_some_and(|v| v == "1"))
 }
 
-/// (Fox port C) Since the start: partial answers of the views checked with
+/// Since the start: partial answers of the views checked with
 /// the host; of them, ones the host found more of; and of those, all there.
 pub(crate) static MAPPED_CHECKED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 

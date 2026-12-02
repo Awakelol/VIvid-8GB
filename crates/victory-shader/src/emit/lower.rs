@@ -25,7 +25,7 @@ use crate::structure::{Atom, Bool, LaneExit, Structured};
 #[path = "intersect.rs"]
 pub(super) mod intersect;
 
-/// (fxceless #927 via trustno1 77e13a9) Format loads that move 16-bit halves without the
+/// Format loads that move 16-bit halves without the
 /// d16 form, a child module so it shares the emitter's state.
 #[path = "halves.rs"]
 mod halves;
@@ -33,7 +33,7 @@ mod halves;
 /// Whether table places that move 16-bit halves are lowered as unsigned integers and named
 /// to the host ([`super::HostShader::half_views`]; `VICTORY_HALF_VIEWS=0`: as before, the
 /// halves go through float views, which read zeros on NVIDIA: frozen faces). Where a
-/// place is no halves place, cool_fox's view kinds ([`Lower::integer_view`]) stand.
+/// place is no halves place, the default view kinds ([`Lower::integer_view`]) stand.
 fn half_views_on() -> bool {
     #[cfg(test)]
     if let Some(on) = TEST_HALF_VIEWS.get() {
@@ -49,7 +49,7 @@ thread_local! {
     pub(crate) static TEST_HALF_VIEWS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// (D1) `VICTORY_NAN_GUARD_STORES` (default 0; =1: as victory-dev before D1): the NaN guard
+/// (D1) `VICTORY_NAN_GUARD_STORES` (default 0; =1: enables the earlier behavior): the NaN guard
 /// also on typed image and buffer stores, not only on float colour exports.
 fn nan_guard_stores() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -63,8 +63,8 @@ fn d16_bits_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_D16_BITS").is_none_or(|v| v != "0"))
 }
 
-/// `VICTORY_D16_VIEW_KINDS` (default 1; =0: off): cool_fox's view-kind bits for d16 accesses
-/// ([`Lower::integer_view`]), as the switch of the same name in victory-dev D1.
+/// `VICTORY_D16_VIEW_KINDS` (default 1; =0: off): the default view-kind bits for d16 accesses
+/// ([`Lower::integer_view`]).
 pub fn d16_view_kinds() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_D16_VIEW_KINDS").is_none_or(|v| v != "0"))
@@ -72,7 +72,7 @@ pub fn d16_view_kinds() -> bool {
 
 /// (portB) Counters of the d16 / halves accesses lowered by each mechanism, since the start.
 pub static HALVES_PLACES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// See [`HALVES_PLACES`]: cool_fox's view-kind selects.
+/// See [`HALVES_PLACES`]: the default view-kind selects.
 pub static D16_VIEW_KIND_ACCESSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// See [`HALVES_PLACES`]: D1's bit test without a view-kind word.
 pub static D16_BITS_ACCESSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -226,8 +226,7 @@ pub fn base_reuse() -> bool {
 }
 
 /// [`lower`]; `counted`: the lanes past a dispatch's count of threads leave
-/// at once (`shader.rs` `USER_DISPATCH_THREADS_X`; after DexNom/VIctory
-/// bc3cd4b0, which does so for two of the programs by their digests).
+/// at once (`shader.rs` `USER_DISPATCH_THREADS_X`).
 pub(super) fn lower_counted(parts: &Parts, counted: bool) -> Result<Lowered, ShaderError> {
     let mut bad = HashMap::new();
     loop {
@@ -267,7 +266,7 @@ const POPS_EXITING: u8 = 239;
 /// without such a section.
 fn ordered_section(p: &Program) -> HashSet<Site> {
     let starts = |i: &Inst| {
-        // (both forms: soldsawn 26600c6 saw the immediate one in the pedestrian cut-out
+        // (both forms: the immediate form was observed in the pedestrian cut-out
         // programs)
         matches!(i.name(), "s_setreg_b32" | "s_setreg_imm32_b32")
             && matches!(i.fields, Fields::Sop { imm: Some(imm), .. } if imm & 0x3F == POPS_PACKER)
@@ -732,7 +731,7 @@ pub(super) fn needs_every_lane(what: &str) -> bool {
 
 /// The blocks where the last lowering on this thread wanted every lane and did not have it
 /// (its "... where not every lane runs" refusals), which it forgets.
-/// (foxhound 454ffea) `VICTORY_LOOPS_WAVE` (default off here; part of the translation, the
+/// `VICTORY_LOOPS_WAVE` (default off here; part of the translation, the
 /// shader cache keys on it): which compute programs get the per-lane branches that close or
 /// leave their loops taken by each host wave together where the translation depends on the
 /// host's waves (`emit::emit_program`):
@@ -743,7 +742,7 @@ pub(super) fn needs_every_lane(what: &str) -> bool {
 /// Why: the lowering turns the console's wave loops into loops each lane leaves on its own,
 /// and takes the code behind a loop as code the whole wave runs together. On NVIDIA the lanes
 /// that left a loop early run on as a wave of their own, so a ballot, a first-lane read or an
-/// exchange behind the loop sees a part of the wave (foxhound: `water_shading:
+/// exchange behind the loop sees a part of the wave (`water_shading:
 /// CS_TransmissionVolumetrics_GenerateTiles`, the tiles with local lights never counted
 /// themselves in, their light list stayed empty: dark rectangles on the water beside lit
 /// objects).
@@ -772,7 +771,7 @@ pub(super) fn loops_wave(native: &NativeProgram) -> bool {
     }
 }
 
-/// (foxhound 454ffea) `VICTORY_LDS_FIRST_INIT=1` (default off here; part of the translation):
+/// `VICTORY_LDS_FIRST_INIT=1` (default off here; part of the translation):
 /// a thread group's set-up of its shared memory by its first thread alone (constants to
 /// constant addresses under `v_cmpx_eq_u32 exec, 0, <the thread's place>`) is done by that
 /// thread whether its lane still runs there or not ([`Lower::first_thread_init`]).
@@ -803,7 +802,6 @@ thread_local! {
 /// is known ([`Structured::wave_any`]): the ones a host wave takes together
 /// ([`crate::structure::structure_wide_host`]) so that its lanes stay one wave behind the
 /// loop. Not the branches the wave takes together already, nor those on scalar conditions.
-/// (foxhound 454ffea)
 pub(super) fn loop_branches(p: &Program, st: &Structured) -> HashSet<usize> {
     let n = p.blocks.len();
     let mut rpo = vec![usize::MAX; n];
@@ -2543,7 +2541,7 @@ impl<'a> Lower<'a> {
     /// The first `steps` levels of [`Self::half_sum`]'s tree over this host wave: its lanes'
     /// sum when they are all of its waves' lanes (6 steps for 64, 5 for 32), in the low half;
     /// the high half lane 0's. `every`: every lane of the host wave runs (else the lanes
-    /// that are elsewhere count as +0, cool_fox's `half_sum`).
+    /// that are elsewhere count as +0, `half_sum`).
     fn half_tree(&mut self, x: V, steps: u32, every: bool) -> V {
         let c = self.cur;
         let i32t = self.s.t.i32;
@@ -4045,7 +4043,7 @@ impl<'a> Lower<'a> {
                 let v = inst.read(Reg::V(reg)).ok_or("an unread operand")?;
                 self.i32_of(v)
             }
-            // src_scc: SCC as 0 or 1 (VIctory upstream 0b35b7f, as the dot
+            // src_scc: SCC as 0 or 1 (as the dot
             // products and packed multiply-adds below).
             Operand::Const(253) => {
                 let bit = self.scc_in(inst)?;
@@ -4776,7 +4774,7 @@ impl<'a> Lower<'a> {
         const WHY: Why = "a wave-wide branch where not every lane runs";
         let any = self.x.st.wave_any.get(b).copied().flatten().ok_or("a wave-wide branch on a scalar condition")?;
         if self.x.st.host_wide.contains(&b) {
-            // (foxhound 454ffea, `VICTORY_LOOPS_WAVE`) A loop's branch each host wave takes for
+            // (`VICTORY_LOOPS_WAVE`) A loop's branch each host wave takes for
             // itself: the host wave's own answer. Its lanes then leave the loop together and
             // are one wave behind it. A host wave whose lanes are all done goes on while the
             // other half of its console wave still loops: the console would run the loop's
@@ -5325,8 +5323,8 @@ impl<'a> Lower<'a> {
     /// does not cover, or that were discarded, are helpers on the host;
     /// wave reads leave those out (AMD gives 0 from them), quad reads are
     /// what reaches them.
-    /// `VICTORY_PS_QUAD_READS=0` (victory-dev's switch, avatarmanz 1c8dd31 / myokex
-    /// 95e9571): wave reads as before; on by default, as cool_fox always has it.
+    /// `VICTORY_PS_QUAD_READS=0`
+    /// uses wave reads. Quad reads are on by default.
     fn helpers_read(&self, quad: bool) -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         quad && self.s.pixel && *ON.get_or_init(|| std::env::var_os("VICTORY_PS_QUAD_READS").is_none_or(|v| v != "0"))
@@ -5474,7 +5472,7 @@ impl<'a> Lower<'a> {
             .collect()
     }
 
-    /// (foxhound 454ffea, `VICTORY_LDS_FIRST_INIT=1`) An LDS write (instruction `i` of block
+    /// (`VICTORY_LDS_FIRST_INIT=1`) An LDS write (instruction `i` of block
     /// `b`) that is the thread group's set-up of its shared memory: constants to a constant
     /// address, under `v_cmpx_eq_u32 exec, 0, <the thread's place in its group>`, so by the
     /// group's first thread alone. Gives that thread's test and (byte address, constant) per
@@ -6072,7 +6070,7 @@ impl<'a> Lower<'a> {
         // built from its leaves up): what one wrote before its atomic is
         // seen by the thread that comes after it. The console's program
         // waits for its writes there, and those waits are not in the code
-        // here (after beloooo's 72e748ea, VIctory-Belobug-AMD).
+        // here.
         let ordered = (name.starts_with("buffer_atomic") || name.starts_with("global_atomic"))
             && crate::spill::is_spilled(self.x.native)
             && super::builder_fences();
@@ -7402,7 +7400,7 @@ impl<'a> Lower<'a> {
                 let props = if un.starts_with("buffer_load_format")
                     || un.starts_with("buffer_store_format")
                 {
-                    // (fxceless #927) Unsigned integers where the access moves halves.
+                    // Unsigned integers where the access moves halves.
                     let halves = self.table_place(&src).is_some_and(|p| {
                         self.halves_only.contains(&p)
                             && (un.contains("_format_d16_") || self.format_load_read_as_halves(ui))
@@ -8061,7 +8059,7 @@ impl<'a> Lower<'a> {
     }
 
     /// The used-resource entry a descriptor loaded from a table falls in.
-    /// (fxceless #927) The table descriptor `src` is, as (root parameter, dword in the
+    /// The table descriptor `src` is, as (root parameter, dword in the
     /// table), when the code loads it from a fixed place in a table: the load's own place,
     /// not the start of the range its used-resource entry describes. `None` for a
     /// descriptor picked at run time, built in the code or chosen by control flow.
@@ -8074,7 +8072,7 @@ impl<'a> Lower<'a> {
         (rp.root == RootType::Table && a.dynamic.is_none()).then(|| (rp.slot, a.offset / 4 + u32::from(*first)))
     }
 
-    /// (Neptune 25fbf69, upstream) `VICTORY_NAN_GUARD` (on unless `0`): a float a pixel
+    /// `VICTORY_NAN_GUARD` (on unless `0`): a float a pixel
     /// program exports to a colour target with NaN made 0 and an infinity +-65504, so one bad
     /// pixel does not stay in a history the title blends into each frame (glowing eyes, white
     /// shots). `strict` (colour targets): every NaN. Otherwise (typed stores, only with
@@ -11259,7 +11257,7 @@ impl<'a> Lower<'a> {
             // translated once more with first halves evaluated as the pairs they start
             // ([`with_first_half_pairs`]). (Writing 0 here for every first half changed 59 of
             // the title's pixel programs that translated already, and translated none more.)
-            // (portB) cool_fox writes the 0 (its form, kept by default); soldsawn's error and
+            // (portB) the default writes the 0 (its form, kept by default); the alternate error and
             // retry with `VICTORY_FIRST_HALF_RETRY=1`.
             static RETRY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             let name = inst.name();
@@ -11436,7 +11434,7 @@ impl<'a> Lower<'a> {
                     let mut f = half(self, h)?.ok_or("a packed input half no element holds")?;
                     if let Fields::Valu(v) = &inst.fields {
                         // omod, then clamp, before the one rounding to 16 bits; op_sel[3]
-                        // picks the destination half (VIctory e29391f: the low half was
+                        // picks the destination half (the low half was
                         // always written, the high one's value never arrived).
                         let (omod, clamp) = (v.omod, v.clamp);
                         if omod != 0 {
@@ -12016,7 +12014,7 @@ impl<'a> Lower<'a> {
                 let f32t = self.s.t.f32;
                 // The level comes from the coordinates the size divides: an array's layer
                 // is none of them (DXIL wants it undefined).
-                // (portB: soldsawn's, `VICTORY_LOD_LAYER_UNDEF=1`; cool_fox passes them all)
+                // (`VICTORY_LOD_LAYER_UNDEF=1`)
                 let mut at = [cs[0], cs[1], cs[2]];
                 if super::base_switch("VICTORY_LOD_LAYER_UNDEF") {
                     at = [fu; 3];
@@ -12212,7 +12210,7 @@ impl<'a> Lower<'a> {
                     let texels = self.s.m.bin(c, Bin::Mul, longer, width);
                     // DXIL's logarithm is the one to base 2 (it was taken for
                     // the natural one: every level came out 1.44 times too
-                    // high; DexNom/VIctory 921d8d3b). A length of 0 gives
+                    // high). A length of 0 gives
                     // minus infinity, which the sampler clamps to level 0.
                     // SampleLevel takes no clamp: the instruction's least
                     // level is applied here.
@@ -12558,12 +12556,12 @@ impl<'a> Lower<'a> {
             .copied()
             .ok_or("an untracked buffer")?;
         let used = self.used_kind(src);
-        // (fxceless #927) Sixteen bits a channel through a view of a table: the bits go as
+        // Sixteen bits a channel through a view of a table: the bits go as
         // they are, as unsigned integers, and the host is told, which shows the shader a
         // 16-bit float view there as its unsigned twin ([`super::HostShader::half_views`]).
         // A d16 access, or a format load of whole dwords whose every use reads one half of
         // a result as a half float, where every access through its place does
-        // ([`Self::places_read_as_halves`]). Elsewhere cool_fox's view kinds stand.
+        // ([`Self::places_read_as_halves`]). Elsewhere the default view kinds stand.
         let place = (typed && format.is_none())
             .then(|| self.table_place(src))
             .flatten()
@@ -12806,14 +12804,14 @@ impl<'a> Lower<'a> {
             if d16 {
                 // d16 data is taken as f16, widened for the 32-bit float
                 // store; through a view of an integer format it is a 16-bit
-                // integer, zero- or sign-extended (VIctory 4243a96a: the face
+                // integer, zero- or sign-extended (the face
                 // network keeps its halves in UINT views; its output was
                 // noise). Both `ResourceHeap` (`SLOT_STRIDES`) and `Table`
                 // (`SLOT_TABLE_STRIDES`, dynamic table snapshots included)
                 // populate the view-kind bits, while the handle stays a float
                 // one (`0x409`), whose raw bits RTX and WARP pass bit-exact
                 // without extra CFG blocks or touching non-d16 shaders.
-                // (fxceless #927) Through a halves place each half is stored as it is.
+                // Through a halves place each half is stored as it is.
                 let integer = if typed && !halves { self.integer_view(src)? } else { None };
                 if integer.is_some() {
                     D16_VIEW_KIND_ACCESSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -12854,7 +12852,7 @@ impl<'a> Lower<'a> {
                 if count != 4 || *offen || *offset != 0 {
                     return Err("a typed buffer store of some channels or at an offset");
                 }
-                // (fxceless #927) Four unsigned integers for halves, four floats otherwise.
+                // Four unsigned integers for halves, four floats otherwise.
                 let component = if halves { 0x405 } else { 0x409 };
                 args.push(self.handle(site, src, false, (10 | u, component))?);
                 args.extend([index.unwrap_or(self.s.m.i32(0)), iu]);
@@ -12930,7 +12928,7 @@ impl<'a> Lower<'a> {
             }
             let index = index.unwrap_or(self.s.m.i32(0));
             if halves {
-                // (fxceless #927) The halves as unsigned integers.
+                // The halves as unsigned integers.
                 let h = self.handle(site, src, false, (10 | u, 0x405))?;
                 let i32t = self.s.t.i32;
                 let ret = self.s.m.named_struct("dx.types.ResRet.i32", vec![i32t; 5]);
@@ -13008,7 +13006,7 @@ impl<'a> Lower<'a> {
                 for ch in (2 * k..(2 * k + 2).min(count)).rev() {
                     let f = self.s.m.extract(c, r, ch);
                     let mut h = if halves {
-                        // (fxceless #927) The 16 bits of each as they are.
+                        // The 16 bits of each as they are.
                         let low = self.s.m.i32(0xffff);
                         self.s.m.bin(c, Bin::And, f, low)
                     } else if typed && integer.is_none() {
@@ -13252,7 +13250,7 @@ impl<'a> Lower<'a> {
             let pixel = self.s.pixel;
             let el = &mut elements(self, primitive)[id];
             el.usage |= 1 << col;
-            // (Neptune) A pixel program's float colour target (`VICTORY_NAN_GUARD`).
+            // A pixel program's float colour target (`VICTORY_NAN_GUARD`).
             let (kind, comp) = (el.kind, el.comp);
             let target = !mesh && pixel && kind == 16 && comp == 9;
             let (suffix, x) = match comp {
@@ -13505,7 +13503,7 @@ impl<'a> Lower<'a> {
         let limit = match super::loop_limit() {
             LOOP_LIMIT if self.s.pixel => 1 << 7,
             LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
-            // (portB: soldsawn's ray-walk cap, a speed change, `VICTORY_TRACE_LOOP_LIMIT=1`)
+            // (Ray-walk cap, `VICTORY_TRACE_LOOP_LIMIT=1`)
             LOOP_LIMIT if self.traces && super::base_switch("VICTORY_TRACE_LOOP_LIMIT") => TRACE_LOOP_LIMIT,
             LOOP_LIMIT => 1 << 12,
             named => named,

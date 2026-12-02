@@ -2210,7 +2210,7 @@ fn build_table_typed_cs(body: &[u32], used: Vec<UsedResource>) -> HostShader {
 /// GPU and WARP.
 #[test]
 fn typed_d16_table_uav_roundtrip_uint_sint_and_float() {
-    // (portB) cool_fox's view-kind path: a place only d16 accesses reach would otherwise be a
+    // (portB) the default view-kind path: a place only d16 accesses reach would otherwise be a
     // halves place (`VICTORY_HALF_VIEWS`, see the test below), whose FLOAT views the host
     // shows as their UINT twins, which this test host does not.
     struct Reset;
@@ -2469,7 +2469,7 @@ fn typed_non_d16_table_load_preserves_integer_bits() {
 }
 
 /// MUBUF `op vdata, vaddr, s[srsrc:srsrc+3], 0` with `idxen` or `offen` and an immediate
-/// byte offset (soffset: the constant 0). (victory-dev D1)
+/// byte offset (soffset: the constant 0).
 const fn mubuf_at(op: u8, vdata: u8, vaddr: u8, srsrc: u8, idxen: bool, offen: bool, offset: u32) -> [u32; 2] {
     [
         0x38 << 26 | (op as u32) << 18 | (idxen as u32) << 13 | (offen as u32) << 12 | (offset & 0xFFF),
@@ -2477,12 +2477,12 @@ const fn mubuf_at(op: u8, vdata: u8, vaddr: u8, srsrc: u8, idxen: bool, offen: b
     ]
 }
 
-/// (portB; fxceless #927, `VICTORY_HALF_VIEWS`) A table place that only d16 accesses reach is
+/// `VICTORY_HALF_VIEWS`: A table place that only d16 accesses reach is
 /// a halves place: named to the host (`half_views`), lowered through an unsigned-integer
 /// handle (no view-kind root SRV asked for), and its 16 bits pass as they are, on the card
 /// and on WARP, through an R16G16B16A16_UINT view (the host shows a FLOAT view there as its
 /// UINT twin). With a whole-dword format load of the same place too it is no halves place,
-/// and cool_fox's view kinds take it (`SLOT_TABLE_STRIDES`).
+/// and the default view kinds take it (`SLOT_TABLE_STRIDES`).
 #[test]
 fn a_place_only_d16_accesses_reach_moves_its_halves_as_unsigned_integers() {
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_UINT;

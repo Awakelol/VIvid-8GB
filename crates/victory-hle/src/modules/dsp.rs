@@ -10,7 +10,7 @@
 //! overrun. Commands complete when submitted here.
 //!
 //! `VICTORY_DSP_CONVOLVE=1` (off by default) computes mono 1024-frame
-//! convolutions ([`convolve`], from trustno1); `VICTORY_DSP_DRY=1` passes
+//! convolutions ([`convolve`]); `VICTORY_DSP_DRY=1` passes
 //! other blocks' input through. Otherwise:
 //! the transforms themselves are not computed: the hardware takes impulse
 //! responses already in its own partitioned frequency-domain layout, which
@@ -32,7 +32,7 @@ use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
 
-/// (ported from trustno1 eca45ac, PR #77) The mono convolution on the CPU.
+/// The mono convolution on the CPU.
 mod convolve;
 
 /// `VICTORY_DSP_CONVOLVE=1` (off by default): mono convolutions of
@@ -48,7 +48,7 @@ fn convolve_on() -> bool {
 }
 
 /// What computed convolutions are scaled by: `VICTORY_DSP_GAIN`, else 2
-/// (trustno1's by-ear value; the hardware's scaling is not known).
+/// (value estimated by ear; the hardware's scaling is not known).
 fn gain() -> f32 {
     static GAIN: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *GAIN.get_or_init(|| std::env::var("VICTORY_DSP_GAIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2.0))
@@ -559,7 +559,6 @@ mod tests {
         assert_eq!(XDspDisconnect(dsp), S_OK);
     }
 
-    /// (ported from trustno1 eca45ac)
     #[test]
     fn a_mono_convolution_is_computed() {
         // SAFETY: tests of this module read this variable only at activation.

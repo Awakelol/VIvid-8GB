@@ -1,5 +1,5 @@
-//! (F10, `VICTORY_MAP_DEFER`; fox port: default OFF = every unmapping done
-//! in the call, as the fox base does, until an A/B run; `=1`: on, our tree's
+//! (F10, `VICTORY_MAP_DEFER`; default OFF = every unmapping done
+//! in the call, until an A/B run; `=1`: on, our tree's
 //! default) The title's two page-mapping calls on its frame thread
 //! (`XMemMapPhysicalPagesScatter` for its CPU view, `CopyPageMappingsBatchX`
 //! for its GPU view) return without doing their UNMAPPINGS: those go, in call
@@ -159,7 +159,7 @@ pub(crate) fn applying() -> bool {
     APPLYING.with(|a| a.get() != 0)
 }
 
-/// `VICTORY_MAP_DEFER` (fox port: default off; `=1` on; never on the applying thread).
+/// `VICTORY_MAP_DEFER` (default off; `=1` on; never on the applying thread).
 pub(crate) fn on() -> bool {
     if applying() {
         return false;
@@ -431,8 +431,8 @@ impl Deferrer {
     }
 }
 
-/// (Fox port) The meter's line every five seconds while unmappings are
-/// deferred; the fox base has no "frame thread streaming" line to append
+/// The meter's line every five seconds while unmappings are
+/// deferred; there is no "frame thread streaming" line to append
 /// it to.
 pub(crate) fn line_now() {
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);

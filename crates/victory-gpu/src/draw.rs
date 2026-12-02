@@ -309,7 +309,7 @@ struct Window {
     scratch: ID3D12Resource,
 }
 
-/// (ScarlettPort 1e72650) `VICTORY_SAME_HOST_HEAPS=1` (default off): a change of title heaps
+/// `VICTORY_SAME_HOST_HEAPS=1` (default off): a change of title heaps
 /// that leaves the host heaps as they are skips `SetDescriptorHeaps` and the root signature's
 /// reset.
 fn same_host_heaps() -> bool {
@@ -434,10 +434,10 @@ fn argument_copies(first: &std::sync::Arc<crate::shadow::Shadow>) -> Vec<(u64, I
 }
 
 /// What one title list has set, and what its host list was last given.
-/// (Fox port C2, from victory-dev P3; `VICTORY_BIND_FILTER=1`, default off =
-/// cool_fox) Root arguments a draw would give the host list again unchanged
+/// (`VICTORY_BIND_FILTER=1`, default off)
+/// Root arguments a draw would give the host list again unchanged
 /// are left out. D3D12 keeps root arguments from one draw to the next until a
-/// root signature is set; fox sets the root signature only when it changes
+/// root signature is set; the layer sets the root signature only when it changes
 /// (`State::host_roots`, zeroed by every pass of ours that binds its own and
 /// by `replay`), and this record is cleared with it. Fox's `BIND_CACHE`
 /// covers targets and pipelines only. Counted in "bind filter: root
@@ -499,7 +499,7 @@ pub(crate) struct State {
     target_handles: Vec<u64>,
     depth_handle: u64,
     targets_set: bool,
-    /// (fxceless a35c557, V1 visual fixes) The formats of the views [`State::set_targets`]
+    /// (V1 visual fixes) The formats of the views [`State::set_targets`]
     /// bound on the host list: a draw's pipeline is one for them
     /// (`crate::pipeline::host_pipeline_for`).
     target_formats: crate::pipeline::host::TargetFormats,
@@ -530,7 +530,7 @@ pub(crate) struct State {
     host_pipeline: usize,
     /// Graphics, compute.
     host_roots: [usize; 2],
-    /// (Fox port C2, `VICTORY_BIND_FILTER`) Root arguments as last given to
+    /// (`VICTORY_BIND_FILTER`) Root arguments as last given to
     /// the host list, graphics and compute, by parameter.
     given: [Vec<GivenRoot>; 2],
     host_heaps: [usize; 2],
@@ -2016,7 +2016,7 @@ fn full_card_pass() -> bool {
 /// `VICTORY_FULL_LET_GO_MS=<ms>` (unset: 500, speed set 2 with the spare scratch chunks, house
 /// 8.65 -> 10.55 fps and boat 10.65 -> 12.7, run472-492; 0: every pass, as before): the
 /// texture pass that finds the card without room lets idle copies go
-/// (fxceless#1269) at most once in that many ms. While the card stays full
+/// at most once in that many ms. While the card stays full
 /// (the house: 6.8 of 6.96 GB, the whole run) every pass did it: the walk
 /// over every title texture, ranked by age (`resource::let_go_idle` under the
 /// room rule, 15.25 ms each in run350) and the windows' (`shadow`), ~2 a
@@ -2508,7 +2508,7 @@ impl State {
         self.targets.clear();
         let mut views = Vec::with_capacity(handles.len());
         let mut keys = Vec::with_capacity(handles.len());
-        // (fxceless a35c557) The formats of the host views, for the draws' pipelines.
+        // The formats of the host views, for the draws' pipelines.
         let mut formats = [0u32; 9];
         for &h in handles {
             let Some(record) = crate::descriptor::rtv_record(h) else {
@@ -3310,7 +3310,7 @@ impl State {
             if sampler_heap.is_none() {
                 sampler_heap = crate::host::host().and_then(|h| h.fallback_sampler_heap().cloned());
             }
-            // (ScarlettPort 1e72650, `VICTORY_SAME_HOST_HEAPS=1`) Title heaps that come to the
+            // (`VICTORY_SAME_HOST_HEAPS=1`) Title heaps that come to the
             // host heaps the list has already: nothing to set, and the root signature stays
             // (the tables' places are root constants, which every draw sets again).
             let objs = [
@@ -3384,7 +3384,7 @@ impl State {
         for stage in &p.stages {
             let t = stage.translated();
             STORES.set(t.stores);
-            // (fxceless #927, coder B's host half) The table places this stage moves
+            // The table places this stage moves
             // 16-bit halves through.
             HALF_PLACES.with_borrow_mut(|h| {
                 h.clear();
@@ -4414,7 +4414,7 @@ impl State {
             || sync.is_some()
             || PASS_BUDGET.get().is_some_and(|(_, _, bake)| bake);
         if !room && (bake_pass || full_let_go_due(crate::host::now_ms())) {
-            // fxceless#1269: give idle textures and host copies one immediate
+            // Give idle textures and host copies one immediate
             // chance to leave before refusing new texture slots.
             let began = std::time::Instant::now();
             crate::shadow::let_go_idle();
@@ -4530,8 +4530,8 @@ impl State {
         let bytes_at_most = if required || asked.is_some() {
             bytes_at_most
         } else {
-            // (Fox port C) `VICTORY_TEXTURE_RAM_CAPS=1` takes all of
-            // cool_fox's caps; by default only the critical one.
+            // `VICTORY_TEXTURE_RAM_CAPS=1` takes all of
+            // the caps; by default only the critical one.
             crate::residency::texture_pass_limit(bytes_at_most)
         };
 
@@ -5964,7 +5964,7 @@ impl State {
                 fresh[usize::from(slot / 64)] |= 1u64 << (slot % 64);
             }
         }
-        // (fxceless #927) A table with a 16-bit float or signed buffer view at a place the
+        // A table with a 16-bit float or signed buffer view at a place the
         // shader moves halves through is made afresh too, with that view in the unsigned
         // format of the same layout (`descriptor::host::half_view`); the title's own slot
         // keeps the title's format for the shaders that read it as floats.
@@ -6050,7 +6050,7 @@ impl State {
                     // SAFETY: a descriptor slot in title memory.
                     h.add(unsafe { (at as *const [u32; 3]).read_unaligned() });
                 }
-                // (fxceless #927) A table made with unsigned twins is another table.
+                // A table made with unsigned twins is another table.
                 let twins = half.iter().any(|&(s, _)| s == slot);
                 (table, n, if twins { h.0 ^ 0x9e37_79b9_7f4a_7c15 } else { h.0 })
             };
@@ -6470,7 +6470,7 @@ impl State {
                     }
                 }
                 Some(view) => {
-                    // (fxceless #927) The unsigned twin where the shader moves halves.
+                    // The unsigned twin where the shader moves halves.
                     let twin = if half.contains(&(slot, k * 8)) {
                         crate::descriptor::host::half_view(&view)
                     } else {
@@ -7278,7 +7278,7 @@ impl State {
         // back (`crate::indirect`).
         if kind == DISPATCH {
             DISPATCHED.fetch_add(1, Ordering::Relaxed);
-            // (KLBF_NIGHT_LIGHTS, after eikkapine/victory-amd) The stand-in after indirect
+            // (KLBF_NIGHT_LIGHTS) The stand-in after indirect
             // dispatches too, as after direct ones.
             // (KLBF_EYES_FIX) And for the reflections' `CS_RayMiss`, which runs as one.
             if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
@@ -7346,7 +7346,7 @@ impl Drop for LayerStep<'_> {
 }
 
 /// `DispatchX`: the counts are threads (the console's dispatch initiator bit
-/// "use thread dimensions"; DexNom/VIctory bc3cd4b0). Taken for groups, a
+/// "use thread dimensions"). Taken for groups, a
 /// rehydration stage of the structure builder ran up to 64 times its threads
 /// and stored over the structures after its own (runs light-1 to light-9).
 const THREAD_DIMENSIONS: u32 = 0x20;
@@ -7562,16 +7562,16 @@ pub(crate) fn view_kind(view: &View) -> Option<ResourceType> {
 }
 
 thread_local! {
-    /// (fxceless #927) While a stage's tables are made: the table places it moves 16-bit
+    /// While a stage's tables are made: the table places it moves 16-bit
     /// halves through (`HostShader::half_views`).
     static HALF_PLACES: std::cell::RefCell<Vec<(u8, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// (fxceless #927) Since the start: host slots of tables made with the unsigned twin of a
+/// Since the start: host slots of tables made with the unsigned twin of a
 /// 16-bit float or signed buffer view (`descriptor::host::half_view`).
 pub(crate) static HALF_VIEWS_SHOWN: AtomicU64 = AtomicU64::new(0);
 
-/// (fxceless #927) Logs, once per shader (at most 256), that a stage moves 16-bit halves as
+/// Logs, once per shader (at most 256), that a stage moves 16-bit halves as
 /// unsigned integers through table places: the face programs (`compute_graph_ops`,
 /// `ped_standard_head_cs`, `ped_skinning_cs`) should show here.
 fn note_half_views(pipeline: &str, shader: &str, places: &[(u8, u32)]) {
@@ -7589,7 +7589,7 @@ fn note_half_views(pipeline: &str, shader: &str, places: &[(u8, u32)]) {
     );
 }
 
-/// (fxceless a35c557) The format of a host view of `texture` whose description names
+/// The format of a host view of `texture` whose description names
 /// `described` (none without a description): that one, or the texture's own, which is what
 /// the host gives a view without a format.
 fn bound_format(texture: &ID3D12Resource, described: Option<DXGI_FORMAT>) -> u32 {
@@ -7715,7 +7715,7 @@ impl RecordHash {
 fn readable(list: &HostList, kind: ResourceType, view: &View, record: u64) {
     const UNORDERED_ACCESS: u32 = 0x8;
     let placed = crate::descriptor::host::placed_texture(view);
-    // (Fox port C2, F11) The texture views draws bind, meter only.
+    // (F11) The texture views draws bind, meter only.
     #[cfg(feature = "diagnostics")]
     if kind == ResourceType::Srv {
         crate::texdetail::bound(view, placed.as_ref(), record);

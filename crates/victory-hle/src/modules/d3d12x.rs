@@ -48,14 +48,14 @@ fn host_gpu_failed(what: &str) -> ! {
     unreachable!("the process has ended")
 }
 
-/// (CGBJ main) The `victory shaders` pass writes the precompiled pipelines' index
+/// The `victory shaders` pass writes the precompiled pipelines' index
 /// (`victory_gpu::precompiled`).
 pub fn record_precompiled_on() {
     #[cfg(windows)]
     victory_gpu::precompiled::record_on();
 }
 
-/// (CGBJ main) Notes `container`'s programs in the precompiled pipelines' index.
+/// Notes `container`'s programs in the precompiled pipelines' index.
 pub fn record_precompiled(container: &[u8]) {
     #[cfg(windows)]
     victory_gpu::precompiled::record(container);

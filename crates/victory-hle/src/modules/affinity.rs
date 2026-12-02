@@ -7,10 +7,10 @@
 //! squeeze busy threads onto a few cores (measured: recording 210 → 165 ms
 //! summed a frame with the masks lifted).
 //!
-//! `VICTORY_AFFINITY=free` (fox port: default OFF, i.e. console, until A/B): calls from title code succeed, report the
+//! `VICTORY_AFFINITY=free` (default OFF, i.e. console, until A/B): calls from title code succeed, report the
 //! previous mask the title set (or the thread's real one) and are remembered
 //! per thread id, so a get after a set returns what the title expects, but the
-//! thread is not narrowed. `VICTORY_AFFINITY=console` (default in the fox port): passed to Windows as
+//! thread is not narrowed. `VICTORY_AFFINITY=console` (the default): passed to Windows as
 //! before. Only the title's imports reach these functions; the layer's own
 //! threads are never touched.
 #![allow(non_snake_case)]

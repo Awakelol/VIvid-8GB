@@ -437,7 +437,7 @@ pub struct Structured {
     /// Blocks whose closing branch the whole wave takes together ([`structure_wide`]): its
     /// `when` is still the lane's own bit; the wave goes by all of them.
     pub wide: HashSet<usize>,
-    /// (foxhound 454ffea, `VICTORY_LOOPS_WAVE`) Those of [`Self::wide`] that each host wave
+    /// (`VICTORY_LOOPS_WAVE`) Those of [`Self::wide`] that each host wave
     /// decides for itself, from its own lanes ([`structure_wide_host`]): the branches that
     /// close or leave a loop. Two host waves of one console wave may then go different ways,
     /// so their blocks are not ones every lane of the console wave runs.
@@ -481,7 +481,7 @@ pub fn structure_wide(program: &Program, wide: &HashSet<usize>) -> Result<Struct
 /// on its own ([`Structured::host_wide`]). For the branches that close or leave a loop a lane
 /// would otherwise leave when its own bit says so: a host whose lanes do not come together
 /// again behind such a loop (NVIDIA: lanes that left early run on as a wave of their own)
-/// would give the cross-lane code behind it a part of the wave. (foxhound 454ffea)
+/// would give the cross-lane code behind it a part of the wave.
 pub fn structure_wide_host(
     program: &Program,
     wide: &HashSet<usize>,

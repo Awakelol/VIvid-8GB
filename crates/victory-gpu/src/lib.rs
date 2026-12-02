@@ -19,18 +19,18 @@
 
 #[cfg(windows)]
 mod ambient;
-pub mod external; // KLBF Lab: FSR port (VICTORY_FSR_DLL)
+pub mod external; // FSR port (`VICTORY_FSR_DLL`)
 #[cfg(windows)]
-pub mod framegen; // KLBF Lab: AMD frame generation (KLBF_FRAMEGEN=1, from gleaf-6)
+pub mod framegen; // AMD frame generation (`KLBF_FRAMEGEN=1`)
 #[cfg(windows)]
 #[allow(dead_code)] // (Op-lite 28 Nov: not wired in yet)
-mod port; // KLBF Lab: renderer port 1 (VICTORY_PORT_CONSTANTS, from rodrion-vi)
+mod port; // Renderer port 1 (`VICTORY_PORT_CONSTANTS`)
 #[cfg(windows)]
-pub mod klbf_bench; // KLBF Lab Bench BM-v1 (PastiiJay/klbf-lab)
+pub mod klbf_bench; // Benchmark BM-v1
 #[cfg(windows)]
-pub mod klbf_keys; // KLBF Lab in-game keys and menu: F8 screenshot, F10 settings, F11 restart
+pub mod klbf_keys; // In-game keys and menu: F8 screenshot, F10 settings, F11 restart
 #[cfg(windows)]
-mod pixels; // KLBF Lab Bench card pixels (from Neptune)
+mod pixels; // Benchmark card pixels
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
 #[cfg(windows)]
@@ -61,13 +61,13 @@ mod draw;
 pub mod dxgi;
 pub mod fence;
 pub mod frame;
-pub mod chunks; // (fox port A) F21 arena chunk meter (VICTORY_CHUNK_METER)
+pub mod chunks; // F21 arena chunk meter (VICTORY_CHUNK_METER)
 #[cfg(windows)] pub mod framelog; // (fox port A) frame log, VICTORY_FRAME_LOG
 #[allow(dead_code)] // (Op-lite 28 Nov: not wired in yet)
-pub mod hangwatch; // (fox port A) VICTORY_HANG_WATCH_S
+pub mod hangwatch; // VICTORY_HANG_WATCH_S
 pub mod lockmeter; // (coder H) F23 engine buffer lock meter (VICTORY_LOCK_METER)
 pub mod knownwrites; // (coder J) own dirty ledger for buffer copies (VICTORY_KNOWN_WRITES=verify|1)
-pub mod hlehooks; // (fox port A) runtime notes with no fox GPU function yet (title_memory_unmapped)
+pub mod hlehooks; // runtime notes with no GPU handler yet (title_memory_unmapped)
 #[cfg(windows)] pub mod shell; // (fox port A) caption text and the game's logo icons
 #[cfg(all(windows, feature = "diagnostics"))]
 mod book;
@@ -87,7 +87,7 @@ mod land;
 pub mod list;
 pub mod object;
 pub mod pipeline;
-pub mod precompiled; // (CGBJ main) device method 0x218 from the title's containers (VICTORY_PRECOMPILED)
+pub mod precompiled; // device method 0x218 from the title's containers (VICTORY_PRECOMPILED)
 #[cfg(windows)]
 mod picked;
 #[cfg(windows)]
@@ -146,7 +146,7 @@ pub mod loadmeter; // (coder G) VICTORY_LOAD_READ_METER
 pub mod pagekinds; // (coder G) VICTORY_PAGE_KINDS (F24/F25)
 #[cfg(windows)]
 mod texback;
-// (Fox port C2) F11 texture detail meter (VICTORY_TEXTURE_DETAIL, off by default).
+// F11 texture detail meter (VICTORY_TEXTURE_DETAIL, off by default).
 #[cfg(all(windows, feature = "diagnostics"))]
 mod texdetail;
 

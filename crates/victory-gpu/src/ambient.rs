@@ -26,9 +26,9 @@
 //! `VICTORY_AMBIENT`:
 //! - unset or `0`/`off`: the title's own output.
 //! - a number: that share of the estimate (1: all of it).
-//! - `constant:<level>`: the constant, as beloooo's fork has it.
+//! - `constant:<level>`: the constant.
 //!
-//! Unset, `KLBF_AMBIENT_EST=1` has all of the estimate (cool_fox's default).
+//! Unset, `KLBF_AMBIENT_EST=1` has all of the estimate.
 //!
 //! `KLBF_NIGHT_LIGHTS=1` (off): unset, 0.8 of the estimate, the air bounded at 1.5 and the
 //! title's own resolved light kept where it is above the estimate (bounded by `most` times
@@ -161,13 +161,13 @@ fn set() -> Set {
 }
 
 /// `KLBF_AMBIENT_EST=1` (off): with `VICTORY_AMBIENT` unset, all of the
-/// estimate, so that shade without rays is not black. DoubleGhosty's default
-/// (DoubleGhosty/cool_fox f4164f86, calibrated at 1 in 64b89673).
+/// estimate, so that shade without rays is not black.
+/// The earlier calibration used a value of 1.
 fn est() -> bool {
     std::env::var_os("KLBF_AMBIENT_EST").is_some_and(|v| v == "1")
 }
 
-/// `KLBF_NIGHT_LIGHTS=1` (off): see the module's notes (after eikkapine/victory-amd).
+/// `KLBF_NIGHT_LIGHTS=1` (off): see the module's notes.
 pub(crate) fn night_lights() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("KLBF_NIGHT_LIGHTS").is_some_and(|v| v == "1"))

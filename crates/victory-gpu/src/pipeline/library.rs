@@ -255,17 +255,17 @@ static CALLS: Mutex<Vec<(u32, &'static str, String, u64)>> = Mutex::new(Vec::new
 thread_local! {
     /// The pipeline this thread is making (its shaders), for [`CALLS`].
     static LABEL: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-    /// (Fox T, foxhound 7fa0e95) Whether the pipeline this thread makes has
+    /// Whether the pipeline this thread makes has
     /// static samplers ([`with_static_samplers`]).
     static STATIC_SAMPLERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// (Fox T, port of foxhound 7fa0e95) The pipelines this thread makes while
+/// The pipelines this thread makes while
 /// the guard lives have static samplers (`samplers`). With
 /// `VICTORY_SAMPLERS_MADE=1` (default off) they are made every run, never
 /// loaded from or stored in the library.
 ///
-/// Why (foxhound's measurement on a 4070 SUPER, `examples/lut3d_probe.rs` there):
+/// Why measurements on a 4070 SUPER:
 /// the driver keeps static samplers in a table of its own and compiles their
 /// places in that table into the pipeline. A pipeline loaded from the library
 /// in another process keeps the places of the process that stored it; where
@@ -643,8 +643,8 @@ static LAST_SAVE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 /// A save running on [`save_due`]'s thread.
 static SAVING_NOW: AtomicBool = AtomicBool::new(false);
 
-/// (Fox port C, from victory-dev; `VICTORY_LIBRARY_SAVE_S`, default 0 =
-/// cool_fox's behaviour; ours ran 10; A/B candidate) Called once a second by the host's sweep: a library with
+/// (`VICTORY_LIBRARY_SAVE_S`, default 0:
+/// off; tested at 10; A/B candidate) Called once a second by the host's sweep: a library with
 /// pipelines not yet written is saved on a thread of its own once that many
 /// seconds passed since the last save. Without it a save came only from a
 /// pipeline worker after a make, at most every 20 s, and at a clean exit:

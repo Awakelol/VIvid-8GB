@@ -1,4 +1,4 @@
-//! (ours, ported from avatarmanz/VIctory-7900XTX e151e71 + 45cad4c) The
+//! The
 //! title's output size on the Series X profile: `KLBF_X_OUTPUT=<w>x<h>`
 //! (alias `VICTORY_OUTPUT`) and its render scale `KLBF_X_RENDER_SCALE`
 //! (alias `VICTORY_RENDER_SCALE`), each off without it. The title then renders to
@@ -27,8 +27,7 @@
 //! (+0x28ef680: 1.0 on Series X, 2/3 on Series S) becomes
 //! `KLBF_X_FSR_QUALITY`'s, AMD's presets: quality 1/1.5 (default), balanced 1/1.7,
 //! performance 1/2, ultraperformance 1/3 (no native AA, 1.0: see below). At 1.0 the Series X memory plan overflows. The picker
-//! and scale sites and their codes are avatarmanz/VIctory-7900XTX 4d7185e's
-//! (from AwkGrep256's Marvisak/VIctory#1793 and avatarmanz#53).
+//! and scale hooks use title-specific sites and codes.
 
 /// What a site's patch came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

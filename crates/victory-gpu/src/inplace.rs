@@ -570,14 +570,14 @@ fn cover_in(views: &BTreeMap<usize, (usize, usize, u64)>, at: usize, len: usize)
 }
 
 /// [`Cover`] of `[at, at + len)` by the title's views as they are now.
-/// (KLBF Lab, renderer port 1) Records an in-place placement made outside [`place_for`] (`crate::port`).
+/// Records an in-place placement made outside [`place_for`] (`crate::port`).
 pub(crate) fn counted(window: bool, bytes: u64) {
     let at = if window { 0 } else { 2 };
     STATS[at].fetch_add(1, Ordering::Relaxed);
     STATS[at + 1].fetch_add(bytes, Ordering::Relaxed);
 }
 
-/// (KLBF Lab, renderer port 1) The whole stretch of views around `[at, at + len)` that follow one another
+/// The whole stretch of views around `[at, at + len)` that follow one another
 /// in virtual memory and in one section alike: `(first_va, bytes, section, offset)`.
 pub(crate) fn stretch(at: usize, len: usize) -> Option<(usize, usize, usize, u64)> {
     stretch_in(&views().views, at, len)

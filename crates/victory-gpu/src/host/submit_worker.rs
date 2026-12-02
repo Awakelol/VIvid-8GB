@@ -2,7 +2,6 @@ use super::*;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-/// after readmet3xt-lab/foxhound 662ed959b
 /// There is at most one handoff outstanding. The submission lock orders
 /// publication and drain, and the relay sees the flight before publication.
 struct Worker {

@@ -1,5 +1,5 @@
-# KLBF Lab: starts the title in Profile X with the settings of Op-lite/victory-scarlett's
-# scripts\play-scarlett.ps1 (same set; only the cache and save folders are KLBF Lab's own).
+# Starts the title in Profile X using the switches from `scripts\play-scarlett.ps1`
+# (with separate cache and save folders).
 #
 #   .\play.ps1 -Game 'D:\Games\MyDump'
 #
@@ -28,7 +28,7 @@
 # -FfxDir      the folder with AMD's signed FidelityFX DLLs (SDK 2.4.0, FSR 4.1.2). Default: ffx\ beside
 #              victory.exe, fetched there once from AMD's GitHub (hash-checked), or D:\KLBF-Lab\ffx-4.1.2 when
 #              ffx\ has none and that has. Without them FSR is turned off: the built-in upscaler is used.
-# -Bench      KLBF Lab Bench BM-v1 (5 min, hands-off; any save, your most recent one): Continue pressed for you.
+# -Bench      Benchmark BM-v1 (5 min, hands-off; any save, your most recent one): Continue pressed for you.
 #              -BenchPlayer <GitHub login> names you on the card (else anonymous).
 #              -BenchLength Short (5 min, the board's test) | Medium (15) | Long (30) | Marathon (60), or the minutes: -BenchLength 60. Same place, longer.
 # -AutoStart   presses through the start screens by itself, for a fresh start with no save
@@ -276,12 +276,12 @@ $set = [ordered]@{
     VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_COPY_PLAIN = '1'; VICTORY_WIDE_TEXTURES = '1'; VICTORY_INDIRECT_GATHER = '1'
     VICTORY_LATE_WAIT_LISTS = '1024'; VICTORY_CARD_FILLS_BATCH = '0'; VICTORY_GATHER_DISPATCH = '0'
 
-    # cool_fox's launcher set, without Series S, VICTORY_THIN and the stand-in ambient light; the keep-busy loop off
+    # Default launcher settings, without Series S, VICTORY_THIN and the stand-in ambient light; the keep-busy loop off
     VICTORY_RELAY = '2'; VICTORY_WIDE_BACK = '1'; VICTORY_RELAY_COPY = '1'; VICTORY_CARD_STEPS = '2'
     VICTORY_INDIRECT_BATCH = '2'; VICTORY_MAP_THREADS = '1'; VICTORY_CARD_AWAKE = '0'; VICTORY_SHOW_AFTER = '1'
     VICTORY_JOIN_PARTS = '8'; VICTORY_UPLOAD_AHEAD = '1'; VICTORY_CARD_BUFFERS_MIN_KB = '64'
 
-    # Textures keep only the levels their views show (the base's default; cool_fox's launcher turned it off)
+    # Textures keep only the levels their views show
     VICTORY_LEVELS_ON_DEMAND = '0'
 
     # This fork's memory and upload switches
@@ -292,14 +292,14 @@ $set = [ordered]@{
     # source's writes within a list (a stale read in the base)
     VICTORY_TABLE_MEMO = '1'; VICTORY_LIST_ALIAS_EXACT = '1'
 
-    # (KLBF Lab v12, 27/11) Every descriptor slot the title writes is passed on in the same frame (Yaekai's
+    # Every descriptor slot the title writes is passed on in the same frame (the
     # 8 GB caps left textures black and roads dark on a 16 GB card)
     VICTORY_HEAP_CHANGED_MAX = '0'; VICTORY_HEAP_PASS_MAX = '0'
 
-    # (KLBF Lab, 27/11) Every pipeline the title creates is written down, so the launcher makes them ahead next time
+    # Every pipeline the title creates is written down, so the launcher makes them ahead next time
     VICTORY_PIPELINE_BOOK = '1'
 
-    # (KLBF Lab v12, 27/11) Left off after a real play session showed characters in a T-pose, black textures
+    # Left off after a real play session showed characters in a T-pose, black textures
     # and missing buildings with them on, and a clean picture with them off (one of them is the cause; being
     # narrowed down): VICTORY_LIST_HOLD, VICTORY_WINDOWS_BAR_MB, VICTORY_SOFT_VIEWS, VICTORY_SAMPLERS_MADE,
     # VICTORY_TABLE_NAMED_ONLY, VICTORY_QUEUE_MARKS. VICTORY_PORT_CONSTANTS is ON again since VIvid 1/12 (below):
@@ -318,8 +318,8 @@ $set = [ordered]@{
     # gave it last frame's)
     VICTORY_PLANE_NOW = '1'
 
-    # (VIvid 29/11) A texture the title fills by a GPU copy keeps the copy when our late upload lands (Xeltax/VIcky
-    # 3f398f6e): Cal's printed shirt speckled without it, clean with it; '0' turns it off
+    # A texture the title fills by a GPU copy keeps the copy when our late upload lands.
+    # Cal's printed shirt speckled without it, clean with it; '0' turns it off
     VICTORY_COPY_DEST_KEEP = '1'
 
     # (VIvid 29/11) Card memory: give empty texture blocks / idle copies back when over the Windows budget, and no new block
@@ -343,13 +343,13 @@ if ($Safe8GB) { $set.KLBF_8GB_SAFE = '1' }
 if ($EmergencyReclaim) { $set.KLBF_EMERGENCY_RECLAIM = '1' }
 if ($Output) { $set.KLBF_X_OUTPUT = $Output }
 if ($FsrX) {
-    # (KLBF Lab, 27/11) The title's FidelityFX path in Series X, to the PC FSR DLL
+    # The title's FidelityFX path in Series X, to the PC FSR DLL
     $fsrDll = Join-Path $FfxDir 'amd_fidelityfx_upscaler_dx12.dll'
     if (-not (Test-Path -LiteralPath $fsrDll)) { throw "AMD FSR not found: $fsrDll (use -FfxDir)" }
     $set.VICTORY_FSR_DLL = $fsrDll; $set.KLBF_X_FSR = '1'; $set.KLBF_X_FSR_QUALITY = $FsrQuality
 }
 if ($FrameGen) {
-    # (KLBF Lab, 27/11) AMD's frame generation, fed by the FSR upscale: its DLLs beside the upscaler's
+    # AMD's frame generation, fed by the FSR upscale: its DLLs beside the upscaler's
     if (-not $FsrX -and -not $Fsr) { throw '-FrameGen needs -FsrX (Profile X) or -Fsr (Profile S): it is fed by the FSR upscale.' }
     foreach ($dll in 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_framegeneration_dx12.dll') {
         if (-not (Test-Path -LiteralPath (Join-Path $FfxDir $dll))) { throw "AMD frame generation needs $dll in $FfxDir" }
@@ -362,7 +362,7 @@ if ($AutoStart) {
     $set.VICTORY_AUTO_INPUT = 'd>=15,rep(A,1,d<10),w3,d>=20,w1,rep(A,1,d>=35),w1.5,Down,w7,Down,w0.6,A,w1.5,A,w0.7,Down,w0.5,A,w0.7,Down,w0.5,A'
 }
 if ($SkipMovies) { $set.VICTORY_SKIP_MOVIES = $(if ($SkipMovies -eq 'all') { 'open' } else { $SkipMovies }) }
-# -Bench (KLBF Lab Bench BM-v1, docs/klbf/BENCH-BM-V1.md): the bench on, the movies skipped, and the start
+# -Bench (benchmark BM-v1, docs/klbf/BENCH-BM-V1.md): the bench on, the movies skipped, and the start
 # screens and Continue pressed by themselves (the most recent save loads, any place); touch nothing.
 if ($Bench) {
     $set.KLBF_BENCH = 'bm-v1'; $set.KLBF_BENCH_PLAYER = $BenchPlayer; $set.KLBF_BENCH_LENGTH = @{ '5' = 'short'; '15' = 'medium'; '30' = 'long'; '60' = 'marathon' }[$BenchLength]; if (-not $set.KLBF_BENCH_LENGTH) { $set.KLBF_BENCH_LENGTH = $BenchLength.ToLower() }
@@ -418,7 +418,7 @@ $stamp = Get-KlbfShaderStamp $Victory $Build $set['VICTORY_PROBE_RAYS'] $set['VI
 $have = if (Test-Path -LiteralPath $mark) { Get-Content -LiteralPath $mark -TotalCount 1 } else { '' }
 # From the setup window: "Prepare shaders", or Play / Run benchmark with shaders to prepare. (27/11, owner) No
 # "Later": the preparation runs first, in its window, and only its end starts the game; Cancel (or a failure)
-# goes back to KLBF Lab Settings, nothing started.
+# goes back to the launcher settings, nothing started.
 if ($menuAction -and -not $NoPrecompile -and ($menuAction -eq 'prepare' -or $have -ne $stamp) -and (Test-Path -LiteralPath $rpf -PathType Leaf)) {
     # Translation and the pipelines of earlier runs, in the one window
     $prepared = Show-KlbfPrepare $Victory $rpf $book
@@ -486,7 +486,7 @@ if ($FsrX) { Write-Host "AMD FSR (Profile X): $FsrQuality, output $(if ($Output)
 if ($FrameGen) { Write-Host 'AMD frame generation: on (two frames shown per real one; more latency at a low base frame rate)' }
 Write-Host "Cache: $Cache"
 Write-Host "Saves: $Data"
-# -Fsr (KLBF Lab): Profile S, whose title upscales with FSR 4, the calls going to the PC's FSR DLL
+# -Fsr: Profile S, whose title upscales with FSR 4, the calls going to the PC's FSR DLL
 # (VICTORY_FSR_DLL, in -FfxDir).
 # (27/11) The game window takes the keyboard at once (F8, F10, F11, Alt+F4 without a click first)
 $null = Grant-KlbfForeground

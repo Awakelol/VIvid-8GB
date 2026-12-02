@@ -240,7 +240,7 @@ impl<W: Work> Lane<W> {
                 }
                 (state.asked, state.next)
             };
-            // (Fox port C) The submit thread at work, for the frame log
+            // The submit thread at work, for the frame log
             // ("submit thread: at work ... (user, kernel)").
             let started = std::time::Instant::now();
             let (user, kernel) = crate::framelog::thread_times();

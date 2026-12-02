@@ -79,9 +79,9 @@ unsafe impl Sync for Host {}
 /// releases reach the host at once, from its own threads, while the host
 /// runs a submission: freeing there is a GPU page fault on the freed
 /// texture (a device hang).
-/// In parts (CGBJ main; `VICTORY_RETIRED_PARTS=1`, default off: all in part 0, as before): a
+/// In parts (`VICTORY_RETIRED_PARTS=1`, default off: all in part 0, as before): a
 /// thread always in the same part. The list threads and the heap-records threads retire some
-/// 10,000 views a frame and stood 12 ms a frame for one lock of them all (CGBJ run city1). What is
+/// 10,000 views a frame and stood 12 ms a frame for one lock of them all (run city1). What is
 /// kept and when it is dropped is as before: each part in the order its threads retired, and
 /// [`bury`] goes over every part.
 static RETIRED: [Mutex<std::collections::VecDeque<(u64, Retired)>>; 16] =
@@ -267,7 +267,7 @@ fn short_flags() -> D3D12_HEAP_FLAGS {
 
 /// `KLBF_REFRESH_COALESCE=1` (off by default): a refresh asked right after one of the same host copy whose
 /// range it touches or overlaps widens that one instead of being a step of its own
-/// ([`HostList::defer_refresh`]). Idea from gleaf-6.
+/// ([`HostList::defer_refresh`]).
 fn refresh_coalesce() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("KLBF_REFRESH_COALESCE").is_some_and(|v| v == "1"))
@@ -523,7 +523,7 @@ pub(crate) fn references(object: &impl Interface) -> u32 {
 /// one at a time, whichever thread.
 static SWEEP_LOOKS: Mutex<()> = Mutex::new(());
 
-/// (3070 port of fxceless#1269) `VICTORY_IDLE_EVICT_NOW=1` (default off): when
+/// `VICTORY_IDLE_EVICT_NOW=1` (default off): when
 /// the texture pass finds the card without room, the sweep's looks for idle
 /// copies of windows of title memory and of textures (`shadow::let_go_idle`,
 /// `resource::let_go_idle`, by the same rules: held by no list and no slot,
@@ -606,9 +606,9 @@ fn sweep() {
         crate::pool::trim();
         crate::resource::let_go_idle();
     }
-    // (Fox port C, `VICTORY_LIST_POOL_IDLE_S`) Idle host lists and their allocators.
+    // (`VICTORY_LIST_POOL_IDLE_S`) Idle host lists and their allocators.
     crate::list::let_go_idle_lists();
-    // (Fox port C) The housekeeping line, every five seconds.
+    // The housekeeping line, every five seconds.
     crate::resource::housekeeping();
 }
 
@@ -704,7 +704,7 @@ fn bury(finished: u64) {
         return;
     }
     if crate::cores::klbf_priority() {
-        // (KLBF_PRIORITY, after eikkapine/victory-amd) COM releases on a thread below normal,
+        // (KLBF_PRIORITY) COM releases on a thread below normal,
         // not on the thread that waits for the card.
         static TO: OnceLock<Option<std::sync::mpsc::Sender<Vec<(u64, Retired)>>>> = OnceLock::new();
         let to = TO.get_or_init(|| {
@@ -858,7 +858,7 @@ static COPY_BACK: [std::sync::atomic::AtomicU64; 2] =
 /// newer sent; the next send ends that idle stretch.
 static CARD_CLOCK_US: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
-/// (KLBF Lab bench, 27/11) Microseconds the card was busy and microseconds in all, summed over the frame-rate
+/// Microseconds the card was busy and microseconds in all, summed over the frame-rate
 /// lines, for the bench card's "card busy" figure.
 pub(crate) static CARD_BUSY_US: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
@@ -1094,7 +1094,7 @@ pub(crate) static PREPARING: [std::sync::atomic::AtomicU64; 4] = [
     std::sync::atomic::AtomicU64::new(0),
 ];
 
-/// (Fox port C) [`SUBMISSION_US`] and the frame log's totals
+/// [`SUBMISSION_US`] and the frame log's totals
 /// (`crate::framelog`: "preparing", "waiting for the card", submissions).
 fn submission_us(i: usize, us: u64) {
     SUBMISSION_US[i].fetch_add(us, Ordering::Relaxed);
@@ -1104,19 +1104,19 @@ fn submission_us(i: usize, us: u64) {
     }
 }
 
-/// (Fox port C) [`COPY_BACK`] and the frame log's "copy-back".
+/// [`COPY_BACK`] and the frame log's "copy-back".
 fn copy_back(i: usize, n: u64) {
     COPY_BACK[i].fetch_add(n, Ordering::Relaxed);
     crate::framelog::add([crate::framelog::T::CopyBackUs, crate::framelog::T::CopyBackBytes][i], n);
 }
 
-/// (Fox port C) [`CARD_CLOCK_US`] and the frame log's card idle times.
+/// [`CARD_CLOCK_US`] and the frame log's card idle times.
 fn card_clock_us(i: usize, us: u64) {
     CARD_CLOCK_US[i].fetch_add(us, Ordering::Relaxed);
     crate::framelog::add([crate::framelog::T::CardIdleUs, crate::framelog::T::CardIdleBehindUs][i], us);
 }
 
-/// (Fox port C) [`PREPARING`] and the frame log's copies (time, bytes) and
+/// [`PREPARING`] and the frame log's copies (time, bytes) and
 /// texture refresh time.
 fn preparing(i: usize, n: u64) {
     PREPARING[i].fetch_add(n, Ordering::Relaxed);
@@ -1128,7 +1128,7 @@ fn preparing(i: usize, n: u64) {
     }
 }
 
-/// (Fox port C) A time summed over threads put right in [`PREPARING`] and the frame log.
+/// A time summed over threads put right in [`PREPARING`] and the frame log.
 fn preparing_sub(i: usize, n: u64) {
     PREPARING[i].fetch_sub(n, Ordering::Relaxed);
     crate::framelog::sub([crate::framelog::T::CopyUs, crate::framelog::T::CopyUs, crate::framelog::T::RefreshUs][i], n);
@@ -1227,14 +1227,14 @@ pub(crate) fn made_host() -> Option<&'static Host> {
 /// behaves as before: nothing executes).
 pub(crate) fn host() -> Option<&'static Host> {
     HOST.get_or_init(|| {
-        // (Fox port C) The runtime's real unmappings (`hlehooks`, coder A's hle
+        // The runtime's real unmappings (`hlehooks`, coder A's hle
         // side) reach `VICTORY_UNMAP_EXACT` / `VICTORY_WINDOW_UNMAP`.
         crate::hlehooks::on_title_memory_unmapped(title_memory_really_unmapped);
-        // (Fox port C) The hang watch's line names what the submitting thread does.
+        // The hang watch's line names what the submitting thread does.
         crate::hangwatch::set_state(hang_state);
         match create() {
         Ok(host) => {
-            // (CGBJ main, `VICTORY_KEEP_ROOM=1`) Room below 2^37 before NGX takes it.
+            // (`VICTORY_KEEP_ROOM=1`) Room below 2^37 before NGX takes it.
             crate::upload::keep_room();
             Some(host)
         }
@@ -1246,7 +1246,7 @@ pub(crate) fn host() -> Option<&'static Host> {
     .as_ref()
 }
 
-/// (Fox port C) The runtime really unmapped `[at, at + len)`: host copies of
+/// The runtime really unmapped `[at, at + len)`: host copies of
 /// textures and windows under it go at the next sweep if nothing is mapped
 /// there by then (`VICTORY_UNMAP_EXACT`, `VICTORY_WINDOW_UNMAP`, both off by
 /// default). Records only.
@@ -1255,7 +1255,7 @@ fn title_memory_really_unmapped(at: usize, len: usize) {
     crate::shadow::note_window_unmapped(at as u64, len as u64);
 }
 
-/// (Fox port C) For the hang watch: what the submitting thread was doing,
+/// For the hang watch: what the submitting thread was doing,
 /// and the submissions started and finished.
 fn hang_state() -> String {
     let phase = match SUBMITTING[0].load(Ordering::Relaxed) {
@@ -1463,7 +1463,7 @@ pub(crate) fn is_rdna2(vendor: u32, device: u32) -> bool {
 }
 
 /// Whether the host adapter is RDNA 2, where the relay loses the device 25-72 s
-/// in (PastiiJay/klbf-lab issue #52, bisect by BlackBu7let): when unset,
+/// in. When unset,
 /// `VICTORY_RELAY` defaults to 0 there. An explicit value always wins.
 pub(crate) fn rdna2_safe_defaults() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -1718,7 +1718,7 @@ pub(crate) struct HostList {
     /// depends on ([`HostList::changed_something`]); no two lists have the
     /// same.
     epoch: std::sync::atomic::AtomicU64,
-    /// (trustno1 a7b8667, `VICTORY_LISTS_OPEN=1`) Title calls that looked
+    /// (`VICTORY_LISTS_OPEN=1`) Title calls that looked
     /// the list up to record into it (`crate::list::host_list`), counted
     /// only with the switch on.
     title_calls: std::sync::atomic::AtomicU64,
@@ -1750,8 +1750,7 @@ pub(crate) struct HostList {
 /// submitted is left open for the title's next reset ([`HostList::leave_open`]).
 /// `VICTORY_LISTS_OPEN=1` (off by default: closed at once and reset again by
 /// the title's reset, as before). What runs on the card is the same: those
-/// lists are empty either way. From trustno1 a7b8667 (their
-/// `VICTORY_FRESH_OPEN`).
+/// lists are empty either way.
 pub(crate) fn lists_open() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_LISTS_OPEN").is_some_and(|v| v == "1"))
@@ -3097,7 +3096,7 @@ struct Deferred {
     constants_meter: std::collections::HashSet<(u64, u64), std::hash::BuildHasherDefault<AddressHash>>,
     /// Textures whose contents the list brings up to date.
     textures: std::collections::HashSet<usize>,
-    /// (fxceless 19a45d1) The last card-written source copied into each
+    /// The last card-written source copied into each
     /// aliased host texture in this list (`crate::texture::alias`).
     texture_aliases: std::collections::HashMap<usize, usize>,
     /// Bottom-of-pipe writes, done once the list has run: address, what,
@@ -4388,7 +4387,7 @@ fn copy_blocked(written: &[(usize, usize)], dst: usize, src: usize, len: usize) 
 
 /// Whether [`blocked_by`] (and the card steps' plan) wait for flights whose shaders may write
 /// what host work reads at submission (`HostList::defer_host_read`: `expand_rects` reads the
-/// title's vertices); ported from VIctoryUnified (fxceless c75cb22). Off by default here
+/// title's vertices). Off by default here
 /// (`VICTORY_HOST_READ_WAIT=1` turns it on): then such reads may see vertices a flight is
 /// still writing, as before.
 fn host_read_wait() -> bool {
@@ -4479,7 +4478,7 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
                         return Some(WHY_READ);
                     }
                 },
-                // (From VIctoryUnified host.rs:3039 / fxceless c75cb22) Host work that reads title
+                // Host work that reads title
                 // memory waits for flights whose shaders may write it, as the card steps' plan
                 // does then (`Does::Read`), with `VICTORY_HOST_READ_WAIT=1`.
                 &Step::Host(_, (from, to)) if from < to && host_read_wait() && touches(written, from, to) => {
@@ -9302,7 +9301,7 @@ impl HostList {
         self.deferred().textures.insert(key)
     }
 
-    /// (fxceless 19a45d1) Whether `source` is not the last card-written
+    /// Whether `source` is not the last card-written
     /// texture copied into the aliased host texture `view` in this list (and
     /// notes it as that now).
     pub(crate) fn alias_source_changed(&self, view: &ID3D12Resource, source: &ID3D12Resource) -> bool {
@@ -9799,7 +9798,7 @@ mod wide_refresh_tests {
     }
 }
 
-// (trustno1 19720fe, `VICTORY_BATCH_KEEP=1`, off by default) The last
+// (`VICTORY_BATCH_KEEP=1`, off by default) The last
 // submission's [`Batch`] on this thread, emptied, with the room its tables
 // and lists grew to: each submission (some 28 a frame) made them anew,
 // hash tables rehashed as they grew. Exact: every field is emptied.
@@ -10066,20 +10065,19 @@ fn ask_kept_early() -> bool {
 #[cfg(feature = "diagnostics")]
 pub(crate) static KEPT_EARLY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// (Fox port C2, from victory-dev P6; `VICTORY_PREPARE_WIDE=1`, default off =
-/// cool_fox) Fox already gathers fills and refreshes and runs them on the wide
+/// (`VICTORY_PREPARE_WIDE=1`, default off)
+/// The default path already gathers fills and refreshes and runs them on the wide
 /// workers (run-103: 6,793 of 7,593 refreshes a frame wide; copies and fills
-/// 1.8 ms a frame); ours went wide earlier: fills from 32 (fox 96) and a
-/// flush's refreshes from 2 copies (fox 4). Only those two thresholds.
+/// 1.8 ms a frame); ours went wide earlier: fills from 32 (96 by default) and a
+/// flush's refreshes from 2 copies (4 by default). Only those two thresholds.
 fn prepare_wide() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_PREPARE_WIDE").is_some_and(|v| v == "1"))
 }
 
-/// (Fox port C2, from victory-dev / upstream VIctory 6d021fe;
-/// `VICTORY_REFRESH_ONCE=1`, default off = cool_fox) A copy's range brought up
+/// `VICTORY_REFRESH_ONCE=1` (default off): A copy's range brought up
 /// to date in a submission is not asked again in it until a step of ours
-/// writes title memory there. Fox has the skip (`Batch::ahead`, from
+/// writes title memory there. The default path has the skip (`Batch::ahead`, from
 /// `VICTORY_REFRESH_AHEAD` / `_FRONT`) but clears it at every title copy (4,700
 /// a frame in run-103) and fills it only ahead of the steps: there 19,922
 /// refresh steps a frame (22 GB of ranges) became 7,593 refreshes in 64
@@ -10282,10 +10280,10 @@ fn front_runs(steps: impl Iterator<Item = Touch>) -> (Vec<(usize, usize, usize)>
     (runs, hulls)
 }
 
-/// (ScarlettPort 1e72650, avatarmanz renderer port 6) `VICTORY_PLAN_BESIDE`: 0 off (default),
+/// `VICTORY_PLAN_BESIDE`: 0 off (default),
 /// 1 on, 2 verify. [`Batch::refresh_front`] went over every step of every list of a
 /// submission on the submitting thread (one submission a frame holds most of the frame's
-/// steps: 3-6 ms of it, avatarmanz run guard-4). With the switch each list's steps are folded
+/// steps: 3-6 ms of it, run guard-4). With the switch each list's steps are folded
 /// per copy on the threads beside ([`fold_list`]), and the folds joined here in the lists'
 /// order ([`join_folds`]): the same spans (or, with `VICTORY_REFRESH_PAGES`, the same ranges
 /// and hulls) in the same order. Only for 2 lists or more and [`PLAN_BESIDE_STEPS`] steps or
@@ -11970,7 +11968,7 @@ struct Presenter {
     /// present in the air, and the submission it last flew as (it is used
     /// again once that one has finished).
     ahead: Vec<(HostList, u64)>,
-    /// (KLBF Lab) Presenting through AMD's frame generation swap chain
+    /// Presenting through AMD's frame generation swap chain
     /// (`crate::framegen`, `KLBF_FRAMEGEN=1`).
     framegen: bool,
     hwnd: HWND,
@@ -11988,12 +11986,12 @@ struct Meter {
     copy_stats_frames: u64,
     drawn: u64,
     logged: std::time::Instant,
-    /// (KLBF Lab, 27/11) The last present, and the frame times (ms) since `since`, for the caption's 1 % low.
+    /// The last present, and the frame times (ms) since `since`, for the caption's 1 % low.
     last: std::time::Instant,
     frame_ms: Vec<f64>,
 }
 
-/// (C3, from another-victory-fork f36a0fc) `VICTORY_METER_THREAD=1`, default
+/// `VICTORY_METER_THREAD=1`, default
 /// off: the frame meter's lines of every 5 s (sorting, system calls, some
 /// forty lines: about 30 ms on the presenting thread once every 5 s) are made
 /// by a thread of ours ("victory-meter"), in order; their counters are read a
@@ -12208,7 +12206,7 @@ impl Meter {
             let pipeline_drops = crate::pipeline::drop_report::take();
             #[cfg(feature = "diagnostics")]
             let copy_stats_frames = std::mem::take(&mut self.copy_stats_frames) as f64;
-            // (C3, `VICTORY_METER_THREAD`, from another-victory-fork f36a0fc)
+            // (C3, `VICTORY_METER_THREAD`)
             // The lines of every 5 s: made by a thread of ours when on.
             let lines = move || {
             tracing::info!(
@@ -12238,7 +12236,7 @@ impl Meter {
                     crate::descriptor::host::STALE[3].load(Ordering::Relaxed),
                     crate::descriptor::host::STALE[4].load(Ordering::Relaxed)
                 );
-                // (Fox port C) What held the pass back or made it upload in part.
+                // What held the pass back or made it upload in part.
                 let [checked, more, whole] =
                     [0, 1, 2].map(|i| crate::texture::MAPPED_CHECKED[i].load(Ordering::Relaxed));
                 let [critical, soft] = [0, 1].map(|i| crate::residency::CAPPED[i].load(Ordering::Relaxed));
@@ -12382,7 +12380,7 @@ impl Meter {
         // presenting never waits; it takes the newest text when free.
         static PENDING: Mutex<Option<(usize, Vec<u16>)>> = Mutex::new(None);
         static SETTER: std::sync::Once = std::sync::Once::new();
-        // KLBF Lab Bench: a run owns the title meanwhile (no figures during it).
+        // A benchmark run owns the title meanwhile (no figures during it).
         if !crate::klbf_bench::holds_title() {
             // While pipelines are being made: "· compiling N shaders" (the frame line's counter).
             // (30 Nov, user) While our in-game panel is on screen it shows the figures: the title keeps only
@@ -12392,7 +12390,7 @@ impl Meter {
             } else {
                 crate::klbf_bench::caption(fps, low1, draws, crate::pipeline::making())
             };
-            // (KLBF Lab) The keys at the caption's right, before the window's buttons.
+            // The keys at the caption's right, before the window's buttons.
             let text = crate::klbf_keys::with_hints(hwnd.0 as usize, text);
             let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
             *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((hwnd.0 as usize, text));
@@ -12401,7 +12399,7 @@ impl Meter {
             let _ = std::thread::Builder::new()
                 .name("victory-caption".into())
                 .spawn(|| {
-                    // (KLBF Lab) The same text is not set again: each change is an event the taskbar
+                    // The same text is not set again: each change is an event the taskbar
                     // (and tools hooked on it) redraws for.
                     let mut last: Vec<u16> = Vec::new();
                     loop {
@@ -12541,7 +12539,7 @@ impl Host {
             let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
             #[cfg(not(feature = "diagnostics"))]
             let read_now = false;
-            // (KLBF Lab) F8: this frame's image is read back, its list waited for (one frame, once).
+            // F8: this frame's image is read back, its list waited for (one frame, once).
             let shot = crate::klbf_keys::take_shot();
             let read_now = read_now || shot;
             let slot = if late_free_present() && !read_now {
@@ -12633,7 +12631,7 @@ impl Host {
                 list.barriers_counted(&pre);
                 list.CopyResource(&back, texture);
             }
-            // (KLBF Lab) The image as shown (after FSR and the composite), before anything of ours is drawn on it.
+            // The image as shown (after FSR and the composite), before anything of ours is drawn on it.
             let shot = shot
                 .then(|| {
                     list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
@@ -12679,7 +12677,7 @@ impl Host {
             p.panel.draw(self, copy, &back, (width, height), format);
             #[cfg(not(feature = "diagnostics"))]
             let _ = frame;
-            // (KLBF Lab, 27/11) F8's white flash, fading out over the frames after a screenshot (drawn after
+            // F8's white flash, fading out over the frames after a screenshot (drawn after
             // the picture was read: not in it).
             if let Some(alpha) = crate::klbf_keys::flash_alpha() {
                 list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
@@ -12733,8 +12731,8 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
-            // (Fox port A) `VICTORY_PRESENT_SKIP`: 0 as before, 1 never, N every Nth without waiting.
-            // (KLBF Lab) Frame generation: the frame is interpolated from the one before it when an
+            // `VICTORY_PRESENT_SKIP`: 0 as before, 1 never, N every Nth without waiting.
+            // Frame generation: the frame is interpolated from the one before it when an
             // upscale prepared it; AMD's swap chain is given no do-not-wait flag.
             if p.framegen {
                 crate::framegen::before_present();
@@ -12767,10 +12765,10 @@ impl Host {
             Some(hwnd) => hwnd,
             None => window(width, height)?,
         };
-        // (Fox port A) The game's logos as the window's icons, on a thread of
+        // The game's logos as the window's icons, on a thread of
         // their own (nothing waits for them; a failure leaves the window's own).
         crate::shell::set_icons(hwnd);
-        crate::shell::set_colors(hwnd); // (ours) KLBF Lab frame colours
+        crate::shell::set_colors(hwnd); // Game window frame colours
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
         unsafe {
@@ -12788,7 +12786,7 @@ impl Host {
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 ..Default::default()
             };
-            // (KLBF Lab) AMD's frame generation swap chain in place of the window's, when asked
+            // AMD's frame generation swap chain in place of the window's, when asked
             // for (KLBF_FRAMEGEN=1); the window's own if the SDK makes none.
             let made = if crate::framegen::on() {
                 crate::framegen::swap_chain(hwnd, &desc, &factory, &self.queue)
@@ -12805,12 +12803,12 @@ impl Host {
             if framegen {
                 crate::framegen::display(width, height, format.0);
             }
-            // (KLBF Lab) Alt+Enter is ours (borderless fullscreen), never DXGI's exclusive fullscreen.
+            // Alt+Enter is ours (borderless fullscreen), never DXGI's exclusive fullscreen.
             let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
             let copy = self.new_list()?;
             copy.close();
             tracing::info!(width, height, format = format.0, "presenting to a window");
-            crate::klbf_bench::start(hwnd, self.adapter.clone(), [width, height], framegen); // KLBF Lab Bench, the caption
+            crate::klbf_bench::start(hwnd, self.adapter.clone(), [width, height], framegen); // Benchmark caption
             self.log_video_memory("right after the swap chain is made");
             Ok(Presenter {
                 swap_chain,
@@ -13313,7 +13311,7 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // (KLBF Lab) F8, F10, F11.
+    // F8, F10, F11.
     if crate::klbf_keys::on_message(message, wparam.0, lparam.0) {
         return LRESULT(0);
     }

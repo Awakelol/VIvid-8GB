@@ -2,7 +2,7 @@
 //! FidelityFX upscaler of the PC, `VICTORY_FSR_DLL`). The title holds our
 //! console objects; a PC library needs the host device, the host command
 //! list the title's list records onto, and the host textures behind the
-//! title's. (KLBF Lab: ported from our Neptune base to Oplite's.)
+//! title's.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
@@ -14,7 +14,7 @@ pub fn host_device() -> Option<*mut c_void> {
     crate::host::host().map(|h| windows::core::Interface::as_raw(&h.device))
 }
 
-/// (KLBF Lab, 27/11) `f` given a throwaway D3D12 device on the card the host will use (the
+/// `f` given a throwaway D3D12 device on the card the host will use (the
 /// high-performance one, else Windows' default), before the host is made: to try a PC library first.
 /// `None` without a D3D12 card.
 pub fn with_probe_device<R>(f: impl FnOnce(*mut c_void) -> R) -> Option<R> {

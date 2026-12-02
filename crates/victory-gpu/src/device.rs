@@ -518,7 +518,7 @@ pub(crate) mod methods {
 }
 
 /// The host device's state: the console's device is removed when the host's is
-/// (VIctory 13185f5: the default answer, E_NOTIMPL, reads as a lost device).
+/// The default answer, E_NOTIMPL, reads as a lost device.
 extern "system" fn removed_reason(_: This) -> HRESULT {
     #[cfg(windows)]
     if let Some(host) = crate::host::host() {

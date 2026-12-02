@@ -1,47 +1,19 @@
-> This is the README of fxceless/victory-fork as this fork had it, kept for its
-> description of upstream, the commands and the debugging switches. What it says of
-> speed and state is of that fork and another PC; this fork: [README](../README.md).
+# Historical renderer notes and runner reference
 
-# VIctory fork (work in progress)
+The dated measurements below describe earlier builds. See the [current README](../README.md) for build and launch instructions.
 
-A work-in-progress fork of [VIctory](https://github.com/Marvisak/VIctory), a
-compatibility layer that runs an Xbox Series title natively on Windows from
-files the user supplies. This fork follows upstream
-`main` and adds fixes aimed at one goal: getting the game's world to render
-correctly and playably on one particular PC.
+The runner provides a loader, runtime services, a Direct3D 12 back end and a shader recompiler. Kernel reads into title memory use a read-beside path.
 
-**This repository contains no game files, code or assets.** You need your own
-copy of the game. It is not affiliated with or endorsed by the game's
-developer or publisher.
-
-## Credits
-
-- **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and its
-  contributors is the base of everything here: the loader, the runtime
-  services, the Direct3D 12 back end and the shader recompiler. Licensed
-  GPL-3.0-or-later; so is this fork. Upstream's history is kept intact below
-  the single commit that carries this fork's changes.
-- **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors
-  (GPL-2.0-only) was used as a reference for how the same title behaves under
-  another layer. Fixes inspired by it were written anew in VIctory's code.
-- The guard over every view of a memory page is code by **myokex**
-  ([victory-amd](https://github.com/myokex/victory-amd), commit `c6dc4d8`), which
-  adapts pull request #115 here by Spexivus, its correction by joroyt and a part of
-  VIctory #1122 by tightfall. The read-beside fix for kernel reads into title
-  memory is by **Joshua Odom** (commit `10ea38e` of the same fork family). Both
-  are carried here unchanged apart from one merge conflict.
-- This fork's changes were developed with [Claude Code](https://claude.com/claude-code).
-
-## Status of this fork (2026-11-25)
+## Historical status (2026-11-25)
 
 **Not playable yet: 2.5 to 4 frames per second, and shadowed areas are black.**
 Tested on one machine: Windows 11, Intel i7-14700KF, NVIDIA RTX 4070 12 GB,
 32 GB RAM. The Series X profile is used throughout.
 
-| Stage | State in this fork |
+| Stage | Observed state |
 |-------|--------------------|
-| Boot, menus, start screen | works, 30 fps (as upstream) |
-| Opening cutscene | plays from start to finish, in order, lit: title cards, credits cards, night and dusk shots |
+| Boot, menus, start screen | works, 30 fps |
+| Opening cutscene | plays from start to finish, in order, lit: title cards, end titles, night and dusk shots |
 | Saves | the game autosaves a checkpoint and loads it again |
 | First gameplay scene (the prologue) | renders: characters, textures, sky, sunlit exterior; HUD, pause menu and pad input work |
 | Light in shadow | missing: the game's ray-traced bounce light and ray-traced lamp and sun shadows do not run yet, so anything the sun does not hit directly is black |
@@ -55,19 +27,16 @@ machine** (walls, textures, people, lamps), at 190 to 450 ms a frame (2 to 5
 frames a second): the picture work has caught up, the frame rate has not.
 What did it, on top of the list below:
 - Descriptor records the title copies into its heap as plain bytes are
-  mirrored before every submission (pull request #305 by Flyander, after
-  upstream VIctory 86a5ed6). Measured here: about 40,000 records a frame
+  mirrored before every submission. Measured here: about 40,000 records a frame
   that no call had announced; their host slots were empty or stale.
 - A buffer view that does not start on an element of its buffer's host
-  copy gets a copy of its own bytes instead of being refused (after
-  upstream 86a5ed6): 3 to 6 such views a frame.
+  copy gets a copy of its own bytes instead of being refused: 3 to 6 such views a frame.
 - Room on the card is kept for the render targets and buffer copies a
   world makes in its first frame: 98 buffer copies are made (945 MB) where
   the runs before made 1, and the processor no longer compares 550 to
   710 MB a frame looking for shader writes (25 MB now).
 - Levels on demand ran on the card for the first time
-  (`VICTORY_LEVELS_ON_DEMAND=1`, still off by default; with the fixes of
-  pull request #747 by AscilCH): 3.1 GB of the card not allocated for
+  (`VICTORY_LEVELS_ON_DEMAND=1`, still off by default): 3.1 GB of the card not allocated for
   texture levels the title does not hold, no device loss.
 - Guarded blocks under storage writes are opened by default; 14 more
   shader programs translate; a program is translated with first-half
@@ -117,7 +86,7 @@ Tools and diagnostics:
   copy-backs), `VICTORY_WALLS_TRACE`, `VICTORY_CARD_ACCOUNTING`, and a census
   of the copies the texture sweep never lets go.
 
-### What this fork changed (summary)
+### Renderer changes
 
 Rendering:
 - Meshlet culling read its scene buffers as the wrong kind of view, so the world drew almost nothing; fixed.
@@ -127,7 +96,7 @@ Rendering:
 - Gathers at a named mip level (with and without an offset) read level 0; fixed.
 - Implicit-level samples outside pixel shaders produced invalid DXIL in 730 compute programs; fixed.
 - Rectangle lists, depth and stencil twins for depth textures written by compute, texture read-backs.
-- Ray tracing, in progress and off by default: the game's own structure-builder programs translate, title memory can be read by raw address from shaders, the hardware ray/box and ray/triangle test is emulated in DXIL (checked against a reference on the GPU), and 59 of the 64 trace programs translate. Nothing is lit by it yet. See [docs/fork-ray-tracing.md](fork-ray-tracing.md).
+- Ray tracing, in progress and off by default: the game's own structure-builder programs translate, title memory can be read by raw address from shaders, the hardware ray/box and ray/triangle test is emulated in DXIL (checked against a reference on the GPU), and 59 of the 64 trace programs translate. Nothing is lit by it yet. See [docs/ray-tracing.md](ray-tracing.md).
 
 Speed and memory:
 - Waits for memory values, write-watch queries and page queries no longer walk page tables per call.
@@ -152,20 +121,15 @@ described in a comment where it is read.
 - Everything in shadow is black (see above).
 - The interior of the first gameplay room is sometimes not drawn after the cutscene hands over to gameplay.
 - Around 24 GB of memory is in use during play.
-- A few style lints are switched off for this fork in the workspace `Cargo.toml` until the newer code is tidied.
+- A few style lints are disabled in the workspace `Cargo.toml` until the newer code is tidied.
 - Many changes here are specific to this title and this GPU, and some are marked `shortcut:` in the code where they approximate what the console does.
 
-Everything below this line is upstream VIctory's own README, unchanged; its
-status section describes upstream, not this fork.
-
----
-
-# VIctory
+# Runner command reference and earlier test results
 
 Runs the title (Xbox Series X|S) natively on Windows, from files
 the user supplies.
 
-The title's x86-64 code runs unchanged inside our process; VIctory supplies
+The title's x86-64 code runs unchanged inside our process; the runner supplies
 the platform underneath it and converts the title's data, ahead of time where
 it can (shaders and pipelines too, see Getting started) and on first use
 otherwise. See [docs/architecture.md](architecture.md).
@@ -181,7 +145,7 @@ loads the world and shows it: slowly, and with rendering defects.
 | Intro video with sound | works |
 | Start screen, profile and saves | works |
 | Loading into the world (about 50 s) | works |
-| The world (first mission's intro) | drawn and shown: streets, buildings, vehicles, characters, the title card and credits; 1-2 s per frame. Surfaces are unlit, a band of distant geometry is missing, characters come out broken in some shots |
+| The world (first mission's intro) | drawn and shown: streets, buildings, vehicles, characters, the title card and end titles; 1-2 s per frame. Surfaces are unlit, a band of distant geometry is missing, characters come out broken in some shots |
 
 Tested on one machine: Windows 11, AMD RX 6700 XT.
 

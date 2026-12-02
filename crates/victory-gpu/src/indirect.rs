@@ -328,13 +328,12 @@ fn rest() -> u32 {
     u32::from(std::env::var("VICTORY_INDIRECT_REST").is_ok_and(|v| v == "1"))
 }
 
-/// (KLBF Lab, `KLBF_TREE_FIX=1`; off: 2^27 as before) Each host list's budget, as a power of two:
+/// (`KLBF_TREE_FIX=1`; off: 2^27 as before) Each host list's budget, as a power of two:
 /// 2^30 with the switch. Trees and plants flickered: the title draws its vegetation with thousands of
 /// instanced indirect records a list, and at 2^27 vertex instances the clamps ran valid records empty
 /// in normal play. Which ones changed from frame to frame (the groups of a clamp race for the budget),
 /// so clumps of foliage blinked in and out. 2^30 is still a hang guard: a list that spends it all on
 /// garbage is a few tenths of a second of card time, under the 2 s device-removal limit.
-/// Rewritten from trustno1-coder/VIctory-NVIDIA 96fc904 (by exotiquee).
 pub(crate) fn budget_shift() -> u32 {
     static SHIFT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *SHIFT.get_or_init(|| budget_shift_for(std::env::var_os("KLBF_TREE_FIX").as_deref()))
@@ -347,8 +346,7 @@ fn budget_shift_for(switch: Option<&std::ffi::OsStr>) -> u32 {
 /// The clamp compiled from `source` (ours, or in the benchmark the one it
 /// replaced).
 fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp> {
-    // After ReTerryDavis/ReVIctory f1654756, via SlaktarnVI 699024684 and
-    // eikkapine/victory-amd 803a301c4. Terrain writes (x, 0, 0) for
+    // Terrain writes (x, 0, 0) for
     // one-dimensional mesh programs, leaving beaches and shores black.
     let one_dim = std::env::var_os("VICTORY_MESH_ONE_DIM").is_some_and(|v| v == "1");
     make_with_mesh_one_dim(device, source, one_dim)

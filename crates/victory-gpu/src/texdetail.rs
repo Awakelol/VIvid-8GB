@@ -26,7 +26,7 @@ fn on() -> bool {
 
 /// (P3, recording cost) One frame in how many is looked at
 /// (`VICTORY_TEXTURE_DETAIL`: 0 off, 1 every frame as before, N one in N;
-/// fox port: default 0). Its lock, record reads and staging queries took about 45 % of
+/// default 0). Its lock, record reads and staging queries took about 45 % of
 /// `draw::readable` on the recording threads (run-79 profile); the meter's
 /// counts are shares, which a sample of frames keeps.
 fn every() -> u64 {

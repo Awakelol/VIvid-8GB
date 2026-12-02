@@ -474,7 +474,7 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     make::ready(&pipeline(this).host)
 }
 
-/// (fxceless a35c557) As [`host_pipeline`], for a draw into render target and depth views
+/// As [`host_pipeline`], for a draw into render target and depth views
 /// of the formats `bound`: if a bound view has another format than the title's pipeline
 /// declares for its slot (`host::formats_differ`), the host pipeline of the same shaders
 /// and state made for the bound formats (`make::for_formats`). A draw whose views are as
@@ -648,7 +648,7 @@ fn copy(stage: &'static str, code: &Bytecode) -> Option<Arc<Shader>> {
     }))
 }
 
-/// (CGBJ main, after LukeFarch) Device method 0x218: a compute pipeline from precompiled console
+/// Device method 0x218: a compute pipeline from precompiled console
 /// code, `(desc, iid, out)`. The description: the root signature, then (address, size) pairs (0x1c
 /// bytes of state, 0x14 bytes, the code, ...), as our meter logged it (run-322: `[root, a, 1c, b,
 /// 14, code, 340, ...]`). The code's first 24 bytes are looked up in the index `victory shaders`
@@ -905,7 +905,7 @@ pub(crate) mod sampler_order;
 #[cfg(windows)]
 pub(crate) fn trim_library() {
     library::trim();
-    // (Fox port C, `VICTORY_LIBRARY_SAVE_S`) Pipelines waiting to be written.
+    // (`VICTORY_LIBRARY_SAVE_S`) Pipelines waiting to be written.
     library::save_due();
 }
 

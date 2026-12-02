@@ -1,4 +1,4 @@
-# KLBF Lab: the launcher's setup window and shader preparation, dot-sourced by play.ps1.
+# The launcher's setup window and shader preparation, dot-sourced by play.ps1.
 # Settings: <home>\launcher\settings.json (the current choice) and presets\<name>.json (KLBF_LAUNCHER_DIR
 # moves that folder, for tests). <home> = Saved Games\KLBF Lab (Get-KlbfHome): data, cache, launcher,
 # save-backups, bench-data.
@@ -14,7 +14,7 @@ $script:KlbfModes = '1280x720', '1664x936', '1920x1080', '2560x1440', '3840x2160
 # plan overflows, victory-loader resolution.rs).
 $script:KlbfPresets = [ordered]@{ quality = 'Quality'; balanced = 'Balanced'; performance = 'Performance'; ultraperformance = 'Ultra Performance' }
 
-# (27/11) KLBF Lab's home: the Saved Games folder's "KLBF Lab" (KLBF_HOME overrides, for tests). Never
+# (27/11) the launcher's data folder: the Saved Games folder's "KLBF Lab" (KLBF_HOME overrides, for tests). Never
 # AppData: a process started from a packaged (MSIX) app sees its own private AppData, and the player's saves
 # split into two folders (27/11).
 function Get-KlbfHome {
@@ -472,7 +472,7 @@ function Add-KlbfLauncherLog([string]$Text) {
     } catch {}
 }
 
-# (27/11) This process groups with the game under one KLBF Lab taskbar button (the game sets the same id),
+# (27/11) This process groups with the game under one taskbar button (the game sets the same id),
 # shown with the windows' flask instead of PowerShell's icon.
 function Set-KlbfAppId {
     try {
@@ -481,7 +481,7 @@ function Set-KlbfAppId {
     } catch { $false }
 }
 
-# Every key of KLBF Lab, as the Quick tab lists them.
+# Every launcher key, as the Quick tab lists them.
 function Get-KlbfShortcuts {
     @(
         'F7    Frame generation paused / on again (in the game, while it is on)'
@@ -495,7 +495,7 @@ function Get-KlbfShortcuts {
     )
 }
 
-# (27/11) Keyboard and mouse: controls.json in KLBF Lab's home. The game makes it with its default keys at
+# (27/11) Keyboard and mouse: controls.json in the launcher's data folder. The game makes it with its default keys at
 # its first start (and fills the keys in when the file has none), and reads it at each start.
 function Get-KlbfControlsPath { Join-Path (Get-KlbfHome) 'controls.json' }
 
@@ -827,7 +827,7 @@ function New-KlbfFont([float]$Size = 9, [string]$Style = 'Regular') {
     New-Object System.Drawing.Font('Segoe UI', $Size, [System.Drawing.FontStyle]::$Style)
 }
 
-# KLBF Lab's colours, as on the game window's frame (victory-gpu shell.rs set_colors): violet border,
+# the game's colours, as on the game window's frame (victory-gpu shell.rs set_colors): violet border,
 # near-black caption, white text.
 # Violet only for accents (the Play button, the header line); the rest in neutral greys.
 $script:KlbfTheme = @{ back = 0x15101F; field = 0x2A2A30; line = 0x55555E; violet = 0x7C3AED; text = 0xFFFFFF; soft = 0xB8B8C0 }
@@ -857,7 +857,7 @@ function Get-KlbfLogo([string]$Ico) {
     (New-Object System.Drawing.Icon($Ico, 48, 48)).ToBitmap()
 }
 
-# A form in KLBF Lab's colours and icon; on Windows 11 its frame too (violet border, dark caption).
+# A form in the game's colours and icon; on Windows 11 its frame too (violet border, dark caption).
 function Set-KlbfTheme($Form) {
     $Form.BackColor = Get-KlbfColor $script:KlbfTheme.back
     $Form.ForeColor = Get-KlbfColor $script:KlbfTheme.text
@@ -1127,7 +1127,7 @@ function Hide-KlbfPaths([Parameter(ValueFromPipeline)][string]$Text, [string]$Ga
     $Text
 }
 
-# What the bench window says (KLBF Lab Bench BM-v1, docs/klbf/BENCH-BM-V1.md). No save is shipped: the
+# What the bench window says (benchmark BM-v1, docs/klbf/BENCH-BM-V1.md). No save is shipped: the
 # player makes his own, at the point below.
 function Get-KlbfBenchGuide {
     @(

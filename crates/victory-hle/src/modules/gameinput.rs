@@ -23,7 +23,7 @@ use crate::{HleExport, HleModule};
 
 mod kbm;
 
-/// (KLBF Lab) Keyboard and mouse: the title window's messages (mouse capture, F9, raw motion);
+/// Keyboard and mouse: the title window's messages (mouse capture, F9, raw motion);
 /// `Some(result)` when the message was ours.
 #[cfg(windows)]
 pub fn kbm_message(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
@@ -124,7 +124,7 @@ trait Source: Send {
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
     /// The foreground window is one of ours.
     fn focused(&mut self) -> bool;
-    /// (KLBF Lab) The stand-in pad from the keyboard and mouse keymap; `None`: the old table
+    /// The stand-in pad from the keyboard and mouse keymap; `None`: the old table
     /// (`fallback`).
     fn kbm(&mut self) -> Option<PadState> {
         None
@@ -448,7 +448,7 @@ unsafe impl Sync for Hub {}
 
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// `VICTORY_AUTO_A=<seconds>` (from Neptune): for that long after the start,
+/// `VICTORY_AUTO_A=<seconds>`: for that long after the start,
 /// Enter (the stand-in pad's A) is down for a quarter of a second in every
 /// four, whether or not the window has focus, so an unattended launch gets
 /// through the title's "press A" screens. 0 (the default) is off.
@@ -1671,7 +1671,7 @@ mod host {
     #[derive(Default)]
     pub(super) struct Host {
         empty_until: [Option<Instant>; PADS],
-        /// (KLBF Lab) The keys really held at the last `keys` (none without focus), for `kbm`.
+        /// The keys really held at the last `keys` (none without focus), for `kbm`.
         held: Vec<KeyState>,
         mouse: super::kbm::host::Mouse,
     }
@@ -1688,7 +1688,7 @@ mod host {
                 return None;
             }
             self.empty_until[slot] = None;
-            // KLBF Lab Bench: the input is locked during the run.
+            // Input is locked during the benchmark.
             if victory_gpu::klbf_bench::input_locked() {
                 return Some(PadState::default());
             }
@@ -1714,7 +1714,7 @@ mod host {
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
-            // KLBF Lab Bench: the input is locked during the run.
+            // Input is locked during the benchmark.
             if victory_gpu::klbf_bench::input_locked() {
                 return Vec::new();
             }
@@ -1753,7 +1753,7 @@ mod host {
                 .collect()
         }
 
-        /// (KLBF Lab) The keymap over the keys really held and the mouse, merged with the old table
+        /// The keymap over the keys really held and the mouse, merged with the old table
         /// over the scripted and auto keys only (`VICTORY_KEYS`, the auto inputs: their key names
         /// are the old table's).
         fn kbm(&mut self) -> Option<PadState> {

@@ -718,7 +718,7 @@ fn scc_of_a_mask_operation_joined_with_a_scalar_test_needs_the_skip_wave_wide() 
 }
 
 /// A dispatch counted in threads: of the last group only the lanes below the
-/// count store (after DexNom/VIctory bc3cd4b0).
+/// count store.
 #[test]
 fn the_lanes_past_a_count_of_threads_do_not_run() {
     // Each lane that runs adds 1 to counter[local x].
@@ -1602,7 +1602,7 @@ fn emit_records_the_wave64_form() {
     }
 }
 
-/// (`VICTORY_LDS_FIRST_INIT`, foxhound 454ffea) One console wave of 64 with LDS: every lane
+/// (`VICTORY_LDS_FIRST_INIT`) One console wave of 64 with LDS: every lane
 /// writes 7 to dword 0; lanes 0-4 leave; then the group's first thread alone sets dword 0 to
 /// "none yet" (`v_cmpx_eq_u32 exec, 0, v0`, constants moved in, `ds_write_b32`), as the
 /// title's tiled water light does at 0x230; every lane reads dword 0. As the console (switch
@@ -1643,7 +1643,7 @@ fn the_first_thread_sets_shared_memory_up_when_asked_even_with_its_lane_gone() {
     }
 }
 
-/// (`VICTORY_LOOPS_WAVE`, foxhound 454ffea) A console program of 32-lane waves (one wave of 32
+/// (`VICTORY_LOOPS_WAVE`) A console program of 32-lane waves (one wave of 32
 /// threads): each lane loops (lane & 3) + 1 times, leaving by EXEC; behind the loop the lanes
 /// that looped more than once are counted (`s_bcnt1_i32_b32` of a compare's mask) and the
 /// first lane's count read. With `VICTORY_LOOPS_WAVE=2` the loop's branch is taken by the host
@@ -1695,7 +1695,7 @@ fn a_loop_kept_together_by_the_host_wave_gives_the_consoles_ballot_behind_it() {
     }
 }
 
-/// (`VICTORY_SKIP_STALLS`, foxhound 454ffea) A skip (`s_cbranch_execz`) around a loop whose
+/// (`VICTORY_SKIP_STALLS`) A skip (`s_cbranch_execz`) around a loop whose
 /// end is the SCC of a compare behind an inner skip: with no lane left the inner skip is
 /// taken, SCC is the inner `s_and_saveexec`'s "no lane", and the loop never ends. The console
 /// never runs the region without lanes; `ir::without_skips` would. With the switch it keeps

@@ -1,4 +1,4 @@
-//! (KLBF Lab, 27/11) AMD's frame generation on the host (`KLBF_FRAMEGEN=1`,
+//! AMD's frame generation on the host (`KLBF_FRAMEGEN=1`,
 //! launcher `-FrameGen`, off by default; needs the FSR redirect,
 //! `VICTORY_FSR_DLL`, whose folder must also hold AMD's signed
 //! `amd_fidelityfx_loader_dx12.dll` and `amd_fidelityfx_framegeneration_dx12.dll`):
@@ -9,9 +9,7 @@
 //! the one it shows. Series S, or Series X with `KLBF_X_FSR=1`: without a
 //! FidelityFX upscale nothing is prepared and frames are presented as they are.
 //!
-//! Ported from gleaf-6/VIctory-7900XTX- (`framegen.rs`, 252ccc10), itself from
-//! MrSkelee/VIctory-MrSkele-AMD's `ffx.rs`, which started from our own
-//! lab39-framegen (ef3f4f4). The interface is already in the image
+//! The interface is already in the image
 //! (`crate::compose`), so no UI resource is registered: generated frames
 //! interpolate it with the rest, and text can shimmer on fast motion.
 //!
@@ -26,8 +24,7 @@
 //! FSR 3.1 frame generation of the same DLL is picked by hand ([`fsr3_providers`]),
 //! never none. F7 pauses it and starts it again ([`toggle`]): paused, each
 //! present is the real frame only, so nothing (the interface included) is
-//! interpolated. Both ideas from BigCheese's
-//! VIctory-BigCheese v2.1, written again here.
+//! interpolated.
 
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, Ordering};
 use std::sync::OnceLock;

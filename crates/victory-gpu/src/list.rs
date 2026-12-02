@@ -506,11 +506,11 @@ fn keep_idle(hosts: impl Iterator<Item = crate::host::HostList>, ran: &[usize]) 
     }
 }
 
-/// (Fox port C, from victory-dev) The seconds a host list may stay idle
-/// before it goes (`VICTORY_LIST_POOL_IDLE_S`; default 0 = cool_fox's
-/// behaviour, kept; ours ran 10; A/B candidate for RAM). An idle list keeps its two command allocators, and the driver
+/// The seconds a host list may stay idle
+/// before it goes (`VICTORY_LIST_POOL_IDLE_S`; default 0:
+/// kept; tested at 10; A/B candidate for RAM). An idle list keeps its two command allocators, and the driver
 /// keeps what the longest recording each held needed with them over a
-/// reset: up to 512 such lists stayed for the whole run (cool_fox's own
+/// reset: up to 512 such lists stayed for the whole run (measured
 /// count: "lists' allocators 9 GB" of 40-46 GB private).
 #[cfg(windows)]
 fn idle_list_ms() -> u64 {
@@ -2691,7 +2691,7 @@ static THIN_FUNCTIONS: Table<160> = Table(thin::table(false));
 #[cfg(windows)]
 static NEWER_THIN_FUNCTIONS: Table<160> = Table(thin::table(true));
 
-/// (KLBF Lab, FSR port) Whether `this` is a command list of ours.
+/// Whether `this` is a command list of ours.
 #[cfg(windows)]
 pub(crate) fn is_list(this: This) -> bool {
     if this.is_null() {
@@ -2705,7 +2705,7 @@ pub(crate) fn is_list(this: This) -> bool {
         || table == NEWER_THIN_FUNCTIONS.0.as_ptr()
 }
 
-/// (KLBF Lab, FSR port) Runs `f` on a title list's host list and draw state; `false` if `this` is not one
+/// Runs `f` on a title list's host list and draw state; `false` if `this` is not one
 /// of our lists or has no host list (a thin list, `VICTORY_THIN=1`).
 #[cfg(windows)]
 pub(crate) fn with_host(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State)) -> bool {

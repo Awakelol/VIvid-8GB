@@ -130,7 +130,7 @@ unsafe extern "C" fn hand_over_entered(regs: *mut Regs) {
     let (open, retired) = unsafe { ((*regs).rdx, (*regs).r8) };
     let _ = std::panic::catch_unwind(|| {
         HANDED[0].fetch_add(1, Ordering::Relaxed);
-        // (Fox port C2, `VICTORY_CHUNK_FINAL`) The segment is read here too:
+        // (`VICTORY_CHUNK_FINAL`) The segment is read here too:
         // the gpu side needs it before the first line of the meter.
         if victory_gpu::chunks::final_on() {
             victory_gpu::chunks::segment(global_u64(SEG_BASE), global_u64(SEG_BYTES), global_u64(SEG_CHUNK));
@@ -306,7 +306,7 @@ pub unsafe fn install(base: usize) {
         }
     }
     if !meter_on() {
-        // (Fox port C2) `VICTORY_CHUNK_FINAL=1` needs the hand-over alone.
+        // `VICTORY_CHUNK_FINAL=1` needs the hand-over alone.
         if victory_gpu::chunks::final_on() {
             // SAFETY: as above.
             match unsafe { callhook::hook_entry(base + HAND_OVER, &HAND_OVER_PROLOGUE, hand_over_entered) } {

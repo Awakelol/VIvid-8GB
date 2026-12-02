@@ -1129,7 +1129,7 @@ impl<'a> Tracer<'a> {
             .collect::<Option<Vec<_>>>()
             .ok_or("a descriptor not in SGPRs")?;
         // A byte access through a buffer descriptor made raw reads what the
-        // descriptor's view does with a raw host view (VIctory upstream 0b35b7f).
+        // descriptor's view does with a raw host view.
         if !inst.name().contains("format")
             && let Some(raw) = self.made_raw(&words)
         {
@@ -2313,7 +2313,7 @@ pub(crate) enum Moved {
     Value(Value),
 }
 
-/// (cool_fox 8cc31ab; D1's switch) `VICTORY_SPILL_STRICT` (default 1; =0: spills followed
+/// (D1's switch) `VICTORY_SPILL_STRICT` (default 1; =0: spills followed
 /// through lane moves with modifiers or lanes past the wave too, as before).
 fn spill_strict() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

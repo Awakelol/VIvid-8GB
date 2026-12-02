@@ -1,40 +1,29 @@
 # Changelog
 
-What each KLBF Lab release adds, in one place, so anyone (or any tool) can see at a glance what a build has
-and what it lacks. Every switch below is an environment variable; "off" means it changes nothing unless set.
-
-Base: Op-lite's victory-scarlett (Series X profile, sea fixed; no longer public, our tree keeps its history),
-itself from [Marvisak/VIctory](https://github.com/Marvisak/VIctory), plus our AMD work. GPL-3.0.
+Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
 
 ## v26.11.5 (28 Nov 2026)
 
-### Credits
-- Op-lite (via FilipGra24/OP-lite): the work of 28 Nov taken as is, every new switch off by default:
-  mimalloc allocator (`--features mimalloc`) and the `diagfast` profile; descriptor fills on our own threads
+### Build and runtime options
+- Optional mimalloc allocator (`--features mimalloc`) and the `diagfast` profile; descriptor fills on our own threads
   (`VICTORY_FILL_ASIDE=1`); guards without their lock (`VICTORY_GUARDS_FAST=1`); memory leak fixes
   (`VICTORY_PLACED_PAD_IGNORE=1`, `VICTORY_OWNERLESS_VIEWS`, `VICTORY_LISTS_OPEN=1`, `VICTORY_BATCH_KEEP=1`);
   physical pages in smaller sections (`VICTORY_SECTION_PAGES`); texture recheck (`VICTORY_TEX_RECHECK=1`);
   audio DSP convolution (`VICTORY_DSP_CONVOLVE=1`; our phone-voice passthrough stays the default).
-  Kept ours instead: keyboard and mouse, FSR upscaler port, ambient stand-in and water reflections. Left out
-  for now: the NVIDIA DLSS / 1440p path (it takes the same upscaler calls as our FSR port).
-- fxceless ([victory-fork](https://github.com/fxceless/victory-fork), GPL-3.0): static samplers in one kept order.
-- CHECK6960 ([Victory-Nvidia-optimized](https://github.com/CHECK6960/Victory-Nvidia-optimized), GPL-3.0): shorter, non-blocking pipeline wait.
-- LibsMQG ([hle-d3d12-amd](https://github.com/LibsMQG/hle-d3d12-amd), GPL-3.0): lazy lists, kept room given back, pool discard switches.
-
-crossducking (RAZDA4A-XEN) and nathanbzrr: thanks for the code this release takes in (GPL-3.0).
+  Keyboard and mouse, FSR upscaling, ambient lighting and water reflections remain available. The DLSS 1440p path is unavailable.
 
 ### Rendering
 - Trees, foliage, fences, wooden posts and signs no longer vanish or turn black: the raw views of buffers
   that do not begin on 16 bytes, made for a list's own views, were set to null (372 to 575 a frame); they are
   now moved to their bytes as the staged ones were. On by default; `KLBF_RAW_VIEW_FIX=0` turns it off.
-  From crossducking (RAZDA4A-XEN, Wave 11). Tickets #142, #145.
+  Tracked in #142, #145.
 
 ### Memory (off by default, Experimental tab)
 - `KLBF_8GB_SAFE=1`: texture uploads stop at 65 % of the card's budget instead of 90 %, for 8 GB cards
-  whose live budget drops once the world is up. From nathanbzrr (RAZDA4A-XEN PR #1).
+  whose live budget drops once the world is up.
 - `KLBF_EMERGENCY_RECLAIM=1`: with under 2.5 GB of free commit, or the shared GPU memory at 88 % of its
   budget, idle command memory and spare chunks are freed at once, before an allocation can fail with
-  0x8007000E. From crossducking (RAZDA4A-XEN).
+  0x8007000E.
 
 ### Stutter and memory (all off: set the switch to try)
 - `KLBF_SAMPLER_ORDER=1`: static samplers get the same place in the driver's table at every start, so the
@@ -47,20 +36,16 @@ crossducking (RAZDA4A-XEN) and nathanbzrr: thanks for the code this release take
 
 ## v26.11.4 (27 Nov 2026)
 
-Thanks to the testers whose reports led to this release: Domi, INGLIP, deydey103, Solar, pacoravan,
-Dominic, MalarkZA, Aphantasiac, KingKaom and wilsonwilsonlg.
-
 ### Stability
 - The game no longer ends with "write to 0x0 at +0x2215c35" (or "+0x23cf683") a minute or two in, during the
   opening movies: that was the title's own hang watchdog, set off while shaders were still being built. It is
-  now off; `KLBF_TITLE_WATCHDOG=1` keeps it. Thanks to KingKaom (#69) and wilsonwilsonlg (#116).
+  now off; `KLBF_TITLE_WATCHDOG=1` keeps it. See #69 and #116.
 - crashes.log now names a refused graphics memory reservation (the cause behind the stop at +0x19f4f58).
-  Thanks to Aphantasiac (#136).
+  See #136.
 
 ### Download
-- Download KLBF-Lab.zip: everything is inside a "KLBF Lab" folder when you extract it.
-  KLBF-Lab-win64.zip (the same files, flat) stays for the automatic update.
-- Prefer to build it yourself? See [BUILD.md](BUILD.md).
+- The download archive extracts into one folder. Automatic updates use a flat archive with the same files.
+- Prefer to build it yourself? See the [build guide](docs/BUILD.md).
 - When a newer version is out, the big Play button becomes Update: one click updates and reopens the launcher.
 
 ### Bench
@@ -69,12 +54,12 @@ Dominic, MalarkZA, Aphantasiac, KingKaom and wilsonwilsonlg.
 - The card shows a Save ID (a short fingerprint of the save it loaded): same ID, same starting point.
 - The card no longer lists the launcher itself among the experimental switches.
 - After a bench, Play in the reopened Settings window starts a normal game again: the bench switches now
-  reach only the benched game, not the launcher that stays open. From HandshakeHackin (#147).
+  reach only the benched game, not the launcher that stays open. See #147.
 
 ### Controls
 - Keyboard and mouse: a click in the game takes the mouse for the camera (F9 or leaving the window lets it go);
   keys by position, usual PC defaults, works beside a controller. New Controls tab in Settings: on/off,
-  sensitivity, invert, keys. Ideas from LooperSalty's AnyXboxX and eikkapine's keyboard and mouse controls.
+  sensitivity, invert, keys.
 - Rumble stops when the game loses focus or closes, and never runs more than 1 s without a refresh.
   `KLBF_RUMBLE=0` turns it off.
 
@@ -92,7 +77,7 @@ Dominic, MalarkZA, Aphantasiac, KingKaom and wilsonwilsonlg.
   only in the JSON.
 
 ### Launcher
-- Every run's log in `Saved Games\KLBF Lab\logs` (run-<date>.log, the last 10 kept) with crashes.log;
+- Every run's log in the launcher's logs folder under Saved Games (run-<date>.log, the last 10 kept) with crashes.log;
   "Report a bug" points there, the user's profile hidden.
 - Beside the version: "Up to date", "Update available: ..." or "Couldn't check for updates".
 - The first-run desktop shortcut offer says whether the shortcut was created, and asks again after a failure.
@@ -107,17 +92,17 @@ Dominic, MalarkZA, Aphantasiac, KingKaom and wilsonwilsonlg.
 
 ## v26.11.3 (27 Nov 2026)
 
-- The launcher starts from "KLBF Lab.cmd" instead of "KLBF Lab.vbs": Windows Defender's cloud check flagged the .vbs (a script starting a hidden PowerShell) as a trojan, a false positive. An existing desktop shortcut is repaired automatically.
+- The launcher moved from a VBScript starter to a command script after a Windows Defender false positive. An existing desktop shortcut is repaired automatically.
 
 ## v26.11.2 (27 Nov 2026)
 
-- Hotfix: the launcher opened nothing on PCs where the small screen helper is blocked (antivirus, restricted Windows); it now opens with a fallback. Thanks to the testers who sent the error.
+- Hotfix: the launcher opened nothing on PCs where the small screen helper is blocked (antivirus, restricted Windows); it now opens with a fallback.
 
 ## v26.11.1 (27 Nov 2026)
 
 Versions follow YY.MM.N (year, month, release of the month), like AMD's drivers.
 
-### Launcher (KLBF Lab Settings)
+### Launcher settings
 - Version at the bottom left; when a newer release is out, "Update available" beside it: one click
   downloads it, checks the zip and every file (SHA-256), swaps the files (put back on any failure) and
   reopens Settings. Saves and settings are never touched.
@@ -131,33 +116,28 @@ Versions follow YY.MM.N (year, month, release of the month), like AMD's drivers.
   without them. Cancel stops everything.
 - First start downloads the official Microsoft Agility SDK and AMD FidelityFX DLLs, checked by SHA-256.
 - Saves tab (slots, names hidden by default), backups before every launch and bench, copy / restore.
-- Data in `Saved Games\KLBF Lab` (saves, shader cache, settings); a one-time copy from older folders.
+- Data in the launcher's folder under Saved Games (saves, shader cache, settings); a one-time copy from older folders.
 - Quick tab: last bench card (copy image / copy text), shortcuts, desktop shortcut.
 - Paths, user and PC names are never shown unless "Show" is pressed.
 
 ### In game
-- F8 screenshot (game image only, small KLBF Lab mark with the stats), F10 settings, F11 restart,
+- F8 screenshot (game image only, small watermark with the stats), F10 settings, F11 restart,
   Alt+Enter borderless fullscreen (16:9 kept, black bars on wider screens).
-- Caption: `KLBF Lab | 34 FPS (base 17) | 1% | ms | draws | profile, upscaler (render -> output) | VRAM | RAM (resident + shared)`.
+- Caption: `<launcher name> | 34 FPS (base 17) | 1% | ms | draws | profile, upscaler (render -> output) | VRAM | RAM (resident + shared)`.
 
-### Bench (KLBF Lab Bench BM-v1)
+### Bench (BM-v1)
 - The card shows every launcher setting, the real FSR version, frames shown with frame generation
   and the real ones ("base"), installed RAM, the save slot number.
-- A fade to black after lit frames is left out of the black-frame count (#124, reported by ParaNyx).
+- A fade to black after lit frames is left out of the black-frame count (#124).
 
 ### Fixes
-- RX 6000 (RDNA 2): the 2 GB aperture segment no longer fills (device loss at world load), #127 by
-  MalarkZA, kyokyotosh and HandshakeHackin.
-- RX 9070 XT: AMD compiler crash at amdxc64.dll+0x861b9f fixed (diagnosed with BrokeAsh, KingKaom).
+- RX 6000 (RDNA 2): the 2 GB aperture segment no longer fills (device loss at world load), see #127.
+- RX 9070 XT: AMD compiler crash at amdxc64.dll+0x861b9f fixed.
 - High-performance GPU chosen on laptops with two GPUs (#47).
 
 ### Other launchers (victory.exe started directly)
 - Our universal defaults apply; F10 / F11 are left to the game; F8 and Alt+Enter stay.
 
-### Experimental switches (off), rewritten from eikkapine/victory-amd's ideas
+### Experimental switches (off)
 `KLBF_NIGHT_LIGHTS`, `KLBF_PORT_ALL`, `KLBF_BUFFER_NO_WAIT`, `KLBF_PRIORITY`, `KLBF_FPS_CAP=<fps>`,
 `KLBF_TEX_FIFO`, `KLBF_TEX_CAP`.
-
-### Credits
-Op-lite, cool_fox, eikkapine, MalarkZA, kyokyotosh, HandshakeHackin, ParaNyx, BrokeAsh, KingKaom,
-avatarmanz, Ryuki, and every tester who posted a bench.

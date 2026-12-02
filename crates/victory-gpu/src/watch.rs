@@ -174,7 +174,7 @@ struct Journal {
 /// one lock for all of it those threads ran one at a time: 22 of 96 looks at
 /// the submitting thread, and one in six of those at the six threads beside
 /// it, found it waiting for that lock (run pooloff1).
-/// (C3, from another-victory-fork c83e54c) The page ranges of
+/// The page ranges of
 /// [`Journal::ahead`]. `VICTORY_AHEAD_SEARCH=1` (default off: one walk through
 /// all of them per question, as before): kept by their starts with, for
 /// each, the furthest end of it and those before it, so whether one holds a
@@ -814,7 +814,6 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     ask_rest(ranges);
 }
 
-/// after readmet3xt-lab/foxhound 1af17abf3
 /// `VICTORY_ASK_FIRST=1` (off by default; with [`once`]): a submission's one
 /// asking is begun as soon as the submission has the lock, on a thread kept
 /// for it ([`ask_first`]), beside the planning of the steps done on the card
@@ -3780,7 +3779,7 @@ pub struct Remapping(#[allow(dead_code)] Changing, std::time::Instant);
 
 impl Drop for Remapping {
     fn drop(&mut self) {
-        // (Fox port C) From asking for the lock until it is let go (the frame log).
+        // From asking for the lock until it is let go (the frame log).
         crate::framelog::add(crate::framelog::T::RemapUs, self.1.elapsed().as_micros() as u64);
         #[cfg(feature = "diagnostics")]
         fine::line();

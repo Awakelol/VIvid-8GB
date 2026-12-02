@@ -132,7 +132,7 @@ struct Card {
     sent: Mutex<SentRuns>,
     /// Whether something was put into `dirty` since it was last taken.
     touched: std::sync::atomic::AtomicBool,
-    /// (Coder W, `VICTORY_CARD_LISTS=1`; foxhound 441446d) The copy itself, set when it is noted
+    /// (Coder W, `VICTORY_CARD_LISTS=1`) The copy itself, set when it is noted
     /// among [`CARDED`]: put on [`TOUCHED`] when `touched` goes from clear to set.
     me: std::sync::OnceLock<std::sync::Weak<Shadow>>,
     /// The buffers' bytes (the title buffer's, rounded up to 64 KiB).
@@ -233,7 +233,7 @@ fn card_limits() -> (u64, u64) {
             env_mb("VICTORY_CARD_BUFFERS_MIN_MB"),
             env_mb("VICTORY_CARD_BUFFERS_MB"),
         );
-        // `VICTORY_CARD_BUFFERS_MIN_KB` (after fxceless c36971b2) says the
+        // `VICTORY_CARD_BUFFERS_MIN_KB` says the
         // least size in KiB, so that it can go under 1 MiB: 64 is every title
         // buffer. Copies under 1 MiB are nearly all there are and few bytes;
         // in the PC's memory every load, store and atomic a shader does on
@@ -326,7 +326,7 @@ pub(crate) fn card_room_kept() -> u64 {
 /// The copies in the card's memory.
 static CARDED: Mutex<Vec<std::sync::Weak<Shadow>>> = Mutex::new(Vec::new());
 
-/// (Coder W) `VICTORY_CARD_LISTS=1` (default off; from foxhound 441446d and 8c1fa5d): the copies
+/// (Coder W) `VICTORY_CARD_LISTS=1` (default off): the copies
 /// in the card's memory whose CPU side changed are taken from a list made as they are touched,
 /// not found by a walk over all of them (~3,900) at every submission; and spread work wakes one
 /// helper thread per job beyond the caller's, not all of them. The same copies are sent, the
@@ -835,7 +835,7 @@ pub(crate) fn stale_pages(most: usize, say: &mut dyn FnMut(&Shadow, usize, usize
 /// Copies of memory (from, to, bytes: apart), on several threads if they are
 /// many.
 pub(crate) fn copy_all(copies: Vec<(usize, usize, usize)>) {
-    // (Fox port C, F21 chunk meter, `VICTORY_CHUNK_METER`) What our
+    // (F21 chunk meter, `VICTORY_CHUNK_METER`) What our
     // refreshes take from the title's chunk segment.
     for &(src, _, len) in &copies {
         crate::chunks::refreshed(src, src + len);
@@ -1734,7 +1734,7 @@ fn wide(jobs: Vec<Job>) {
             }));
         }
     }
-    // (Coder W, `VICTORY_CARD_LISTS`; foxhound 8c1fa5d) One helper per job beyond this thread's
+    // (Coder W, `VICTORY_CARD_LISTS`) One helper per job beyond this thread's
     // first; a helper busy meanwhile looks at the queue before it sleeps, and this thread takes
     // what nobody took.
     if card_lists() && jobs_len_for_wake < wide_threads() {
@@ -2148,7 +2148,7 @@ mod wide_tests {
 /// `runs` takes the runs of the stretch (offsets into `title`, lengths)
 /// whose bytes are the GPU's and differ from the title's as read: only
 /// those are to be written, so a title write that lands between the read
-/// and the write elsewhere in the stretch stays (upstream VIctory #2009).
+/// and the write elsewhere in the stretch stays.
 /// `mask` is scratch.
 fn back_piece(
     host: &mut [u8],
@@ -2181,7 +2181,7 @@ fn back_piece(
     // the title's stays: the shader computed its byte from the copy's older
     // data (one cleared a bit of a record the title had already replaced,
     // and copying it back broke the title's object: an access violation
-    // through 0xffffffff00000000; PalmVIDev e0b70476, VIctory f39c6c2).
+    // through 0xffffffff00000000).
     mask.clear();
     mask.resize(n, 0);
     let mut differs = 0u8;
@@ -2431,7 +2431,7 @@ unsafe fn word_runs_avx2(title: &[u8], held: &[u8]) -> Vec<(usize, usize)> {
     runs
 }
 
-/// (C3, from another-victory-fork 6f3ede5) `VICTORY_UNDER_FUSED=1`, default
+/// `VICTORY_UNDER_FUSED=1`, default
 /// off: [`Shadow::merge_under_writes`] puts the title's bytes into the CPU's
 /// side of a copy in the card's memory as it compares, a block of 32 bytes
 /// where one of its words differs (off: the runs are found first and copied
@@ -2609,7 +2609,7 @@ pub(crate) fn land_as_before(start: usize, now: usize, held: usize, n: usize, ti
 mod merge_tests {
     use super::{PAGE, PIECE, back_piece, changed_runs, dword_runs, put_changed, word_runs, word_runs_put};
 
-    /// (C3, from another-victory-fork 6f3ede5) The fused pass finds the same
+    /// The fused pass finds the same
     /// runs as [`word_runs`] and leaves the title's bytes in `held`.
     #[test]
     fn word_runs_put_finds_the_word_runs_and_puts_the_title_in() {
@@ -3242,7 +3242,7 @@ mod piece_tests {
 /// at `written` alone, so a page of a range shaders may be writing that the
 /// copy never took, and the title had not written lately, was neither
 /// merged nor a reason to settle; the refresh leaves such ranges alone, and
-/// shaders read zeros there (fxceless/victory-fork#206: missing geometry
+/// shaders read zeros there (missing geometry
 /// with `VICTORY_LATE_WAIT`/`VICTORY_RELAY`).
 fn stale_pages_in(base: usize, copied: &[u64], a: usize, e: usize, written: &[(usize, u64)]) -> Vec<usize> {
     (a / PAGE..e.div_ceil(PAGE))
@@ -3383,7 +3383,7 @@ mod stale_tests {
 /// bytes.
 static LET_GO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
-/// (Fox port C) For the housekeeping line: windows alive (each once) and
+/// For the housekeeping line: windows alive (each once) and
 /// their bytes.
 pub(crate) fn windows_alive() -> [u64; 2] {
     let loose = LOOSE.read().unwrap_or_else(|e| e.into_inner());
@@ -3392,7 +3392,7 @@ pub(crate) fn windows_alive() -> [u64; 2] {
     [seen.len() as u64, bytes]
 }
 
-/// (Fox port C) For the housekeeping line: windows let go since the start
+/// For the housekeeping line: windows let go since the start
 /// and their bytes.
 pub(crate) fn windows_let_go() -> [u64; 2] {
     [LET_GO[0].load(Ordering::Relaxed), LET_GO[1].load(Ordering::Relaxed)]
@@ -3466,7 +3466,7 @@ pub(crate) fn window_use() -> [u64; 8] {
 /// again. Called before a submission starts, by the thread that submits.
 pub(crate) fn let_go_idle() {
     const IDLE_FRAMES: u64 = 4;
-    // (Fox port C, `VICTORY_WINDOW_UNMAP`) Windows under memory the title
+    // (`VICTORY_WINDOW_UNMAP`) Windows under memory the title
     // unmapped go first.
     let_go_unmapped();
     let gone: Vec<Arc<Shadow>> = {
@@ -3559,10 +3559,10 @@ fn covered_windows(windows: impl Iterator<Item = (u64, u64)>) -> std::collection
     out
 }
 
-/// (Fox port C, from victory-dev) Whether windows of title memory outside
+/// Whether windows of title memory outside
 /// buffers go at the next sweep once the title unmapped all memory under
-/// them (`VICTORY_WINDOW_UNMAP=1`; default 0 = cool_fox's behaviour, only
-/// by idle time; A/B candidate). Run-98 let 1,270 windows (6.5 GB) go this way; cool_fox
+/// them (`VICTORY_WINDOW_UNMAP=1`; default 0 = only
+/// by idle time; A/B candidate). Run-98 let 1,270 windows (6.5 GB) go this way; the default path
 /// keeps them for the idle time (10 s here, 5 min on a PC with 12 GiB free)
 /// whether or not anything is mapped under them.
 pub(crate) fn window_unmap() -> bool {
@@ -4990,7 +4990,7 @@ impl Shadow {
     /// (`written`: last writes by page, in page order; `now`: this
     /// asking), whole pages within the buffer.
     fn copy_stale(&self, from: usize, to: usize, now: u64, written: &[(usize, u64)]) -> usize {
-        // (Fox port C, F21 chunk meter) What our refreshes take from the title's chunk segment.
+        // (F21 chunk meter) What our refreshes take from the title's chunk segment.
         crate::chunks::refreshed(from, to);
         let base = self.start as usize / PAGE;
         let mut copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
@@ -5594,7 +5594,7 @@ impl Shadow {
     /// The bytes of the copy the card's hashes cover: the title buffer's own,
     /// rounded up to the hash's 16-byte step. The card's buffer is the title
     /// buffer rounded up to 64 KiB, of which a title buffer of 288 bytes can
-    /// give nothing back but those (after fxceless c36971b2).
+    /// give nothing back but those.
     /// `VICTORY_CARD_HASH_LEN=0`: the whole buffer.
     pub(crate) fn card_hash_size(&self) -> u64 {
         static OWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -5748,7 +5748,7 @@ impl Shadow {
         if ranges.is_empty() {
             return 0;
         }
-        // fxceless#1350: reuse scratch buffer; skip fully superseded reads.
+        // Reuse scratch buffer; skip fully superseded reads.
         if title.len() < n {
             title.resize(n, 0);
         }
@@ -5768,7 +5768,7 @@ impl Shadow {
         put_changed(start + at, &was, title)
     }
 
-    /// (3070 port of fxceless#1350, `VICTORY_MERGE_SCRATCH=1`) The end of
+    /// (`VICTORY_MERGE_SCRATCH=1`) The end of
     /// [`Shadow::card_merge_relay`] for `[at, at + gpu.len())` (title address
     /// `title_at`), the same answer with less work: a stretch wholly left out
     /// (`parts` empty) reads no title memory (before: read, nothing merged,
@@ -5811,7 +5811,7 @@ impl Shadow {
     }
 }
 
-/// (3070 port of fxceless#1350) `VICTORY_MERGE_SCRATCH=1` (default off):
+/// `VICTORY_MERGE_SCRATCH=1` (default off):
 /// [`Shadow::card_merge_scratch`].
 pub(crate) fn merge_scratch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -6044,7 +6044,7 @@ mod land_tests {
         (*seed >> 8) as usize
     }
 
-    /// (3070 port of fxceless#1350) [`Shadow::card_merge_scratch`] leaves
+    /// [`Shadow::card_merge_scratch`] leaves
     /// title memory and the CPU's side as the merge before it did, and says
     /// the same, with a scratch full of other bytes and longer than needed,
     /// with stretches partly and wholly left out.
@@ -6469,7 +6469,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         // memory. Not the big ones `cards` puts in the card's memory: those
         // are read too often to stay in the PC's.
         let big = cards() && (size >= card_limits().0 || card_all());
-        // (KLBF Lab) Renderer port 1 (`VICTORY_PORT_CONSTANTS=1`): the title's 32-bit graphics heap in
+        // Renderer port 1 (`VICTORY_PORT_CONSTANTS=1`): the title's 32-bit graphics heap in
         // place, big or not (it holds the 174 MB ring buffer).
         if let Some(placed) = crate::port::place_for(key.0, len, false) {
             entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
@@ -7039,7 +7039,7 @@ static EXACT_STATS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// view starts at any address, and the title places views at ring
 /// positions inside its big GPU heap. Such a view was refused and its slot
 /// read zeros ("buffer view not on an element of its host copy", in every
-/// run; upstream VIctory 86a5ed6 found its meshlet culling constants and
+/// run; measurements identified its meshlet culling constants and
 /// colour-bake parameter blocks among them and gives each a copy of its
 /// own bytes, as here).
 ///

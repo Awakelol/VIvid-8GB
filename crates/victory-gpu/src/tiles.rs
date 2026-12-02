@@ -718,7 +718,7 @@ impl Drop for Tiled {
 }
 
 /// Views moved by [`show_from`] whose `ResourceMinLODClamp` was above 0 and
-/// is now kept as it is (before fxceless 41f9857 it was lowered by the shift).
+/// is now kept as it is (the shift previously lowered it).
 pub(crate) static KEPT_MIN_LOD: AtomicU64 = AtomicU64::new(0);
 
 /// Keeps a two-dimensional shader view (2D or 2D array) from the levels
@@ -726,7 +726,7 @@ pub(crate) static KEPT_MIN_LOD: AtomicU64 = AtomicU64::new(0);
 /// it started before it, shows as many levels fewer (clamped to the
 /// remaining levels). `ResourceMinLODClamp` is measured from mip 0 of the
 /// resource, so moving the start of the view keeps that field as the title
-/// set it (fxceless 41f9857, V1 visual fixes): lowered, the view could
+/// set it (V1 visual fixes): lowered, the view could
 /// sample a level the title held back. [`KEPT_MIN_LOD`] counts the views
 /// where that mattered.
 pub(crate) fn show_from(desc: &mut D3D12_SHADER_RESOURCE_VIEW_DESC, first: u32, levels: u32) {

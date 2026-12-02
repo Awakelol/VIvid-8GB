@@ -18,8 +18,7 @@
 //! their own ([`screen_budget`]): the title fills its lighting tables with
 //! such draws once, at the world's first frame, and behind a world's worth of
 //! pipelines they were dropped; that run had no lamps and no diffuse light to
-//! its end (run textures-d2, the first after a new translation; Belobug
-//! 18e57db8 found the same).
+//! its end (run textures-d2, the first after a new translation).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -59,7 +58,7 @@ pub(crate) struct Pending {
     queued_at: OnceLock<Instant>,
     drops: AtomicU64,
     followed: AtomicBool,
-    /// (fxceless a35c557) The formats its state declares for what a draw draws into
+    /// The formats its state declares for what a draw draws into
     /// (zeros without a graphics state), and the same shaders and state for other formats
     /// bound at a draw ([`for_formats`]): a chain, one link per set of formats met.
     pub(crate) formats: TargetFormats,
@@ -68,7 +67,7 @@ pub(crate) struct Pending {
     /// (`VICTORY_PASS_TIMES`), made on first use ([`Pending::label`]).
     #[cfg(feature = "diagnostics")]
     label: OnceLock<Arc<str>>,
-    /// (CHECK6960/Victory-Nvidia-optimized) True once a non-screen pipeline exhausted
+    /// True once a non-screen pipeline exhausted
     /// a frame's wait budget while still compiling so later repeat draws skip waiting
     /// until it finishes (`KLBF_PIPELINE_NOBLOCK=1`).
     missed_wait: AtomicBool,
@@ -378,7 +377,7 @@ pub(crate) fn waiting() -> u64 {
     WAITING.load(Ordering::Relaxed)
 }
 
-/// (fxceless a35c557) Pipelines made again for the formats bound at a draw, since the start.
+/// Pipelines made again for the formats bound at a draw, since the start.
 pub(crate) static VARIANTS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether a draw into views of other formats than its pipeline declares gets a host
@@ -389,7 +388,7 @@ fn variants_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_TARGET_VARIANTS").is_none_or(|v| v != "0"))
 }
 
-/// (fxceless a35c557) Selects the pending pipeline for a draw into views
+/// Selects the pending pipeline for a draw into views
 /// whose formats differ from those declared by `p` (`host::formats_differ`).
 #[cold]
 pub(crate) fn for_formats<'a>(p: &'a Arc<Pending>, bound: &TargetFormats) -> &'a Arc<Pending> {

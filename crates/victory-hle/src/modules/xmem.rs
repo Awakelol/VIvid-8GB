@@ -188,7 +188,7 @@ pub extern "system" fn XMemVirtualAlloc(
             ));
         }
     }
-    // (KLBF Lab, renderer port 1) 32-bit graphics reservations, so that `VICTORY_PORT_CONSTANTS=1` can
+    // 32-bit graphics reservations, so that `VICTORY_PORT_CONSTANTS=1` can
     // give their fresh pages in address order ([`arrange`]).
     if !at.is_null() && constrained && kind & MEM_COMMIT == 0 && flags & ADDRESS_32BIT != 0 && port_on() {
         LOW_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).push((at as usize, size));
@@ -722,7 +722,7 @@ fn page_table_mut() -> RwLockWriteGuard<'static, Pages> {
 }
 
 /// `count` is in and out (pages wanted, pages given); all or nothing here.
-/// (CGBJ main, `VICTORY_SECTION_PAGES=<pages>`; unset or 0: all the pages of an allocation in one
+/// (`VICTORY_SECTION_PAGES=<pages>`; unset or 0: all the pages of an allocation in one
 /// section, as before; 256: 16 MiB sections, theirs by default) The most pages of one section.
 ///
 /// The host keeps with each section the list of its views and looks through it, holding its lock,
@@ -1616,7 +1616,6 @@ pub(crate) fn lift_thread() {
 
 /// Maps `n` pages at `address`, in place of what is mapped there; null
 /// `pages` unmaps. Returns `address`, or null if a page or the host fails.
-/// (KLBF Lab, from Paradoxo321/rodrion-vi 5a3d357, after Belobug and gleaf-6 e4a531f)
 /// `VICTORY_PORT_CONSTANTS=1` (default off): renderer port 1. The title maps the pieces of its 32-bit graphics
 /// heap out of order; fresh pages (never committed nor shown) of such a reservation are given the slices of
 /// their section in address order, so the whole heap is one stretch of one section that the GPU side opens in
@@ -1742,7 +1741,7 @@ pub extern "system" fn XMemMapPhysicalPages(
     // maps what stays of them again, and a mapped view is a reservation
     // until it is committed. A read of title memory in place must not fall
     // into that gap (`victory_gpu::title_memory_remapping`).
-    // (Neptune, `VICTORY_REMAP_SAME`) The pages are there already, each where
+    // (`VICTORY_REMAP_SAME`) The pages are there already, each where
     // it is asked for, or nothing is there and nothing is asked for: no view
     // is taken away or made, and the notes of a remapping are not made, as
     // nothing they describe changed. The GPU side is told the bytes may have
@@ -3079,9 +3078,9 @@ fn scatter(wanted: &[(usize, usize)]) -> bool {
     ok
 }
 
-/// (Neptune) What a mapping of pages that are shown there already does
-/// (`VICTORY_REMAP_SAME`; fox port: default 0 = mapped again as the fox base
-/// does, until an A/B run; our tree's default was 1): 1: no view is taken away or made,
+/// What a mapping of pages that are shown there already does
+/// (`VICTORY_REMAP_SAME`; default 0 = mapped again
+/// until an A/B run; our tree's default was 1): 1: no view is taken away or made,
 /// and the GPU side is told the bytes may have changed; 2: nothing; 0: the
 /// pages are mapped again. The title's CPU view only (`XMemMapPhysicalPages`
 /// and its scatter form); the GPU view's copies of mappings go as before.
@@ -3109,7 +3108,7 @@ fn shows_nothing(physical: &Physical, base: usize, len: usize) -> bool {
     !before && physical.views.range(base..base.saturating_add(len)).next().is_none()
 }
 
-/// (Neptune) Since the last line: pages asked to be mapped or unmapped, of
+/// Since the last line: pages asked to be mapped or unmapped, of
 /// them there already, of nothing unmapped (nothing done).
 static SAME: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
@@ -3489,8 +3488,8 @@ mod pool {
     }
 }
 
-/// Maps `slice` and the slices after it over `[base, base + len)`: one placeholder, or (CGBJ
-/// main, after fork codec_d 9af81bc2) several that follow on: a view takes the place of exactly one
+/// Maps `slice` and the slices after it over `[base, base + len)`: one placeholder, or
+/// several that follow on: a view takes the place of exactly one
 /// placeholder, and pages mapped one by one before left one each (the host refused the run and the
 /// title got null). Those are joined first (`MEM_COALESCE_PLACEHOLDERS`); where the host will not
 /// join them (several reservations), the run goes in a page at a time.
@@ -4226,8 +4225,8 @@ mod soft {
 
 }
 
-/// (Storage wait job, ported) `VICTORY_POOL_DISCARD` (fox port: default 0,
-/// the fox base's behaviour, until an A/B run; 1 on, our tree's default;
+/// (Storage wait job, ported) `VICTORY_POOL_DISCARD` (default 0,
+/// off until an A/B run; 1 on, our tree's default;
 /// needs the section's lasting view, `VICTORY_SECTION_WINDOW`, the fox
 /// base's form of our `VICTORY_DSTORAGE_LINEAR_VIEW`). The lasting view
 /// keeps every page DirectStorage ever wrote through it in this process's
@@ -5640,7 +5639,7 @@ mod tests {
     /// (`VICTORY_SECTION_PAGES`) An allocation of more pages than a section holds is several
     /// sections: mapped at one stretch it is a view a section, and the bytes are in the pages their
     /// numbers say, whichever side of a cut; a DirectStorage write over the cut shows through the
-    /// views; the page behind the cut at a second address too. (CGBJ main.)
+    /// views; the page behind the cut at a second address too.
     #[test]
     fn a_large_allocation_is_several_sections() {
         let was = TEST_SECTION_PAGES.replace(Some(16));
@@ -5678,7 +5677,7 @@ mod tests {
     }
 
     /// Four pages mapped one by one, then at one stretch: one view in place of the four
-    /// placeholders their views left (the placeholders are joined first). (CGBJ main.)
+    /// placeholders their views left (the placeholders are joined first).
     #[test]
     fn consecutive_pages_replace_separate_placeholders() {
         let pages = allocate(4);
