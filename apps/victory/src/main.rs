@@ -168,37 +168,26 @@ enum Console {
     SeriesS,
 }
 
-/// The redistributable D3D12 runtime (Agility SDK) in `D3D12\`
-/// beside the executable (`build.rs` exports these two; the version is the middle number of the
-/// package's, 1.620.2). Without the folder, Windows' own D3D12 runs.
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-#[used]
-pub static D3D12SDKVersion: u32 = 620;
-
-#[cfg(windows)]
-#[repr(transparent)]
-pub struct SdkPath(*const u8);
-// SAFETY: a pointer to a constant string.
-#[cfg(windows)]
-unsafe impl Sync for SdkPath {}
-
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-#[used]
-#[allow(clippy::manual_c_str_literals)] // exported as bytes, not as a `c_char` string
-pub static D3D12SDKPath: SdkPath = SdkPath(b".\\D3D12\\\0".as_ptr());
-
 fn main() -> Result<()> {
-    // Before anything reads a setting or starts a thread.
-    klbf_defaults::apply();
+    // Keep help and parse errors deferred until the diagnostics audio child has checked its env.
+    let cli = Cli::try_parse();
+    let console = match cli.as_ref().map(|cli| &cli.command) {
+        Ok(Command::Run {
+            console,
+            execute: true,
+            ..
+        }) => Some(*console),
+        _ => None,
+    };
+    // Before logging or runtime initialization can read settings or start threads.
+    klbf_defaults::apply(console);
     victory_core::logging::init("info");
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
         return Ok(());
     }
-    let cli = Cli::parse();
+    let cli = cli.unwrap_or_else(|error| error.exit());
     match cli.command {
         Command::Inspect {
             file,
@@ -245,7 +234,13 @@ fn main() -> Result<()> {
         }
         Command::Shaders { paths, jobs } => translate::precompile(paths, jobs),
         #[cfg(windows)]
-        Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
+        Command::Warm {
+            jobs,
+            limit,
+            again,
+            used,
+            these,
+        } => warm::run(jobs, limit, again, used, these),
         Command::Run {
             exe,
             unimplemented,

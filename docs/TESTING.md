@@ -5,7 +5,7 @@ Use Windows 10 or 11 x64, an AVX2 CPU, 16 GB of RAM or more, and a DirectX 12 GP
 ## Start a run
 
 1. Extract the community ZIP or build the runner from source.
-2. Use the official Microsoft DirectX 12 Agility SDK 1.620.2 NuGet package. Copy the x64 `D3D12Core.dll` from `build/native/bin/x64` to `D3D12\D3D12Core.dll` beside `VIvid.exe` or your source build. Place `d3d12SDKLayers.dll` there too if you need the debug layer.
+2. The runner uses Windows' built-in D3D12 by default. To enable the newer runtime, use the official Microsoft DirectX 12 Agility SDK 1.620.2 NuGet package. Copy the x64 `D3D12Core.dll` from `build/native/bin/x64` to `D3D12\D3D12Core.dll` beside `VIvid.exe` or your source build. Place `d3d12SDKLayers.dll` there too if you need the debug layer.
 3. Open PowerShell in the extracted folder or source checkout. Replace the example with your game folder or its executable path.
 
 ```powershell

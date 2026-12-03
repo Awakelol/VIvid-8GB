@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL_12_0, D3D_PRIMITIVE_TOPOLOGY};
+use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::*;
@@ -3417,9 +3417,8 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
     // SAFETY: plain creation and queries.
     unsafe {
         if debug {
-            let mut layer: Option<ID3D12Debug> = None;
-            match D3D12GetDebugInterface(&mut layer) {
-                Ok(()) => layer.iter().for_each(|l| {
+            match crate::runtime::configuration_interface::<ID3D12Debug>(&CLSID_D3D12Debug) {
+                Ok(l) => {
                     l.EnableDebugLayer();
                     // Every shader access checked on the card: very slow.
                     if victory_core::env::var_os("VICTORY_REPLAY_GBV").is_some()
@@ -3427,17 +3426,16 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
                     {
                         l.SetEnableGPUBasedValidation(true);
                     }
-                }),
+                }
                 Err(e) => tracing::warn!("no debug layer: {e}"),
             }
         }
         if breadcrumbs {
-            let mut dred: Option<ID3D12DeviceRemovedExtendedDataSettings> = None;
-            D3D12GetDebugInterface(&mut dred)?;
-            if let Some(dred) = dred {
-                dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
-                dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
-            }
+            let dred = crate::runtime::configuration_interface::<
+                ID3D12DeviceRemovedExtendedDataSettings,
+            >(&CLSID_D3D12DeviceRemovedExtendedData)?;
+            dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
         }
         let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
         let mut adapter = None;
@@ -3457,12 +3455,7 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
                 frame.adapter
             );
         }
-        let mut device: Option<ID3D12Device> = None;
-        match &adapter {
-            Some(a) => D3D12CreateDevice(a, D3D_FEATURE_LEVEL_12_0, &mut device)?,
-            None => D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?,
-        }
-        let device = device.context("no device")?;
+        let device = crate::runtime::create_device(adapter.as_ref().map(Into::into))?;
         let info = device.cast::<ID3D12InfoQueue>().ok();
         Ok((device, info))
     }

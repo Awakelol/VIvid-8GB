@@ -105,6 +105,8 @@ mod residency;
 pub mod resource;
 pub mod root;
 #[cfg(windows)]
+mod runtime;
+#[cfg(windows)]
 mod safecopy;
 #[cfg(windows)]
 mod sampler;

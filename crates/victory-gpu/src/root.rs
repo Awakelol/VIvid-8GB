@@ -58,6 +58,8 @@ fn host_export(cache: &OnceLock<Option<usize>>, name: &CStr) -> Option<usize> {
             use windows_sys::Win32::System::LibraryLoader::{
                 GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
             };
+            // These exports dispatch using the process-wide SDK selected by the factory.
+            crate::runtime::factory();
             let dll: Vec<u16> = "d3d12.dll".encode_utf16().chain([0]).collect();
             // SAFETY: a NUL-terminated name; System32 only.
             let module = unsafe {

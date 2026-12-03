@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
@@ -1387,36 +1386,34 @@ fn create() -> windows::core::Result<Host> {
         // The debug layer only in builds with diagnostics.
         let debug = cfg!(feature = "diagnostics") && crate::switch::on("VICTORY_D3D12_DEBUG");
         if debug {
-            let mut layer: Option<ID3D12Debug> = None;
-            match D3D12GetDebugInterface(&mut layer) {
-                Ok(()) => layer.iter().for_each(|l| l.EnableDebugLayer()),
-                Err(e) => tracing::warn!(error = %e, "no D3D12 debug layer"),
-            }
             // GPU-based validation (`VICTORY_D3D12_GBV`): out-of-range
             // descriptor heap indices and the like become messages naming
             // the command instead of page faults. Without state tracking
             // (directly indexed textures are not transitioned).
-            if crate::switch::on("VICTORY_D3D12_GBV")
-                && let Some(l) = &layer
-            {
-                if let Ok(d1) = l.cast::<ID3D12Debug1>() {
-                    d1.SetEnableGPUBasedValidation(true);
+            match crate::runtime::configuration_interface::<ID3D12Debug>(&CLSID_D3D12Debug) {
+                Ok(layer) => {
+                    layer.EnableDebugLayer();
+                    if crate::switch::on("VICTORY_D3D12_GBV") {
+                        if let Ok(d1) = layer.cast::<ID3D12Debug1>() {
+                            d1.SetEnableGPUBasedValidation(true);
+                        }
+                        if let Ok(d2) = layer.cast::<ID3D12Debug2>() {
+                            d2.SetGPUBasedValidationFlags(
+                                D3D12_GPU_BASED_VALIDATION_FLAGS_DISABLE_STATE_TRACKING,
+                            );
+                        }
+                        tracing::info!("GPU-based validation on");
+                    }
                 }
-                if let Ok(d2) = l.cast::<ID3D12Debug2>() {
-                    d2.SetGPUBasedValidationFlags(
-                        D3D12_GPU_BASED_VALIDATION_FLAGS_DISABLE_STATE_TRACKING,
-                    );
-                }
-                tracing::info!("GPU-based validation on");
+                Err(e) => tracing::warn!(error = %e, "no D3D12 debug layer"),
             }
         }
         // Diagnostics: device-removed data (the command that faulted, the
         // faulting address), read when the device is removed.
         if dred_any() {
-            let mut dred: Option<ID3D12DeviceRemovedExtendedDataSettings> = None;
-            if D3D12GetDebugInterface(&mut dred).is_ok()
-                && let Some(dred) = dred
-            {
+            if let Ok(dred) = crate::runtime::configuration_interface::<
+                ID3D12DeviceRemovedExtendedDataSettings,
+            >(&CLSID_D3D12DeviceRemovedExtendedData) {
                 if dred_on() || dred_light() {
                     dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                 }
@@ -1430,32 +1427,33 @@ fn create() -> windows::core::Result<Host> {
                 tracing::warn!("crash tracing asked for and not there: no device-removed data settings");
             }
         }
-        let mut device: Option<ID3D12Device> = None;
         // Diagnostics: the software adapter, on which a shader's wild access
         // is an access violation in this process (a crash report with the
         // address and instruction) instead of a GPU fault and driver reset.
-        if cfg!(feature = "diagnostics") && crate::switch::on("VICTORY_D3D12_WARP") {
+        let device = if cfg!(feature = "diagnostics") && crate::switch::on("VICTORY_D3D12_WARP") {
             let adapter = warp_adapter()?;
-            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+            let device = crate::runtime::create_device(Some((&adapter).into()))?;
             tracing::info!("host device on the software adapter (WARP)");
+            device
         } else {
             // (27/11) The high-performance card, not Windows' default adapter: on a laptop with an
             // integrated GPU the default can be that one (#47). Windows' default if DXGI cannot say.
             let fast = high_performance_adapter();
-            if let Some(adapter) = &fast
-                && D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device).is_ok()
+            let device = if let Some(adapter) = &fast
+                && let Ok(device) = crate::runtime::create_device(Some(adapter.into()))
             {
                 if let Ok(desc) = adapter.GetDesc1() {
                     let name = String::from_utf16_lossy(&desc.Description[..desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len())]);
                     tracing::info!(adapter = %name, "host device on the high-performance adapter");
                 }
+                device
             } else {
-                D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
-            }
+                crate::runtime::create_device(None)?
+            };
             // Whether a GPU hang ends the run or freezes the PC (#1054).
             crate::tdr::log();
-        }
-        let device = device.ok_or_else(windows::core::Error::empty)?;
+            device
+        };
         // Before anything is made with it (`VICTORY_RECORD`).
         #[cfg(feature = "diagnostics")]
         crate::replay::record::from_env(&device);

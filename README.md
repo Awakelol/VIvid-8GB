@@ -17,6 +17,10 @@ Set up the x64 DirectX 12 Agility SDK beside the packaged `VIvid.exe` or your so
 .\scripts\play.ps1 -Community -Exe '<your game folder>'
 ```
 
+To use a community launcher, add this repository as a custom runner. `cargo build --release` builds `target\release\victory.exe`. Pick Series X or Series S in the launcher and the runner applies its measured defaults automatically. Follow the tester guide to place the Agility SDK in `D3D12` next to the built executable. [Tester guide](docs/TESTING.md#start-a-run)
+
+Series X defaults to 3840 by 2160 output at 0.5 render scale, the eye fix, and 1536 MiB of VRAM headroom for render targets. Series S defaults to 1920 by 1080 output and a runner render scale of 1.0. Existing environment settings take precedence. Configure the PC FSR DLL explicitly to use it. Set `KLBF_DEFAULTS=0` to disable the built-in launcher defaults.
+
 On an 8 GB card, start with 4K output at render scale 0.5 (1080p render), or use Series S at 1080p output. On cards with 12 GB or more, start with 1440p render. Community scores use 4K output, 1440p render via FSR Quality, and frame generation off. Submit separate results for ray tracing off and on. [Tester guide](docs/TESTING.md)
 
 Known issues include black faces, texture pop-in, and frame-rate collapse near the VRAM limit. Press **F3** for FPS, frame times, VRAM and the active graphics settings. Include the newest `run-*.log` and, if present, `crashes.log` from `%LOCALAPPDATA%\victory\community\logs` when you file a report. [Known faults](docs/KNOWN-FAULTS.md)
@@ -67,6 +71,8 @@ cargo build --profile diag --features diagnostics --locked -p victory
 ```
 
 This builds the program as `target\diag\victory.exe`. The release zip contains the same program, renamed `VIvid.exe`, so testers who use the zip do not need to build anything.
+
+A plain `cargo build --release` produces `target\release\victory.exe` and uses Windows' built-in D3D12 by default. Place Microsoft's Agility SDK 1.620 `D3D12` folder beside the executable to enable the newer runtime. Both paths use the features reported by the runtime and GPU driver. An older Windows runtime can lack newer optional features and still needs to meet the Shader Model 6.6 and mesh shader requirements above.
 
 ### Documentation
 

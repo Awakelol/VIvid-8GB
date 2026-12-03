@@ -1912,9 +1912,8 @@ pub(crate) fn probe_view_limit() {
         if twins {
             victory_shader::emit::set_raw_views(RAW_TWINS);
         }
-        // What the device says it takes (D3D12_OPTIONS19, Agility SDK 1.711+;
-        // 0 where the runtime does not answer) and its binding tier: logged
-        // always, used with `VICTORY_VIEW_HEAP_MAX`.
+        // The runtime-reported heap limit and binding tier. Older runtimes
+        // can omit OPTIONS19; heap creation probes still work on those.
         let (tier, device_max) = {
             let mut o = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
             let mut o19 = D3D12_FEATURE_DATA_D3D12_OPTIONS19::default();
@@ -1925,16 +1924,19 @@ pub(crate) fn probe_view_limit() {
                     (&raw mut o).cast(),
                     size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS>() as u32,
                 );
-                if host
+                if let Err(error) = host
                     .device
                     .CheckFeatureSupport(
                         D3D12_FEATURE_D3D12_OPTIONS19,
                         (&raw mut o19).cast(),
                         size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS19>() as u32,
                     )
-                    .is_err()
                 {
                     o19.MaxViewDescriptorHeapSize = 0;
+                    tracing::info!(
+                        %error,
+                        "D3D12 OPTIONS19 unavailable; probing heap sizes and using the anisotropic sampler fallback"
+                    );
                 }
             }
             (o.ResourceBindingTier.0, o19.MaxViewDescriptorHeapSize)

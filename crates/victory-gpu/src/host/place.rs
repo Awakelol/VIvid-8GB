@@ -174,7 +174,11 @@ pub(super) unsafe fn wait_for_all(host: &Host, list: &ID3D12GraphicsCommandList)
                 size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS12>() as u32,
             )
         };
-        known.is_ok() && o.EnhancedBarriersSupported.as_bool()
+        let supported = known.is_ok() && o.EnhancedBarriersSupported.as_bool();
+        if !supported {
+            tracing::info!("enhanced barriers unavailable; using a legacy aliasing barrier");
+        }
+        supported
     });
     // SAFETY: the caller's.
     unsafe {

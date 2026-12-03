@@ -1,11 +1,13 @@
-//! Our launcher's settings built into the executable, for launchers that start it bare
-//! (`victory.exe run <game> --execute`: community launchers). They then get what
-//! `play.ps1` gives, not the base's defaults.
+//! Automatic settings for bare starts such as `victory.exe run <game> --execute`.
 //!
-//! Applied only when the start is not our launcher's: `play.ps1` sets `KLBF_LAUNCHER` and its own set,
-//! which stays as it is (a launcher setting `VICTORY_GAME_DIR` still gets them). A setting already in the
-//! environment is never replaced. `KLBF_DEFAULTS=0` applies none. Keep this list the same as `play.ps1`'s `$set` (cache and save folders left to
-//! the executable's own defaults).
+//! `play.ps1` supplies its own settings and marks its launches with `KLBF_LAUNCHER`.
+//! Keep `SET` in sync with the standing entries in `play.ps1`'s `$set`.
+//! The 3 Dec profiles update the existing automatic launcher defaults and use the existing
+//! `KLBF_DEFAULTS=0` opt-out. Values supplied by the caller always take precedence.
+
+use std::ffi::OsString;
+
+use crate::Console;
 
 /// `play.ps1`'s standing set, as of op-amd-v12.
 const SET: &[(&str, &str)] = &[
@@ -84,68 +86,126 @@ const SET: &[(&str, &str)] = &[
     // VIvid 1/12: the T-pose was blamed on the group of seven; 40+ bench runs with it on since, no T-pose.
 ];
 
-/// Sets the launcher's settings for a bare start. Call first in `main`, before any thread.
-pub fn apply() {
-    if victory_core::env::var_os("KLBF_DEFAULTS").is_some_and(|v| v == "0")
-        || victory_core::env::var_os("KLBF_LAUNCHER").is_some()
-    {
+/// Sets the launcher's settings for a bare start, before logging or runtime initialization.
+pub fn apply(console: Option<Console>) {
+    configure(console, victory_core::env::var_os, |key, value| {
+        // SAFETY: main calls this before logging, runtime initialization, and any other thread.
+        unsafe { std::env::set_var(key, value) };
+    });
+}
+
+fn configure(
+    console: Option<Console>,
+    get: impl Fn(&str) -> Option<OsString>,
+    mut write: impl FnMut(&str, &str),
+) {
+    if get("KLBF_DEFAULTS").is_some_and(|v| v == "0") || get("KLBF_LAUNCHER").is_some() {
         return;
     }
-    let set = |k: &str, v: &str| {
-        if victory_core::env::var_os(k).is_none() {
-            // SAFETY: first thing in `main`, before any other thread exists.
-            unsafe { std::env::set_var(k, v) };
+    let mut set = |key: &str, value: &str| {
+        if get(key).is_none() {
+            write(key, value);
         }
     };
     for &(k, v) in SET {
         set(k, v);
     }
     // No violet vegetation with ray tracing off (play.ps1: unless -RayTracing or -NoProbeRays).
-    if victory_core::env::var_os("VICTORY_BVH_BUILDER").is_none_or(|v| v != "1") {
+    if get("VICTORY_BVH_BUILDER").is_none_or(|v| v != "1") {
         set("VICTORY_PROBE_RAYS", "1");
     }
-    // (27/11) The universal setting (launcher-menu.ps1's Get-KlbfUniversal): Profile X (no --console
-    // series-s), output 3840x2160, AMD FSR Ultra Performance when its DLL is found, no frame generation.
-    if victory_core::env::var_os("VICTORY_OUTPUT").is_none() {
-        set("KLBF_X_OUTPUT", "3840x2160");
+    if let Some(console) = console {
+        // Measured 3 Dec: Series X finished ten PortWatch proof runs without a crash.
+        // Series S was measured at 1080p output with the runner's render scale at 1.0.
+        let (output, scale) = match console {
+            Console::SeriesX => {
+                set("KLBF_EYES_FIX", "1");
+                set("VICTORY_CARD_ROOM_FOR_TARGETS_MB", "1536");
+                ("3840x2160", "0.5")
+            }
+            Console::SeriesS => ("1920x1080", "1.0"),
+        };
+        if get("KLBF_X_OUTPUT").is_none() {
+            set("VICTORY_OUTPUT", output);
+        }
+        if get("KLBF_X_RENDER_SCALE").is_none() {
+            set("VICTORY_RENDER_SCALE", scale);
+        }
     }
-    if victory_core::env::var_os("KLBF_X_FSR").is_none_or(|v| v == "1")
-        && let Some(dll) = fsr_dll(std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent)) {
-        set("VICTORY_FSR_DLL", &dll.to_string_lossy());
-        set("KLBF_X_FSR", "1");
-        set("KLBF_X_FSR_QUALITY", "ultraperformance");
-    }
+    // The caller must explicitly configure PC FSR, even if a DLL sits beside the runner.
     set("KLBF_DEFAULTS_APPLIED", "1");
-}
-
-const FSR_DLL: &str = "amd_fidelityfx_upscaler_dx12.dll";
-
-/// The PC FSR DLL: the caller's `VICTORY_FSR_DLL`, else beside the executable, else play.ps1's default
-/// `-FfxDir`. `None`: the title keeps its built-in upscaler.
-fn fsr_dll(exe_dir: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
-    if let Some(p) = victory_core::env::var_os("VICTORY_FSR_DLL").filter(|v| !v.is_empty()) {
-        return Some(p.into());
-    }
-    let ffx_dir = std::path::Path::new(r"D:\KLBF-Lab\ffx-4.1.2");
-    exe_dir.map(|d| d.join(FSR_DLL)).into_iter().chain([ffx_dir.join(FSR_DLL)]).find(|p| p.is_file())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+
+    use super::{Console, configure};
+
+    fn configured(
+        console: Option<Console>,
+        inherited: &[(&str, &str)],
+    ) -> BTreeMap<String, String> {
+        let mut defaults = BTreeMap::new();
+        configure(
+            console,
+            |key| {
+                inherited
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| OsString::from(value))
+            },
+            |key, value| {
+                defaults.insert(key.to_owned(), value.to_owned());
+            },
+        );
+        defaults
+    }
+
     #[test]
-    fn fsr_only_where_its_dll_is() {
-        let dir = std::env::temp_dir().join(format!("klbf-fsr-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // SAFETY: the only test of this crate touching VICTORY_FSR_DLL.
-        unsafe { std::env::remove_var("VICTORY_FSR_DLL") };
-        let none = super::fsr_dll(Some(&dir));
-        assert!(none.is_none() || none.unwrap().starts_with(r"D:\KLBF-Lab"), "no DLL beside the exe");
-        std::fs::write(dir.join(super::FSR_DLL), b"").unwrap();
-        assert_eq!(super::fsr_dll(Some(&dir)), Some(dir.join(super::FSR_DLL)));
-        unsafe { std::env::set_var("VICTORY_FSR_DLL", r"C:\mine.dll") };
-        assert_eq!(super::fsr_dll(Some(&dir)), Some(r"C:\mine.dll".into()), "the caller's own wins");
-        unsafe { std::env::remove_var("VICTORY_FSR_DLL") };
-        let _ = std::fs::remove_dir_all(&dir);
+    fn bare_launch_uses_measured_profile() {
+        let x = configured(Some(Console::SeriesX), &[]);
+        assert_eq!(x["VICTORY_OUTPUT"], "3840x2160");
+        assert_eq!(x["VICTORY_RENDER_SCALE"], "0.5");
+        assert_eq!(x["KLBF_EYES_FIX"], "1");
+        assert_eq!(x["VICTORY_CARD_ROOM_FOR_TARGETS_MB"], "1536");
+        let s = configured(Some(Console::SeriesS), &[]);
+        assert_eq!(s["VICTORY_OUTPUT"], "1920x1080");
+        assert_eq!(s["VICTORY_RENDER_SCALE"], "1.0");
+        assert!(!s.contains_key("VICTORY_CARD_ROOM_FOR_TARGETS_MB"));
+        for profile in [x, s] {
+            for key in ["VICTORY_FSR_DLL", "KLBF_X_FSR", "KLBF_X_FSR_QUALITY"] {
+                assert!(!profile.contains_key(key));
+            }
+        }
+    }
+
+    #[test]
+    fn measured_profiles_respect_launcher_and_environment() {
+        let console = Some(Console::SeriesX);
+        assert!(configured(console, &[("KLBF_DEFAULTS", "0")]).is_empty());
+        assert!(configured(console, &[("KLBF_LAUNCHER", "play.ps1")]).is_empty());
+        for (output, scale) in [
+            ("KLBF_X_OUTPUT", "KLBF_X_RENDER_SCALE"),
+            ("VICTORY_OUTPUT", "VICTORY_RENDER_SCALE"),
+        ] {
+            let overrides = [
+                (output, "2560x1440"),
+                (scale, "0.75"),
+                ("KLBF_EYES_FIX", "0"),
+                ("VICTORY_CARD_ROOM_FOR_TARGETS_MB", "0"),
+                ("KLBF_X_FSR", "1"),
+                ("VICTORY_FSR_DLL", "custom-fsr.dll"),
+                ("KLBF_X_FSR_QUALITY", "balanced"),
+            ];
+            let defaults = configured(console, &overrides);
+            for (key, _) in overrides {
+                assert!(!defaults.contains_key(key));
+            }
+            assert!(!defaults.contains_key("VICTORY_OUTPUT"));
+            assert!(!defaults.contains_key("VICTORY_RENDER_SCALE"));
+        }
     }
 
     /// Community launchers read this list (one pipeline hash): it stays in the repository.
@@ -159,7 +219,12 @@ mod tests {
     #[test]
     fn our_launcher_says_so() {
         let script = include_str!("../../../play.ps1");
-        assert!(script.lines().any(|l| l.split_whitespace().collect::<Vec<_>>() == ["KLBF_LAUNCHER", "=", "'play.ps1'"]));
+        assert!(
+            script
+                .lines()
+                .any(|l| l.split_whitespace().collect::<Vec<_>>()
+                    == ["KLBF_LAUNCHER", "=", "'play.ps1'"])
+        );
     }
 
     /// The list stays the same as `play.ps1`'s `$set`: every name there with a fixed value is here.
@@ -175,7 +240,10 @@ mod tests {
                 && v.trim().starts_with('\'')
             {
                 let (k, v) = (k.trim(), v.trim().trim_matches('\''));
-                assert!(super::SET.contains(&(k, v)), "play.ps1 sets {k}={v}, the built-in list does not");
+                assert!(
+                    super::SET.contains(&(k, v)),
+                    "play.ps1 sets {k}={v}, the built-in list does not"
+                );
             }
         }
     }
