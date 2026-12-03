@@ -33,6 +33,20 @@ Measured on main (speed set 2) on 1 Dec 2026 with a Radeon RX 7600 8 GB, Ryzen 7
 
 The goal is a steady 15 fps at a 1080p render on an 8 GB card with no crashes, then 1440p.
 
+### Series S profile (works, not yet optimized)
+
+Measured on 3 Dec 2026, same PC, current main, Series S profile with 1920×1080 output (the title renders 1280×720, as on the console), ray tracing and frame generation off. Median fps of single runs:
+
+| Scene | fps |
+| --- | ---: |
+| Free-roam house | 10.5 / 10.7 |
+| Boat cutscenes | 10.8 / 11.1 |
+| Town street (exterior) | 8.3 |
+| House with AMD FSR at Quality (720p render) | 11.6 |
+| House at 2560×1440 output with `VICTORY_S_OUTPUT_FIX=1` and FSR | 11.7 |
+
+Next to the Series X profile at 0.5 render scale (540p render at 1080p output) it renders more pixels and runs about 1.5 fps faster in the house. Outdoor scenes look close to the console. Interiors are darker, flatter and less warm than on the console, because the console's Series S keeps ray-traced lighting and we run ray tracing off for now. Without `VICTORY_S_OUTPUT_FIX=1`, Series S at 4K or 1440p output stops at start. The Series S profile has not been tuned yet: its look and speed are on the work list.
+
 ## Source and builds
 
 Use Windows 10 or 11 x64, an AVX2 CPU, and a Direct3D 12 GPU with Shader Model 6.6 and mesh shader support. Install Git, Rust through rustup, and Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK.
