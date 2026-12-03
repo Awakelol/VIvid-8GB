@@ -31,8 +31,6 @@ Measured on main (speed set 2) on 1 Dec 2026 with a Radeon RX 7600 8 GB, Ryzen 7
 | Prison (opening) | 12.5 | 10.5 |
 | Boat cutscenes | 12.7 | 9.3 |
 
-The goal is a steady 15 fps at a 1080p render on an 8 GB card with no crashes, then 1440p.
-
 ### Series S profile (works, not yet optimized)
 
 Measured on 3 Dec 2026, same PC, current main, Series S profile with 1920×1080 output (the title renders 1280×720, as on the console), ray tracing and frame generation off. Median fps of single runs:
