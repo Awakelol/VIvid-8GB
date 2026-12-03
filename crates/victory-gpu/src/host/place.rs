@@ -43,7 +43,7 @@ use crate::shadow::Shadow;
 
 pub(super) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_COPIES_IN_PLACE").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_COPIES_IN_PLACE").is_none_or(|v| v != "0"))
 }
 
 /// The most bytes copied out of memory shaders do not write.
@@ -368,7 +368,7 @@ mod tests {
 /// counted (must be 0).
 pub(super) fn fill_from_placed() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_FILL_FROM_PLACED").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_FILL_FROM_PLACED").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("verify") => 2,
         _ => 0,

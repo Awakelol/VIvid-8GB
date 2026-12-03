@@ -1,11 +1,12 @@
-# the players' zip (release.yml, and a local dry run). Only our own files: never any file of the
-# title, and no third-party binary (the launcher fetches Microsoft's Agility SDK and AMD's FSR DLLs from
-# their official sources on the first start, Install-KlbfComponent in launcher-menu.ps1).
+# the players' zip (release.yml, and a local dry run). Includes our own files and the OFL-licensed VT323 font.
+# The launcher fetches Microsoft's Agility SDK and AMD's FSR DLLs from
+# their official sources on the first start (Install-KlbfComponent in launcher-menu.ps1).
 #
 #   .\scripts\package-release.ps1 -Tag v1.0.0 -Victory target\diag\victory.exe -Out dist
 #
 # The zip: victory.exe, play.ps1, launcher-menu.ps1, vivid-overlay.ps1, "KLBF Lab.cmd", klbf-lab.ico, README.txt, LICENSE, VERSION and
-# SHA256SUMS.txt, at its root (the updater's zip). KLBF-Lab.zip beside it: the same files in a "KLBF Lab" folder.
+# SHA256SUMS.txt, VT323-Regular.ttf and OFL.txt at its root (the updater's zip). KLBF-Lab.zip beside it:
+# the same files in a "KLBF Lab" folder.
 param(
     [Parameter(Mandatory)][string]$Tag,
     [Parameter(Mandatory)][string]$Victory,
@@ -30,6 +31,9 @@ Copy-Item -LiteralPath $Victory -Destination (Join-Path $stage 'victory.exe')
 foreach ($f in 'play.ps1', 'launcher-menu.ps1', 'LICENSE') { Copy-Item -LiteralPath (Join-Path $Source $f) -Destination $stage }
 Copy-Item -LiteralPath (Join-Path $Source 'tools\vivid-overlay.ps1') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $Source 'apps\victory\klbf-lab.ico') -Destination $stage
+foreach ($f in 'VT323-Regular.ttf', 'OFL.txt') {
+    Copy-Item -LiteralPath (Join-Path $Source "assets\fonts\$f") -Destination $stage
+}
 
 # The starter, the same text the launcher writes beside a desktop shortcut
 . (Join-Path $Source 'launcher-menu.ps1')
@@ -58,6 +62,7 @@ from AMD's GitHub), with their licenses beside them. Offline, AMD FSR is skipped
 upscaler is used; start again online to get it.
 
 Nothing of the game is included: KLBF Lab only runs your own copy. KLBF Lab itself: see LICENSE.
+The stats panel uses VT323 under the SIL Open Font License 1.1. See OFL.txt beside the font.
 Source and help: https://github.com/PastiiJay/klbf-lab
 Prefer to build it yourself? See BUILD.md in the repository.
 "@

@@ -1595,7 +1595,7 @@ fn check(player: &mut Player, options: &Options, expected: &Outcome, what: &str)
 
 #[test]
 fn a_frame_is_recorded_and_replayed() {
-    let debug = std::env::var_os("VICTORY_TEST_D3D_DEBUG").is_some();
+    let debug = victory_core::env::var_os("VICTORY_TEST_D3D_DEBUG").is_some();
     let mut device: Option<ID3D12Device> = None;
     // SAFETY: plain creation.
     unsafe {

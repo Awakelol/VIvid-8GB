@@ -18,6 +18,10 @@
 /game/
 /games/
 /assets/*
+!/assets/fonts/
+/assets/fonts/*
+!/assets/fonts/VT323-Regular.ttf
+!/assets/fonts/OFL.txt
 !/assets/pipeline-book/
 /assets/pipeline-book/*
 !/assets/pipeline-book/README.md

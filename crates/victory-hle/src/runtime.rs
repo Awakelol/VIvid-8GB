@@ -249,11 +249,12 @@ pub fn use_console_timers() {
     // when its window is not the one in front, as while its owner works in
     // another window or streams. The console has eight cores alike and no
     // such mode. `VICTORY_EFFICIENCY_MODE=1` leaves the system its choice.
-    let execution = if std::env::var_os("VICTORY_EFFICIENCY_MODE").is_some_and(|v| v == "1") {
-        0
-    } else {
-        PROCESS_POWER_THROTTLING_EXECUTION_SPEED
-    };
+    let execution =
+        if victory_core::env::var_os("VICTORY_EFFICIENCY_MODE").is_some_and(|v| v == "1") {
+            0
+        } else {
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+        };
     let keep = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | execution,
@@ -284,11 +285,13 @@ fn ahead_of_other_programs() {
     use windows_sys::Win32::System::Threading::{
         ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, HIGH_PRIORITY_CLASS, SetPriorityClass,
     };
-    if std::env::var_os("VICTORY_PROCESS_PRIORITY").is_some_and(|v| v == "normal" || v == "0") {
+    if victory_core::env::var_os("VICTORY_PROCESS_PRIORITY")
+        .is_some_and(|v| v == "normal" || v == "0")
+    {
         return;
     }
     // (`KLBF_PRIORITY=1`, off) high instead of above normal.
-    let high = std::env::var_os("KLBF_PRIORITY").is_some_and(|v| v == "1");
+    let high = victory_core::env::var_os("KLBF_PRIORITY").is_some_and(|v| v == "1");
     let class = if high { HIGH_PRIORITY_CLASS } else { ABOVE_NORMAL_PRIORITY_CLASS };
     // SAFETY: a plain process setting.
     let set = unsafe { SetPriorityClass(GetCurrentProcess(), class) } != 0;

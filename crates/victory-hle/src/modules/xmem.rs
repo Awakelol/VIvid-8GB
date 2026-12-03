@@ -56,7 +56,7 @@ static TITLE_PAGES: AtomicUsize = AtomicUsize::new(0);
 
 fn title_used_is_process() -> bool {
     static PROCESS: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var("VICTORY_TITLE_USED").is_ok_and(|v| v.trim() == "process"));
+        std::sync::LazyLock::new(|| victory_core::env::var("VICTORY_TITLE_USED").is_ok_and(|v| v.trim() == "process"));
     *PROCESS
 }
 
@@ -457,7 +457,7 @@ impl Section {
         use std::sync::atomic::Ordering;
         use windows_sys::Win32::System::Memory::{FILE_MAP_WRITE, MapViewOfFile};
         static ON: LazyLock<bool> =
-            LazyLock::new(|| std::env::var_os("VICTORY_SECTION_WINDOW").is_none_or(|v| v != "0"));
+            LazyLock::new(|| victory_core::env::var_os("VICTORY_SECTION_WINDOW").is_none_or(|v| v != "0"));
         if !*ON || index + n > self.pages {
             return None;
         }
@@ -498,7 +498,7 @@ impl Section {
     fn lasting(&self) -> Option<usize> {
         use windows_sys::Win32::System::Memory::{FILE_MAP_WRITE, MapViewOfFile};
         static ON: LazyLock<bool> =
-            LazyLock::new(|| std::env::var_os("VICTORY_SECTION_WINDOW").is_none_or(|v| v != "0"));
+            LazyLock::new(|| victory_core::env::var_os("VICTORY_SECTION_WINDOW").is_none_or(|v| v != "0"));
         if !*ON {
             return None;
         }
@@ -681,7 +681,7 @@ impl Shown {
 /// See [`pages_written`].
 pub(crate) fn stream_notice() -> bool {
     static ON: LazyLock<bool> =
-        LazyLock::new(|| std::env::var_os("VICTORY_STREAM_NOTICE").is_none_or(|v| v != "0"));
+        LazyLock::new(|| victory_core::env::var_os("VICTORY_STREAM_NOTICE").is_none_or(|v| v != "0"));
     *ON
 }
 
@@ -746,7 +746,10 @@ fn section_pages() -> usize {
         if on_wine() {
             return usize::MAX;
         }
-        match std::env::var("VICTORY_SECTION_PAGES").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        match victory_core::env::var("VICTORY_SECTION_PAGES")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+        {
             Some(0) | None => usize::MAX,
             Some(pages) => pages,
         }
@@ -1236,7 +1239,7 @@ mod remap_meter {
 
     pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("VICTORY_REMAP_METER").is_ok_and(|v| v.trim() == "1"))
+        *ON.get_or_init(|| victory_core::env::var("VICTORY_REMAP_METER").is_ok_and(|v| v.trim() == "1"))
     }
 
     /// Per system call kind (unmap, split, map, commit): calls, ns, max ns,
@@ -1442,7 +1445,7 @@ mod remap_meter {
         text.push_str(&format!(
             "; sections of physical pages made since the start {} (VICTORY_SECTION_PAGES={}), runs joined from several placeholders {}",
             super::SECTIONS_MADE.load(Relaxed),
-            std::env::var("VICTORY_SECTION_PAGES").unwrap_or_default(),
+            victory_core::env::var("VICTORY_SECTION_PAGES").unwrap_or_default(),
             super::MAP_JOINED.load(Relaxed)
         ));
         text.push_str(&format!(
@@ -1587,7 +1590,8 @@ impl Drop for Costed {
 /// commit), twice: the title maps a page into its pool and then has the GPU
 /// map it into its tiled heap.
 fn lean() -> bool {
-    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("VICTORY_MAP_LEAN").is_none_or(|v| v != "0"));
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| victory_core::env::var_os("VICTORY_MAP_LEAN").is_none_or(|v| v != "0"));
     *ON
 }
 
@@ -1601,7 +1605,7 @@ pub(crate) fn lift_thread() {
         GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
     };
     static ON: LazyLock<bool> =
-        LazyLock::new(|| std::env::var_os("VICTORY_STREAM_PRIORITY").is_none_or(|v| v != "0"));
+        LazyLock::new(|| victory_core::env::var_os("VICTORY_STREAM_PRIORITY").is_none_or(|v| v != "0"));
     if !*ON {
         return;
     }
@@ -1621,7 +1625,7 @@ pub(crate) fn lift_thread() {
 /// their section in address order, so the whole heap is one stretch of one section that the GPU side opens in
 /// place (`victory_gpu` `port`).
 fn port_on() -> bool {
-    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var("VICTORY_PORT_CONSTANTS").is_ok_and(|v| v.trim() == "1"));
+    static ON: LazyLock<bool> = LazyLock::new(|| victory_core::env::var("VICTORY_PORT_CONSTANTS").is_ok_and(|v| v.trim() == "1"));
     *ON
 }
 
@@ -2196,7 +2200,7 @@ mod map_quiet {
     pub(super) fn gate() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var("VICTORY_MAP_QUIET").is_ok_and(|v| v.trim() == "1");
+            let on = victory_core::env::var("VICTORY_MAP_QUIET").is_ok_and(|v| v.trim() == "1");
             if on {
                 tracing::info!(gate_ms = GATE_MS, "our protection changes wait while a mapping call of the title's is in progress (VICTORY_MAP_QUIET=1)");
             }
@@ -2607,7 +2611,7 @@ mod map_runs {
         }
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
-            let asked = std::env::var("VICTORY_MAP_RUNS").ok();
+            let asked = victory_core::env::var("VICTORY_MAP_RUNS").ok();
             let on = matches!(asked.as_deref().map(str::trim), Some("verify") | Some("1")) && super::remap_meter::on();
             if asked.is_some() && !on {
                 tracing::warn!("VICTORY_MAP_RUNS needs VICTORY_REMAP_METER=1: off");
@@ -2626,7 +2630,7 @@ mod map_runs {
             return !BROKEN.load(Relaxed);
         }
         *ON.get_or_init(|| {
-            let on = on() && std::env::var("VICTORY_MAP_RUNS").is_ok_and(|v| v.trim() == "1");
+            let on = on() && victory_core::env::var("VICTORY_MAP_RUNS").is_ok_and(|v| v.trim() == "1");
             if on {
                 tracing::info!("the GPU's page-mapping copies map pages consecutive in the section as one view each (VICTORY_MAP_RUNS=1)");
             }
@@ -3086,7 +3090,7 @@ fn scatter(wanted: &[(usize, usize)]) -> bool {
 /// and its scatter form); the GPU view's copies of mappings go as before.
 fn remap_same() -> u8 {
     static MODE: LazyLock<u8> =
-        LazyLock::new(|| std::env::var("VICTORY_REMAP_SAME").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+        LazyLock::new(|| victory_core::env::var("VICTORY_REMAP_SAME").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
     *MODE
 }
 
@@ -3189,7 +3193,7 @@ const WIDE: usize = 16;
 /// `VICTORY_MAP_THREADS` as a number; `None`: by how much there is to map.
 fn asked_threads() -> Option<usize> {
     static ASKED: LazyLock<Option<usize>> = LazyLock::new(|| {
-        match std::env::var("VICTORY_MAP_THREADS") {
+        match victory_core::env::var("VICTORY_MAP_THREADS") {
             Ok(v) if v.trim() == "auto" => None,
             v => Some(v.ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8).clamp(1, 32)),
         }
@@ -3849,7 +3853,10 @@ mod soft {
             return mode;
         }
         static MODE: LazyLock<u8> = LazyLock::new(|| {
-            let mode = match std::env::var("VICTORY_SOFT_VIEWS").as_deref().map(str::trim) {
+            let mode = match victory_core::env::var("VICTORY_SOFT_VIEWS")
+                .as_deref()
+                .map(str::trim)
+            {
                 Ok("copies" | "1") => COPIES,
                 Ok("verify") => VERIFY,
                 _ => OFF,
@@ -4270,11 +4277,11 @@ mod pool_discard {
     pub(super) fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let window = std::env::var_os("VICTORY_SECTION_WINDOW").is_none_or(|v| v != "0");
-            let on = window && std::env::var_os("VICTORY_POOL_DISCARD").is_some_and(|v| v == "1");
+            let window = victory_core::env::var_os("VICTORY_SECTION_WINDOW").is_none_or(|v| v != "0");
+            let on = window && victory_core::env::var_os("VICTORY_POOL_DISCARD").is_some_and(|v| v == "1");
             tracing::info!(on, "VICTORY_POOL_DISCARD: pool pages the title has given back (shown by no view but its whole pool view) are reset and taken out of the working set in the section's lasting view while free RAM is short");
             if on {
-                let switch = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
+                let switch = |name: &str| victory_core::env::var_os(name).is_some_and(|v| v == "1");
                 let (fresh, soft) = (switch("KLBF_POOL_DISCARD_FRESH"), switch("KLBF_POOL_DISCARD_SOFT"));
                 KEEP_FRESH.store(fresh, Relaxed);
                 SOFT_READS.store(soft, Relaxed);
@@ -4461,7 +4468,7 @@ mod pool_discard {
     fn below() -> u64 {
         static MB: OnceLock<u64> = OnceLock::new();
         let mb = *MB.get_or_init(|| {
-            let mb = std::env::var("VICTORY_POOL_DISCARD_BELOW_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(4096);
+            let mb = victory_core::env::var("VICTORY_POOL_DISCARD_BELOW_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(4096);
             tracing::info!(mb, "VICTORY_POOL_DISCARD_BELOW_MB: pool pages are discarded only while free RAM is under this (0: always)");
             mb
         });
@@ -4480,7 +4487,7 @@ mod pool_discard {
     fn delay_setting() -> u64 {
         static S: OnceLock<u64> = OnceLock::new();
         *S.get_or_init(|| {
-            let s = std::env::var("VICTORY_POOL_DISCARD_DELAY_S").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+            let s = victory_core::env::var("VICTORY_POOL_DISCARD_DELAY_S").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
             tracing::info!(s, "VICTORY_POOL_DISCARD_DELAY_S: wait after a pool page's last unmapping before it is discarded (0: adaptive 2-10 s by pages rewritten within 5 s)");
             s
         })
@@ -4595,7 +4602,11 @@ mod pool_discard {
     fn piece_pages() -> usize {
         static PAGES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         *PAGES.get_or_init(|| {
-            std::env::var("VICTORY_POOL_DISCARD_PIECE").ok().and_then(|v| v.trim().parse().ok()).filter(|&n: &usize| n > 0).unwrap_or(1024)
+            victory_core::env::var("VICTORY_POOL_DISCARD_PIECE")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .filter(|&n: &usize| n > 0)
+                .unwrap_or(1024)
         })
     }
 
@@ -4888,7 +4899,7 @@ mod tex_trim {
     fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let asked = std::env::var_os("KLBF_TEX_TRIM").is_some_and(|v| v == "1");
+            let asked = victory_core::env::var_os("KLBF_TEX_TRIM").is_some_and(|v| v == "1");
             // (27/11, bench B) Without VICTORY_GPU_ONLY=1 our layer watches and compares GPU-only pages too and
             // reads them straight back: 21 GB taken out for 1.8 GB of candidates, worse 1% lows. Refused then.
             let on = asked && victory_gpu::pagekinds::gpu_only_mode() == 1;
@@ -4902,7 +4913,7 @@ mod tex_trim {
 
     fn below() -> u64 {
         static MB: OnceLock<u64> = OnceLock::new();
-        let mb = *MB.get_or_init(|| std::env::var("KLBF_TEX_TRIM_BELOW_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6144));
+        let mb = *MB.get_or_init(|| victory_core::env::var("KLBF_TEX_TRIM_BELOW_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6144));
         if mb == 0 { u64::MAX } else { mb << 20 }
     }
 

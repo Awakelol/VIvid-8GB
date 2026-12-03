@@ -86,11 +86,13 @@ const SET: &[(&str, &str)] = &[
 
 /// Sets the launcher's settings for a bare start. Call first in `main`, before any thread.
 pub fn apply() {
-    if std::env::var_os("KLBF_DEFAULTS").is_some_and(|v| v == "0") || std::env::var_os("KLBF_LAUNCHER").is_some() {
+    if victory_core::env::var_os("KLBF_DEFAULTS").is_some_and(|v| v == "0")
+        || victory_core::env::var_os("KLBF_LAUNCHER").is_some()
+    {
         return;
     }
     let set = |k: &str, v: &str| {
-        if std::env::var_os(k).is_none() {
+        if victory_core::env::var_os(k).is_none() {
             // SAFETY: first thing in `main`, before any other thread exists.
             unsafe { std::env::set_var(k, v) };
         }
@@ -99,15 +101,15 @@ pub fn apply() {
         set(k, v);
     }
     // No violet vegetation with ray tracing off (play.ps1: unless -RayTracing or -NoProbeRays).
-    if std::env::var_os("VICTORY_BVH_BUILDER").is_none_or(|v| v != "1") {
+    if victory_core::env::var_os("VICTORY_BVH_BUILDER").is_none_or(|v| v != "1") {
         set("VICTORY_PROBE_RAYS", "1");
     }
     // (27/11) The universal setting (launcher-menu.ps1's Get-KlbfUniversal): Profile X (no --console
     // series-s), output 3840x2160, AMD FSR Ultra Performance when its DLL is found, no frame generation.
-    if std::env::var_os("VICTORY_OUTPUT").is_none() {
+    if victory_core::env::var_os("VICTORY_OUTPUT").is_none() {
         set("KLBF_X_OUTPUT", "3840x2160");
     }
-    if std::env::var_os("KLBF_X_FSR").is_none_or(|v| v == "1")
+    if victory_core::env::var_os("KLBF_X_FSR").is_none_or(|v| v == "1")
         && let Some(dll) = fsr_dll(std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent)) {
         set("VICTORY_FSR_DLL", &dll.to_string_lossy());
         set("KLBF_X_FSR", "1");
@@ -121,7 +123,7 @@ const FSR_DLL: &str = "amd_fidelityfx_upscaler_dx12.dll";
 /// The PC FSR DLL: the caller's `VICTORY_FSR_DLL`, else beside the executable, else play.ps1's default
 /// `-FfxDir`. `None`: the title keeps its built-in upscaler.
 fn fsr_dll(exe_dir: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
-    if let Some(p) = std::env::var_os("VICTORY_FSR_DLL").filter(|v| !v.is_empty()) {
+    if let Some(p) = victory_core::env::var_os("VICTORY_FSR_DLL").filter(|v| !v.is_empty()) {
         return Some(p.into());
     }
     let ffx_dir = std::path::Path::new(r"D:\KLBF-Lab\ffx-4.1.2");

@@ -153,7 +153,7 @@ pub fn set_state(f: fn() -> String) {
 /// Seconds without a frame before the watch speaks (0: off).
 pub fn seconds() -> u64 {
     static S: OnceLock<u64> = OnceLock::new();
-    *S.get_or_init(|| std::env::var("VICTORY_HANG_WATCH_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
+    *S.get_or_init(|| victory_core::env::var("VICTORY_HANG_WATCH_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
 }
 
 /// Starts the watch (diagnostics builds, once; from the first frame:

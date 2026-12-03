@@ -66,7 +66,7 @@ pub fn start() {
                 }
             });
     }
-    if std::env::var_os("VICTORY_AUDIO_CAPTURE").is_some()
+    if victory_core::env::var_os("VICTORY_AUDIO_CAPTURE").is_some()
         && let Err(e) = std::env::current_exe().and_then(|exe| {
             std::process::Command::new(exe)
                 .env(TARGET, std::process::id().to_string())
@@ -81,8 +81,10 @@ pub fn start() {
 /// target exits and returns true; false in any other process.
 pub fn child() -> bool {
     let (Some(pid), Some(path)) = (
-        std::env::var(TARGET).ok().and_then(|p| p.parse().ok()),
-        std::env::var_os("VICTORY_AUDIO_CAPTURE"),
+        victory_core::env::var(TARGET)
+            .ok()
+            .and_then(|p| p.parse().ok()),
+        victory_core::env::var_os("VICTORY_AUDIO_CAPTURE"),
     ) else {
         return false;
     };

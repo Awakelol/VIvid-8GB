@@ -84,8 +84,8 @@ pub(crate) fn frame() {
     static MADE: AtomicU64 = AtomicU64::new(0);
     let began = *BEGAN.get_or_init(std::time::Instant::now);
     let Some((file, times)) = SETTINGS.get_or_init(|| {
-        let file = std::env::var("VICTORY_FAULT_BOOK").ok().filter(|f| !f.is_empty())?;
-        let times = std::env::var("VICTORY_FAULT_BOOK_AT").unwrap_or_else(|_| "150,210,270".into());
+        let file = victory_core::env::var("VICTORY_FAULT_BOOK").ok().filter(|f| !f.is_empty())?;
+        let times = victory_core::env::var("VICTORY_FAULT_BOOK_AT").unwrap_or_else(|_| "150,210,270".into());
         Some((file, times.split(',').filter_map(|t| t.trim().parse().ok()).collect()))
     }) else {
         return;

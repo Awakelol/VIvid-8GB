@@ -8,9 +8,9 @@
 //! pick by index (`draw.rs` `heap_textures`) got through 350-500 of the
 //! 24,000 queued when the world loads in each of its 250 ms turns, some
 //! forty seconds of a world without its textures.
-//! `VICTORY_TEXTURE_POOL=small` keeps only 4 KiB-aligned textures eligible
-//! for the pool; `=0` turns off texture and staging pooling. The default
-//! (`=1`) pools eligible textures at either alignment.
+//! `VICTORY_TEXTURE_POOL=small` (the default) keeps only 4 KiB-aligned textures
+//! eligible for the pool; `=0` turns off texture and staging pooling.
+//! `=1` or `=all` pools eligible textures at either alignment.
 //!
 //! A piece given back is used again only two seconds later (nothing the card
 //! was told before that is still running: Windows resets a card that takes
@@ -121,7 +121,7 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
 /// on a 32 GB PC. A/B candidate: 8 (`STAGING_KEPT`, 512 MiB).
 fn staging_spares() -> Option<usize> {
     static MOST: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-    *MOST.get_or_init(|| std::env::var("VICTORY_STAGING_SPARE_BLOCKS").ok().and_then(|v| v.trim().parse().ok()))
+    *MOST.get_or_init(|| victory_core::env::var("VICTORY_STAGING_SPARE_BLOCKS").ok().and_then(|v| v.trim().parse().ok()))
 }
 
 fn spares(memory: Option<[u64; 4]>, keep: bool) -> usize {
@@ -150,7 +150,7 @@ const REST: u64 = 2500;
 fn staging_rest() -> u64 {
     static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MS.get_or_init(|| {
-        let ms = std::env::var("VICTORY_STAGING_REST_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(REST);
+        let ms = victory_core::env::var("VICTORY_STAGING_REST_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(REST);
         if ms != REST {
             tracing::info!(ms, "staging pieces rest {ms} ms before they are used again (VICTORY_STAGING_REST_MS; default {REST})");
         }
@@ -165,7 +165,7 @@ fn staging_rest() -> u64 {
 /// [`STAGING_KEPT`] empty blocks.
 fn staging_pack() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_STAGING_PACK").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_STAGING_PACK").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Empty staging blocks kept with [`staging_pack`] (128 MiB).
@@ -207,11 +207,21 @@ impl Mode {
             Self::Off => false,
         }
     }
+
+    fn moves(self, asked: Option<&std::ffi::OsStr>) -> bool {
+        self != Self::Off && asked.is_some_and(|v| v == "1")
+    }
 }
 
 fn mode() -> Mode {
     static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| Mode::parse(std::env::var_os("VICTORY_TEXTURE_POOL").as_deref()))
+    *MODE.get_or_init(|| Mode::parse(victory_core::env::var_os("VICTORY_TEXTURE_POOL").as_deref()))
+}
+
+/// Whether the sweep may move title-filled copies out of draining blocks.
+pub(crate) fn move_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| mode().moves(victory_core::env::var_os("VICTORY_POOL_MOVE").as_deref()))
 }
 
 /// Only placed and reserved textures can alias in small mode. Full pooling
@@ -234,7 +244,7 @@ pub(crate) fn aliases_upload(committed: bool) -> bool {
 /// no such lists: pieces are cut from those first.
 fn ahead() -> usize {
     static AHEAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *AHEAD.get_or_init(|| std::env::var("VICTORY_RIPE_BLOCKS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(12))
+    *AHEAD.get_or_init(|| victory_core::env::var("VICTORY_RIPE_BLOCKS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(12))
 }
 
 /// Submissions begun and finished ([`crate::host::submissions`]), and how
@@ -887,7 +897,7 @@ fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
 
 fn trim_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_POOL_TRIM").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_POOL_TRIM").is_ok_and(|v| v.trim() == "1"))
 }
 
 fn trim_target(on: bool, active: bool, budget: u64, held: u64, margin: u64) -> Option<u64> {
@@ -916,8 +926,11 @@ pub(crate) fn trim() {
     let Some(memory @ [budget, held, ..]) = host.video_memory() else { return };
     static MARGIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let margin = *MARGIN.get_or_init(|| {
-        std::env::var("VICTORY_POOL_TRIM_MARGIN_PCT").ok()
-            .and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(3).min(100)
+        victory_core::env::var("VICTORY_POOL_TRIM_MARGIN_PCT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(3)
+            .min(100)
     });
     #[derive(Default)]
     struct Trim {
@@ -1069,7 +1082,7 @@ struct Reclaim {
 /// Nothing live is moved.
 pub(crate) fn heap_pack() -> (bool, bool) {
     static ON: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("VICTORY_HEAP_PACK").as_deref().map(str::trim) {
+    *ON.get_or_init(|| match victory_core::env::var("VICTORY_HEAP_PACK").as_deref().map(str::trim) {
         Ok("1") => (true, true),
         Ok("place") => (true, false),
         _ => (false, false),
@@ -1096,17 +1109,17 @@ pub(crate) fn heap_pack() -> (bool, bool) {
 pub(crate) fn classes() -> Option<Cap> {
     static ON: std::sync::OnceLock<Option<Cap>> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        if !std::env::var("VICTORY_POOL_CLASSES").is_ok_and(|v| v.trim() == "1") {
+        if !victory_core::env::var("VICTORY_POOL_CLASSES").is_ok_and(|v| v.trim() == "1") {
             return None;
         }
-        let kb: Vec<u64> = std::env::var("VICTORY_POOL_CLASS_KB")
+        let kb: Vec<u64> = victory_core::env::var("VICTORY_POOL_CLASS_KB")
             .ok()
             .map(|v| v.split(',').filter_map(|k| k.trim().parse().ok()).collect::<Vec<u64>>())
             .filter(|k| k.len() == 2 && k[0] < k[1])
             .unwrap_or_else(|| vec![1024, 8192]);
         CLASS_LIMITS[0].store(kb[0] << 10, Ordering::Relaxed);
         CLASS_LIMITS[1].store(kb[1] << 10, Ordering::Relaxed);
-        let pct = std::env::var("VICTORY_POOL_RAW_PCT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(95u64).min(100);
+        let pct = victory_core::env::var("VICTORY_POOL_RAW_PCT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(95u64).min(100);
         tracing::info!(
             small_kb = kb[0],
             medium_kb = kb[1],
@@ -1226,20 +1239,32 @@ pub(crate) fn classes_line(budget: u64, raw: u64, net: u64) -> String {
 /// piece goes into them only when no other block can take it (counted), and
 /// always before a new block is made. Their copies go as copies go today (the
 /// title's turnover; `VICTORY_HEAP_PACK=1` lets the sparsest go first), and an
-/// emptied block goes back as empty blocks do (2 kept under pressure). Nothing
-/// live is moved, no copy is let go for it, no block is made for it.
+/// emptied block goes back as empty blocks do (2 kept under pressure).
+/// `VICTORY_POOL_MOVE=1` also enables marking and lets the sweep replace live
+/// copies from these blocks.
 pub(crate) fn drain() -> Option<u64> {
     static ON: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        if !std::env::var("VICTORY_POOL_DRAIN").is_ok_and(|v| v.trim() == "1") {
+        let asked = victory_core::env::var("VICTORY_POOL_DRAIN").is_ok_and(|v| v.trim() == "1");
+        if !asked && !move_on() {
             return None;
         }
-        let pct = std::env::var("VICTORY_POOL_DRAIN_PCT")
+        let pct = victory_core::env::var("VICTORY_POOL_DRAIN_PCT")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(90u64)
             .clamp(50, 100);
-        tracing::info!(pct, "texture blocks drained to {pct} % in use (VICTORY_POOL_DRAIN=1)");
+        if asked {
+            tracing::info!(
+                pct,
+                "texture blocks drained to {pct} % in use (VICTORY_POOL_DRAIN=1)"
+            );
+        } else {
+            tracing::info!(
+                pct,
+                "texture blocks drained to {pct} % in use (VICTORY_POOL_MOVE=1)"
+            );
+        }
         Some(pct)
     })
 }
@@ -1256,10 +1281,10 @@ pub(crate) fn drain() -> Option<u64> {
 pub(crate) fn cap() -> Option<Cap> {
     static ON: std::sync::OnceLock<Option<Cap>> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        if !std::env::var("VICTORY_POOL_CAP").is_ok_and(|v| v.trim() == "1") && drain().is_none() {
+        if !victory_core::env::var("VICTORY_POOL_CAP").is_ok_and(|v| v.trim() == "1") && drain().is_none() {
             return None;
         }
-        let pct = std::env::var("VICTORY_POOL_RAW_PCT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(95u64).min(100);
+        let pct = victory_core::env::var("VICTORY_POOL_RAW_PCT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(95u64).min(100);
         tracing::info!(pct, "new texture blocks only under {pct} % of the card's budget while a block has room (VICTORY_POOL_CAP)");
         Some(Cap { pct })
     })
@@ -1291,7 +1316,7 @@ static PLACING: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 /// the last line, and the blocks by the age of their oldest piece.
 pub(crate) fn sizes() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_POOL_SIZES").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_POOL_SIZES").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Power-of-two size steps from 4 KiB (step 0: < 8 KiB) to 64 MiB.
@@ -1477,9 +1502,24 @@ fn drain_line(pool: &Pool<ID3D12Heap>) -> String {
     )
 }
 
-/// (`VICTORY_HEAP_PACK=1`) The block of each texture cut from one, by its
-/// interface pointer.
+/// The block of each tracked pooled texture, by its interface pointer.
 static BLOCK_OF: Mutex<Option<std::collections::HashMap<usize, usize>>> = Mutex::new(None);
+
+pub(crate) fn has_draining_blocks() -> bool {
+    DRAIN_NOW[0].load(Ordering::Relaxed) != 0
+}
+
+/// Whether a live host texture lies in a block marked for draining.
+pub(crate) fn is_draining(texture: &ID3D12Resource) -> bool {
+    let block = lock(&BLOCK_OF)
+        .as_ref()
+        .and_then(|of| of.get(&(texture.as_raw() as usize)).copied());
+    block.is_some_and(|i| {
+        lock(&TEXTURES).blocks[i]
+            .as_ref()
+            .is_some_and(|b| b.draining)
+    })
+}
 
 /// (`VICTORY_HEAP_PACK=1`) For the room rule: the block of each texture and the
 /// bytes in use of each block (`None`: no block there), taken together.
@@ -1606,7 +1646,7 @@ unsafe extern "system" fn release(this: *mut c_void) -> u32 {
         if left == 0 {
             let gone = Box::from_raw(this.cast::<Reclaim>());
             HELD.fetch_sub(gone.piece.len, Ordering::Relaxed);
-            if (heap_pack().1 || trim_on())
+            if (heap_pack().1 || trim_on() || move_on())
                 && let Some(of) = lock(&BLOCK_OF).as_mut()
             {
                 of.remove(&gone.texture);
@@ -1642,7 +1682,7 @@ fn give_back_with(texture: &ID3D12Resource, piece: Piece) -> windows::core::Resu
     const KEY: GUID = GUID::from_u128(0x6f0e2f0c_5a59_4b1e_9a3f_7f4d2c9be713);
     let raw = texture.as_raw() as usize;
     let made = Box::into_raw(Box::new(Reclaim { methods: &RECLAIM.0, references: AtomicU32::new(1), piece, texture: raw }));
-    if heap_pack().1 || trim_on() {
+    if heap_pack().1 || trim_on() || move_on() {
         lock(&BLOCK_OF).get_or_insert_with(Default::default).insert(raw, piece.block);
     }
     // SAFETY: a COM object of ours with one reference, which this takes and
@@ -1786,6 +1826,19 @@ pub(crate) unsafe fn texture(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn moves_require_the_switch_and_a_texture_pool() {
+        use std::ffi::OsStr;
+
+        use super::Mode;
+
+        for mode in [Mode::Small, Mode::All] {
+            assert!(!mode.moves(None));
+            assert!(!mode.moves(Some(OsStr::new("0"))));
+            assert!(mode.moves(Some(OsStr::new("1"))));
+        }
+        assert!(!Mode::Off.moves(Some(OsStr::new("1"))));
+    }
     #[test]
     fn texture_pool_modes() {
         use std::ffi::OsStr;

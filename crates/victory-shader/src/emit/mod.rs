@@ -152,7 +152,7 @@ pub fn loop_limit() -> u32 {
     static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         if cfg!(feature = "diagnostics") {
-            parse_loop_limit(std::env::var("VICTORY_SHADER_LOOP_LIMIT").ok().as_deref())
+            parse_loop_limit(victory_core::env::var("VICTORY_SHADER_LOOP_LIMIT").ok().as_deref())
         } else {
             lower::LOOP_LIMIT
         }
@@ -164,7 +164,7 @@ pub fn loop_limit() -> u32 {
 /// the shader cache keys on it.
 pub fn helper_own() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_HELPER_OWN").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_HELPER_OWN").is_none_or(|v| v != "0"))
 }
 
 /// Which of a translated program's group barriers wait for the whole
@@ -187,7 +187,7 @@ pub fn helper_own() -> bool {
 /// does).
 pub fn group_sync() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_GROUP_SYNC").ok().as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_GROUP_SYNC").ok().as_deref().map(str::trim) {
         Some("0") => 0,
         Some("1") => 1,
         _ => 2,
@@ -199,7 +199,7 @@ pub fn group_sync() -> u8 {
 /// translation: the shader cache keys on it.
 pub fn builder_fences() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_FENCES").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BVH_FENCES").is_none_or(|v| v != "0"))
 }
 
 /// (Fox T, a meter) `VICTORY_BVH_WALK=1`: each ray-tracing node test of a compute program
@@ -209,7 +209,7 @@ pub fn builder_fences() -> bool {
 /// translation: the shader cache keys on it.
 pub fn bvh_walk() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_WALK").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BVH_WALK").is_some_and(|v| v == "1"))
 }
 
 /// (Fox T) A program's tag: FNV-1a of its console code, as the inspect tool and
@@ -231,7 +231,7 @@ pub fn code_tag(code: &[u8]) -> u64 {
 pub fn nan_origin(code: &[u8]) -> Option<u32> {
     static TAGS: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
     let tags = TAGS.get_or_init(|| {
-        std::env::var("VICTORY_NAN_ORIGIN")
+        victory_core::env::var("VICTORY_NAN_ORIGIN")
             .unwrap_or_default()
             .split(',')
             .filter_map(|t| u64::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok())
@@ -255,7 +255,7 @@ pub fn nan_origin(code: &[u8]) -> Option<u32> {
 /// translation: the shader cache keys on it.
 pub fn probe_rays() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PROBE_RAYS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PROBE_RAYS").is_some_and(|v| v == "1"))
 }
 
 /// (Fox T, a meter) `VICTORY_NAN_METER=1`: every float a program stores through a typed view
@@ -265,7 +265,7 @@ pub fn probe_rays() -> bool {
 /// cache keys on it.
 pub fn nan_meter() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_NAN_METER").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_NAN_METER").is_some_and(|v| v == "1"))
 }
 
 /// (Fox T) `VICTORY_BVH_PAGE_REUSE=1`: the second 64 bytes of a 128-byte box node of a
@@ -280,7 +280,7 @@ pub fn bvh_page_reuse() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_PAGE_REUSE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BVH_PAGE_REUSE").is_some_and(|v| v == "1"))
 }
 
 #[cfg(test)]
@@ -295,7 +295,7 @@ thread_local! {
 /// cache keys on it.
 pub fn builder_bounds() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_BOUNDS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BVH_BOUNDS").is_none_or(|v| v != "0"))
 }
 
 /// The clean-up passes that run over a translated program before it is
@@ -318,10 +318,10 @@ pub fn builder_bounds() -> bool {
 pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *PASSES.get_or_init(|| {
-        let passes = parse_shader_opt(std::env::var("VICTORY_SHADER_OPT").ok().as_deref());
+        let passes = parse_shader_opt(victory_core::env::var("VICTORY_SHADER_OPT").ok().as_deref());
         // (portB) `VICTORY_HOIST_LOADS=1`: reads reused across blocks and
         // loop-invariant work before the loop, in modules that write no memory.
-        if std::env::var_os("VICTORY_HOIST_LOADS").is_some_and(|v| v == "1") {
+        if victory_core::env::var_os("VICTORY_HOIST_LOADS").is_some_and(|v| v == "1") {
             passes | bitcode::opt::HOIST
         } else {
             passes
@@ -346,7 +346,7 @@ pub fn shader_opt() -> u32 {
 pub fn rdna_float() -> u32 {
     static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BITS.get_or_init(|| {
-        let value = std::env::var("VICTORY_RDNA_FLOAT").ok();
+        let value = victory_core::env::var("VICTORY_RDNA_FLOAT").ok();
         parse_set(value.as_deref(), rdna::ALL, rdna::ALL)
     })
 }
@@ -389,7 +389,7 @@ pub fn switch_fingerprint() -> Vec<u8> {
     for name in env!("VICTORY_SHADER_SWITCHES").split(',').filter(|n| !n.is_empty()) {
         out.extend_from_slice(name.as_bytes());
         out.push(b'=');
-        if let Some(value) = std::env::var_os(name) {
+        if let Some(value) = victory_core::env::var_os(name) {
             out.extend_from_slice(value.as_encoded_bytes());
         }
         out.push(0);
@@ -411,7 +411,7 @@ pub fn translation_fingerprint() -> Vec<u8> {
     for name in env!("VICTORY_SHADER_SWITCHES").split(',').filter(|n| !n.is_empty()) {
         out.extend_from_slice(name.as_bytes());
         out.push(b'=');
-        if let Some(value) = std::env::var_os(name) {
+        if let Some(value) = victory_core::env::var_os(name) {
             out.extend_from_slice(value.as_encoded_bytes());
         }
         out.push(0);
@@ -794,7 +794,7 @@ fn emit_any(
         && pairs_on()
     {
         let again = paired(c, native, p, io, res);
-        if std::env::var_os("VICTORY_WAVE_WHY").is_some() {
+        if victory_core::env::var_os("VICTORY_WAVE_WHY").is_some() {
             match &again {
                 Ok((_, wave)) => eprintln!("WAVE64-RETRY paired lanes: wave {wave:?}"),
                 Err(e) => eprintln!("WAVE64-RETRY paired lanes: {e}"),
@@ -812,7 +812,7 @@ fn emit_any(
 /// already translated; off (the default output) unless set to 1.
 /// Unit tests run with these on: the tests ported with them check the optional forms.
 pub(crate) fn base_switch(name: &'static str) -> bool {
-    cfg!(test) || std::env::var_os(name).is_some_and(|v| v == "1")
+    cfg!(test) || victory_core::env::var_os(name).is_some_and(|v| v == "1")
 }
 
 /// (portB) `VICTORY_WAVE_PAIRS_FIRST=1`: the paired form before an approximate form and before
@@ -827,7 +827,7 @@ fn pairs_first() -> bool {
 /// handed over, as before).
 fn wave64_refuse() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE64_REFUSE").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WAVE64_REFUSE").is_none_or(|v| v != "0"))
 }
 
 /// (portB) Programs the paired form took where the wave-wide default (two archived
@@ -841,7 +841,7 @@ fn pairs_on() -> bool {
     if let Some(on) = TEST_PAIRS.get() {
         return on;
     }
-    std::env::var_os("VICTORY_WAVE_PAIRS").is_none_or(|v| v != "0")
+    victory_core::env::var_os("VICTORY_WAVE_PAIRS").is_none_or(|v| v != "0")
 }
 
 #[cfg(test)]
@@ -882,7 +882,7 @@ fn emit_forms(
     // on its own)
     let exact_only = matches!(&original, Err(ShaderError::Unsupported { what, .. }) if *what == lower::MASK_ELSEWHERE);
     if stuck && native.stage == HwStage::Cs && native.wave64 && lower::host_max_wave() == 32 {
-        let why = std::env::var_os("VICTORY_WAVE_WHY").is_some();
+        let why = victory_core::env::var_os("VICTORY_WAVE_WHY").is_some();
         let report = |what: &str, r: &Result<(HostShader, Option<u32>), ShaderError>| {
             if why {
                 match r {
@@ -894,13 +894,13 @@ fn emit_forms(
         let done = |r: &Result<(HostShader, Option<u32>), ShaderError>| matches!(r, Ok((_, wave)) if *wave != Some(64));
         // Each host wave as a wave of its own (`lower::with_local_waves`),
         // for programs still stopped where not every lane runs.
-        let local_on = std::env::var_os("VICTORY_WAVE_LOCAL").is_none_or(|v| v != "0");
+        let local_on = victory_core::env::var_os("VICTORY_WAVE_LOCAL").is_none_or(|v| v != "0");
         // Where the wave operations are the allocation idiom
         // ([`idiom::wave_local`]) that is exact. Other programs are taken
         // the same way last of all, each half-wave giving its own results
         // (approximate: a tile-wide result becomes two half-tile ones);
         // `VICTORY_WAVE_LOCAL=idiom` refuses those instead.
-        let strict = std::env::var_os("VICTORY_WAVE_LOCAL").is_some_and(|v| v == "idiom");
+        let strict = victory_core::env::var_os("VICTORY_WAVE_LOCAL").is_some_and(|v| v == "idiom");
         let idiom = |p: &ir::Program, st: &structure::Structured| match idiom::wave_local(p, st) {
             Ok(()) => true,
             Err((offset, what)) => {
@@ -967,7 +967,7 @@ fn emit_forms(
         // lost the card in a submission of two programs that had just moved to it
         // (`ptfx_CS_lightAtlas_Sprite` and `_Trail`). The 32-lane programs' form below, which
         // has no barrier, stays on.
-        let wide_option = std::env::var_os("VICTORY_WAVE_WIDE");
+        let wide_option = victory_core::env::var_os("VICTORY_WAVE_WIDE");
         // Both archived kernels use one logical wave per group and have
         // validated wave32 PSOs on RTX. Explicit policy wins.
         let scene_kernel = matches!(native.io, crate::native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() == 64)
@@ -1027,7 +1027,7 @@ fn emit_forms(
                 // ([`ir::without_skips`], `deep`): most of the body is then code every
                 // lane runs, where the two host waves can exchange.
                 // (`VICTORY_WAVE_DEEP_SKIPS=0` and `VICTORY_WAVE_WIDE=0` turn the two off.)
-                let deep_on = std::env::var_os("VICTORY_WAVE_DEEP_SKIPS").is_none_or(|v| v != "0");
+                let deep_on = victory_core::env::var_os("VICTORY_WAVE_DEEP_SKIPS").is_none_or(|v| v != "0");
                 let deep = if deep_on { form("without skips, scalars followed", ir::without_skips(p, true)) } else { None };
                 if let Some((p, st, io, res)) = &deep {
                     let again = emit_program(c, native, p, st, io, res);
@@ -1128,7 +1128,7 @@ fn emit_forms(
         // one lane-branch region, ordered between the two host waves only where the region
         // is entered and left (`lower::with_loose_lds`, approximate). A 32-lane host refuses
         // the 64-lane form outright, which drops every dispatch of the program.
-        let loose_on = std::env::var_os("VICTORY_WAVE_LDS_LOOSE").is_none_or(|v| v != "0");
+        let loose_on = victory_core::env::var_os("VICTORY_WAVE_LDS_LOOSE").is_none_or(|v| v != "0");
         if loose_on && !strict {
             let bases = [forms[0].1.as_ref(), forms[1].1.as_ref()];
             for (name, f) in [("without early-outs", bases[0]), ("without skips", bases[1])] {
@@ -1161,9 +1161,9 @@ fn emit_forms(
         Err(ShaderError::Unsupported { what, .. })
             if native.stage == HwStage::Cs
                 && what == lower::LANE_MASK
-                && std::env::var_os("VICTORY_WAVE_WIDE").is_none_or(|v| v != "0") =>
+                && victory_core::env::var_os("VICTORY_WAVE_WIDE").is_none_or(|v| v != "0") =>
         {
-            let again = widen(c, native, p, std::env::var_os("VICTORY_WAVE_WHY").is_some(), false);
+            let again = widen(c, native, p, victory_core::env::var_os("VICTORY_WAVE_WHY").is_some(), false);
             match again {
                 Ok(_) => {
                     set_form(if wave64_on_32 { wave_form::WIDE } else { wave_form::SKIP_WIDE_32 });
@@ -1444,7 +1444,7 @@ fn emit_program(
         let res = resource::track(p, &native.layout, native.stage, Some(&st))?;
         emit_program_plain(c, native, p, &st, io, &res)
     });
-    let why = std::env::var_os("VICTORY_WAVE_WHY").is_some();
+    let why = victory_core::env::var_os("VICTORY_WAVE_WHY").is_some();
     match again {
         Ok((shader, Some(w))) if w <= *wave => {
             if why {
@@ -1745,7 +1745,7 @@ mod tests {
         let name = "VICTORY_HALF_VIEWS";
         assert!(env!("VICTORY_SHADER_SWITCHES").split(',').any(|switch| switch == name));
         let mut entry = format!("{name}=").into_bytes();
-        if let Some(value) = std::env::var_os(name) {
+        if let Some(value) = victory_core::env::var_os(name) {
             entry.extend_from_slice(value.as_encoded_bytes());
         }
         entry.push(0);
@@ -1756,7 +1756,7 @@ mod tests {
     /// is installed.
     #[cfg(windows)]
     fn dump_dxil(container: &[u8]) -> Option<String> {
-        let dxc = match std::env::var_os("VICTORY_PC_DXC") {
+        let dxc = match victory_core::env::var_os("VICTORY_PC_DXC") {
             Some(p) => std::path::PathBuf::from(p),
             None => super::validator::Validator::default_path()?.with_file_name("dxc.exe"),
         };
@@ -2450,7 +2450,7 @@ mod tests {
             wave: Default::default(),
         };
         let file = |var: &str, stage| {
-            std::env::var(var).ok().map(|p| super::HostShader {
+            victory_core::env::var(var).ok().map(|p| super::HostShader {
                 stage,
                 dxil: std::fs::read(p).unwrap(),
                 user_data: Vec::new(),

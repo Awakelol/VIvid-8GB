@@ -50,7 +50,7 @@ macro_rules! asked_for {
             if let Some(bit) = crate::ab::bit($name) {
                 return Err(bit);
             }
-            Ok(std::env::var_os($name).is_some_and(|v| v == "1"))
+            Ok(victory_core::env::var_os($name).is_some_and(|v| v == "1"))
         });
         match *asked {
             Ok(on) => on,
@@ -270,7 +270,7 @@ fn learn(rip: usize, same: bool, can_look: bool) {
     if !same || !can_look || stayed != 256 || changed * 4 > stayed {
         return;
     }
-    let Some(file) = std::env::var_os("VICTORY_WRITE_SITES") else {
+    let Some(file) = victory_core::env::var_os("VICTORY_WRITE_SITES") else {
         return;
     };
     // (Not here, under a fault of the title's.)

@@ -131,14 +131,15 @@ const SHADER_VISIBLE: u32 = 1;
 ///
 /// Held shared while a heap found here is used (by every thread that writes
 /// descriptors, and by [`sync_heaps`]), alone only where heaps come and go.
-static SHADER_HEAPS: std::sync::RwLock<Vec<(u64, u64, usize)>> = std::sync::RwLock::new(Vec::new());
+static SHADER_HEAPS: crate::striped::StripedRwLock<Vec<(u64, u64, usize)>> =
+    crate::striped::StripedRwLock::new(Vec::new());
 
 /// Makes the host descriptor for what the title wrote at `handle`, if it
 /// is in a shader-visible heap. Keeps `SHADER_HEAPS` locked for the duration
 /// so `Heap::drop` cannot free the heap concurrently.
 #[cfg(windows)]
 fn mirror(handle: u64) {
-    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let heaps = SHADER_HEAPS.read();
     let Some(&(_, _, at)) = heaps
         .iter()
         .find(|&&(start, end, _)| (start..end).contains(&handle))
@@ -167,7 +168,7 @@ fn mirror(handle: u64) {
 #[cfg(windows)]
 fn sync_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_HEAP_SYNC").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_HEAP_SYNC").is_none_or(|v| v != "0"))
 }
 
 /// Whether a submission's [`sync_heaps`] is done by a thread of its own
@@ -182,7 +183,7 @@ fn sync_on() -> bool {
 #[cfg(windows)]
 fn sync_aside() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| sync_on() && std::env::var_os("VICTORY_HEAP_SYNC_ASIDE").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| sync_on() && victory_core::env::var_os("VICTORY_HEAP_SYNC_ASIDE").is_none_or(|v| v != "0"))
 }
 
 /// How long that thread waits for a submission before it makes a round of its
@@ -194,7 +195,10 @@ fn sync_aside() -> bool {
 fn sync_early() -> Option<std::time::Duration> {
     static EVERY: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
     *EVERY.get_or_init(|| {
-        let ms = std::env::var("VICTORY_HEAP_SYNC_EARLY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4u64);
+        let ms = victory_core::env::var("VICTORY_HEAP_SYNC_EARLY")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(4u64);
         (ms > 0).then(|| std::time::Duration::from_millis(ms))
     })
 }
@@ -312,7 +316,7 @@ pub(crate) fn sync_heaps() {
     let mut kinds = [0u64; 5];
     let mut wait: Vec<u32> = Vec::new();
     let frame = crate::frame::current();
-    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let heaps = SHADER_HEAPS.read();
     for &(start, end, at) in heaps.iter() {
         // SAFETY: registered heaps are live (removed when dropped).
         let heap = unsafe { &*(at as *const Heap) };
@@ -593,10 +597,11 @@ fn changed_slots(
 #[cfg(windows)]
 pub(crate) fn lent_heap() -> Option<usize> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_LENT_HEAP").is_none_or(|v| v != "0")) {
+    if !*ON.get_or_init(|| victory_core::env::var_os("VICTORY_LENT_HEAP").is_none_or(|v| v != "0"))
+    {
         return None;
     }
-    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let heaps = SHADER_HEAPS.read();
     heaps
         .iter()
         // SAFETY: registered heaps are live (removed when dropped).
@@ -610,7 +615,7 @@ pub(crate) fn lent_heap() -> Option<usize> {
 /// until `f` is done.
 #[cfg(windows)]
 pub(crate) fn with_heap<T>(heap: usize, f: impl FnOnce(&Heap) -> T) -> Option<T> {
-    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let heaps = SHADER_HEAPS.read();
     // SAFETY: registered heaps are live (removed when dropped).
     heaps.iter().any(|&(_, _, h)| h == heap).then(|| f(unsafe { &*(heap as *const Heap) }))
 }
@@ -622,7 +627,7 @@ pub(crate) fn with_heap<T>(heap: usize, f: impl FnOnce(&Heap) -> T) -> Option<T>
 /// same address before the list is reset.
 #[cfg(windows)]
 pub(crate) fn release_dynamic(heap: usize, id: u64, first: u32, n: u32) {
-    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let heaps = SHADER_HEAPS.read();
     if heaps.iter().any(|&(_, _, h)| h == heap)
         // SAFETY: registered heaps are live (removed when dropped).
         && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
@@ -657,7 +662,7 @@ pub(crate) fn constant_slot(
     gpu: u64,
     size: u32,
 ) {
-    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let heaps = SHADER_HEAPS.read();
     if heaps.iter().any(|&(_, _, h)| h == heap)
         // SAFETY: registered heaps are live (removed when dropped).
         && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
@@ -670,7 +675,7 @@ pub(crate) fn constant_slot(
 impl Drop for Heap {
     fn drop(&mut self) {
         let at = std::ptr::from_ref::<Heap>(self) as usize;
-        let mut heaps = SHADER_HEAPS.write().unwrap_or_else(|e| e.into_inner());
+        let mut heaps = SHADER_HEAPS.write();
         heaps.retain(|&(_, _, h)| h != at);
     }
 }
@@ -869,7 +874,7 @@ struct Views {
 /// table is looked up here, on several recording threads at once in the
 /// world. Readers share it; only a view not seen before (a new table entry
 /// or shape) and a released resource take it alone.
-static VIEWS: std::sync::RwLock<Views> = std::sync::RwLock::new(Views {
+static VIEWS: crate::striped::StripedRwLock<Views> = crate::striped::StripedRwLock::new(Views {
     list: Vec::new(),
     index: std::collections::BTreeMap::new(),
     by_resource: std::collections::BTreeMap::new(),
@@ -891,7 +896,7 @@ static VIEWS: std::sync::RwLock<Views> = std::sync::RwLock::new(Views {
 fn ownerless_cap() -> usize {
     static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *CAP.get_or_init(|| {
-        std::env::var("VICTORY_OWNERLESS_VIEWS")
+        victory_core::env::var("VICTORY_OWNERLESS_VIEWS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(0)
@@ -905,7 +910,7 @@ fn ownerless_cap() -> usize {
 /// in tests).
 fn placed_pad_ignore() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    cfg!(test) || *ON.get_or_init(|| std::env::var_os("VICTORY_PLACED_PAD_IGNORE").is_some_and(|v| v == "1"))
+    cfg!(test) || *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PLACED_PAD_IGNORE").is_some_and(|v| v == "1"))
 }
 
 /// Placed-view counters since the start: shapes made, placed views named by
@@ -943,7 +948,7 @@ type Shape = (bool, [u32; 14], [u32; 14]);
 /// makes every view a table entry, as before.
 fn inline() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_INLINE").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_VIEW_INLINE").is_none_or(|v| v != "0"))
 }
 
 /// Views named whole in their records since the start: constant buffer
@@ -1071,6 +1076,8 @@ impl Views {
         if current != generation || self.index.get(&view) != Some(&i) {
             return;
         }
+        #[cfg(windows)]
+        invalidate_bind_tables();
         self.index.remove(&view);
         self.list[i as usize].1 = ((generation + 1) & GENERATIONS).max(1);
         self.free.push(i);
@@ -1139,7 +1146,7 @@ fn words_for(view: View) -> [u32; 2] {
     views_write().entry(view)
 }
 
-fn views_read() -> std::sync::RwLockReadGuard<'static, Views> {
+fn views_read() -> crate::striped::ReadGuard<'static, Views> {
     // (Fox draw-cost, `VICTORY_LIST_CALLS`) Takes inside list calls, and waits.
     #[cfg(all(windows, feature = "diagnostics"))]
     if crate::drawmeter::on() && crate::drawmeter::in_call() {
@@ -1150,18 +1157,18 @@ fn views_read() -> std::sync::RwLockReadGuard<'static, Views> {
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => {
                 let started = std::time::Instant::now();
-                let g = VIEWS.read().unwrap_or_else(|e| e.into_inner());
+                let g = VIEWS.read();
                 add(C::ViewsWaited, 1);
                 add(C::ViewsWaitNs, started.elapsed().as_nanos() as u64);
                 g
             }
         };
     }
-    VIEWS.read().unwrap_or_else(|e| e.into_inner())
+    VIEWS.read()
 }
 
-fn views_write() -> std::sync::RwLockWriteGuard<'static, Views> {
-    VIEWS.write().unwrap_or_else(|e| e.into_inner())
+fn views_write() -> crate::striped::WriteGuard<'static, Views> {
+    VIEWS.write()
 }
 
 /// For the memory line: the distinct views kept ([`Views`]), those of them
@@ -1304,7 +1311,7 @@ pub(crate) fn make_waiting() {
             // (Looked up first: the handle is read only while its heap is
             // there.)
             // (The heap stays while the lock is held: `mirror`.)
-            let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+            let heaps = SHADER_HEAPS.read();
             let Some(&(_, _, at)) = heaps.iter().find(|&&(start, end, _)| (start..end).contains(&handle)) else {
                 continue;
             };
@@ -1335,6 +1342,21 @@ fn record(handle: u64, view: View) {
     mirror(handle);
 }
 
+#[cfg(windows)]
+static BIND_TABLE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
+fn invalidate_bind_tables() {
+    if crate::draw::bind_cache_on() {
+        BIND_TABLE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn bind_table_generation() -> u64 {
+    BIND_TABLE_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The title released `resource`: the views naming it go stale.
 pub(crate) fn forget(resource: usize) {
     #[cfg(windows)]
@@ -1343,6 +1365,9 @@ pub(crate) fn forget(resource: usize) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(&resource);
     let mut views = views_write();
+    // Inline CBVs have no registry entry but may address the released memory.
+    #[cfg(windows)]
+    invalidate_bind_tables();
     let Some(entries) = views.by_resource.remove(&resource) else {
         return;
     };
@@ -1385,6 +1410,12 @@ pub(crate) fn record_at(handle: u64) -> Option<[u32; 3]> {
     // SAFETY: the handle is a descriptor slot the title passes back.
     let words = unsafe { (handle as *const [u32; 3]).read_unaligned() };
     (words[0] == VIEW_TAG).then_some(words)
+}
+
+/// Whether these words are a view record rather than an unpopulated slot.
+#[cfg(windows)]
+pub(crate) fn is_view_record(words: [u32; 3]) -> bool {
+    words[0] == VIEW_TAG
 }
 
 /// The view recorded at `handle`, if one is (and its resource is alive).
@@ -1691,7 +1722,7 @@ pub(crate) extern "system" fn create_heap(
     #[cfg(windows)]
     if visible {
         let at = std::ptr::from_ref::<Heap>(&heap) as usize;
-        let mut heaps = SHADER_HEAPS.write().unwrap_or_else(|e| e.into_inner());
+        let mut heaps = SHADER_HEAPS.write();
         heaps.push((start, start + size, at));
     }
     #[cfg(not(windows))]
@@ -2031,8 +2062,15 @@ mod tests {
             View::Placed(_, r, _) => *r == resource,
             _ => false,
         };
-        let entries = || VIEWS.read().unwrap().list.iter().filter(|(v, _)| mine(v)).count();
-        let shapes = || VIEWS.read().unwrap().shapes.iter().filter(|s| s.1 == resource).count();
+        let entries = || VIEWS.read().list.iter().filter(|(v, _)| mine(v)).count();
+        let shapes = || {
+            VIEWS
+                .read()
+                .shapes
+                .iter()
+                .filter(|s| s.1 == resource)
+                .count()
+        };
         for n in 0..20_000u64 {
             let address = 0x6_0000_0000 + n * 0x100;
             create_cbv(null, &[address as u32, (address >> 32) as u32, 512, 0], at);
@@ -2075,7 +2113,13 @@ mod tests {
         let resource = 0x7777_0000usize as This;
         create_srv(null, resource, std::ptr::null(), a);
         assert_eq!(view(a), Some(View::Shader(0x7777_0000, None)));
+        #[cfg(windows)]
+        let generation = bind_table_generation();
         forget(0x7777_0000);
+        #[cfg(windows)]
+        if crate::draw::bind_cache_on() {
+            assert_ne!(bind_table_generation(), generation);
+        }
         assert_eq!(view(a), None, "stale after release");
         create_srv(null, resource, std::ptr::null(), b);
         assert_eq!(view(b), Some(View::Shader(0x7777_0000, None)));

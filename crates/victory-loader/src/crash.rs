@@ -72,13 +72,30 @@ pub fn log_crash(text: &str) {
 
 fn append_to_log(text: &str) {
     use std::io::Write;
-    let Some(file) = LOG.get() else { return };
+    let Some(mut file) = open_log() else { return };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
-    if let Ok(mut f) = opened {
-        let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
+    let _ = write!(
+        file,
+        "unix time {now}, process {}\n{text}\n",
+        std::process::id()
+    );
+}
+
+fn open_log() -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(LOG.get()?)
+        .ok()
+}
+
+pub(crate) fn log_write_watch(line: &str) {
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(line.as_bytes());
+    if let Some(mut file) = open_log() {
+        let _ = file.write_all(line.as_bytes());
     }
 }
 
@@ -594,6 +611,12 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         code as u32,
         locate(at)
     ));
+    let fault = if code == EXCEPTION_ACCESS_VIOLATION && record.NumberParameters >= 2 {
+        p[1]
+    } else {
+        at
+    };
+    crate::write_watch::report(fault, &mut line);
     line(format!(
         "  rax {:#x} rbx {:#x} rcx {:#x} rdx {:#x} rsi {:#x} rdi {:#x} rsp {:#x} rbp {:#x}",
         context.Rax,
@@ -658,16 +681,26 @@ pub(crate) struct Aligned16(pub(crate) CONTEXT);
 /// pushes no more than `MAX_FRAMES`, so it does not allocate when `frames`
 /// has that capacity (another thread may be suspended holding the heap).
 pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mut Vec<u64>) {
+    unwind_limited(context, low, high, frames, MAX_FRAMES);
+}
+
+pub(crate) fn unwind_limited(
+    context: CONTEXT,
+    low: usize,
+    high: usize,
+    frames: &mut Vec<u64>,
+    limit: usize,
+) {
     // `RtlVirtualUnwind` writes the context with 16-byte aligned stores, and
     // windows-sys declares `CONTEXT` without that alignment: a by-value copy on
     // the stack can land 8 bytes off and fault (seen in a debug build).
     let mut aligned = Aligned16(context);
     let context = &mut aligned.0;
     frames.push(context.Rip);
-    while frames.len() < MAX_FRAMES {
+    while frames.len() < limit {
         // Stop where reading the stack would fault inside this handler.
         let rsp = context.Rsp as usize;
-        if rsp < low || rsp + 8 > high {
+        if rsp < low || rsp > high.saturating_sub(8) {
             break;
         }
         let mut image = 0;

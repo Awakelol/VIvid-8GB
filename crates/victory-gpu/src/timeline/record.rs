@@ -464,8 +464,8 @@ fn asked() -> Option<&'static Asked> {
     static ASKED: OnceLock<Option<Asked>> = OnceLock::new();
     ASKED
         .get_or_init(|| {
-            let file = std::env::var_os("VICTORY_TIMELINE").filter(|v| !v.is_empty())?;
-            let number = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<f64>().ok());
+            let file = victory_core::env::var_os("VICTORY_TIMELINE").filter(|v| !v.is_empty())?;
+            let number = |name: &str| victory_core::env::var(name).ok().and_then(|v| v.trim().parse::<f64>().ok());
             let text = file.to_string_lossy();
             let (when, file) = parse(&text);
             let (after, frames) = when.unwrap_or_else(|| {

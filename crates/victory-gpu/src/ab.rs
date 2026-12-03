@@ -23,7 +23,9 @@ fn parse(text: &str) -> Option<Asked> {
 
 fn asked() -> Option<&'static Asked> {
     static ASKED: OnceLock<Option<Asked>> = OnceLock::new();
-    ASKED.get_or_init(|| parse(&std::env::var("VICTORY_AB").ok()?)).as_ref()
+    ASKED
+        .get_or_init(|| parse(&victory_core::env::var("VICTORY_AB").ok()?))
+        .as_ref()
 }
 
 /// The switches that are on now, a bit each.

@@ -132,7 +132,7 @@ fn cap(value: Option<&str>, default: usize, most: usize) -> usize {
 fn fault_caps() -> (usize, usize) {
     static CAPS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
     *CAPS.get_or_init(|| {
-        let read = |name: &str, default, most| cap(std::env::var(name).ok().as_deref(), default, most);
+        let read = |name: &str, default, most| cap(victory_core::env::var(name).ok().as_deref(), default, most);
         let (a_frame, in_all) = (read("VICTORY_FAULTS", FAULTS, FAULTS_MOST), read("VICTORY_FAULTS_ALL", FAULTS_ALL, FAULTS_ALL_MOST));
         if (a_frame, in_all) != (FAULTS, FAULTS_ALL) {
             tracing::info!(a_frame, in_all, "title memory by address: pages taken from faults at most (VICTORY_FAULTS, VICTORY_FAULTS_ALL)");
@@ -151,7 +151,7 @@ static NEXT_TRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 
 fn memory_retry() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_MEMORY_RETRY").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_MEMORY_RETRY").is_some_and(|v| v == "1"))
 }
 /// Frames over which every page is looked at once.
 const SWEEP: usize = 128;
@@ -880,7 +880,7 @@ const SIZES: usize = usize::MAX - (9 << 33);
 /// the right size.
 fn sizes_wait() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_SIZES_WAIT").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BVH_SIZES_WAIT").is_some_and(|v| v == "1"))
 }
 
 /// Whether a dispatch of the builder is its program of a structure's size:
@@ -1157,7 +1157,7 @@ mod trace {
 
     fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_TRACE").is_some_and(|v| v == "1"))
+        *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BVH_TRACE").is_some_and(|v| v == "1"))
     }
 
     fn value(at: u64) -> u64 {
@@ -1263,7 +1263,9 @@ mod dump {
 
     fn folder() -> Option<&'static std::path::PathBuf> {
         static FOLDER: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-        FOLDER.get_or_init(|| std::env::var_os("VICTORY_MEMORY_DUMP").map(Into::into)).as_ref()
+        FOLDER
+            .get_or_init(|| victory_core::env::var_os("VICTORY_MEMORY_DUMP").map(Into::into))
+            .as_ref()
     }
 
     fn turn(buffer: &ID3D12Resource, before: D3D12_RESOURCE_STATES, after: D3D12_RESOURCE_STATES) -> D3D12_RESOURCE_BARRIER {

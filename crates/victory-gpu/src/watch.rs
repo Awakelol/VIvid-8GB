@@ -51,7 +51,7 @@ const WHOLE: u16 = u16::MAX;
 /// cpu-2). What is checked is as before, a page.
 fn parts_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PAGE_PARTS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PAGE_PARTS").is_none_or(|v| v != "0"))
 }
 
 impl Journal {
@@ -187,7 +187,7 @@ struct Ahead {
 
 fn ahead_search() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_AHEAD_SEARCH").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_AHEAD_SEARCH").is_ok_and(|v| v.trim() == "1"))
 }
 
 impl Ahead {
@@ -321,7 +321,7 @@ pub(crate) mod stalelog {
     /// 0 off, 1 on, 2 verify.
     pub(crate) fn mode() -> u8 {
         static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-        *MODE.get_or_init(|| match std::env::var("VICTORY_REFRESH_STALE").as_deref().map(str::trim) {
+        *MODE.get_or_init(|| match victory_core::env::var("VICTORY_REFRESH_STALE").as_deref().map(str::trim) {
             Ok("1") => 1,
             Ok("verify") => 2,
             _ => 0,
@@ -669,7 +669,7 @@ pub(crate) fn slow_asks() -> [u64; 3] {
 fn early() -> Option<std::time::Duration> {
     static EVERY: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
     *EVERY.get_or_init(|| {
-        let ms = match std::env::var("VICTORY_ASK_EARLY") {
+        let ms = match victory_core::env::var("VICTORY_ASK_EARLY") {
             Ok(v) => v.trim().parse::<f64>().unwrap_or(2.0),
             Err(_) => 0.0,
         };
@@ -795,7 +795,7 @@ pub(crate) fn once() -> bool {
     // On by default since run 81 (with card buffers: 375-450 ms a frame
     // against 573-647, the picture unchanged over four minutes);
     // `VICTORY_ASK_ONCE=0` asks per range, as before.
-    *ON.get_or_init(|| std::env::var_os("VICTORY_ASK_ONCE").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_ASK_ONCE").is_none_or(|v| v != "0"))
 }
 
 /// With [`once`]: asks about `ranges` (everything a submission's lists
@@ -839,7 +839,7 @@ pub(crate) fn first() -> bool {
     *ON.get_or_init(|| {
         once()
             && ask_once_guards() == 0
-            && std::env::var_os("VICTORY_ASK_FIRST").is_some_and(|v| v == "1")
+            && victory_core::env::var_os("VICTORY_ASK_FIRST").is_some_and(|v| v == "1")
     })
 }
 
@@ -880,7 +880,7 @@ pub(crate) fn ask_first(ranges: Vec<(usize, usize)>) -> AskedFirst {
                 crate::cores::keep_on_fast_cores("victory-ask");
                 // (The submitting thread waits for it: above normal as that thread is, unless
                 // `VICTORY_HELPER_PRIORITY` says what our helpers run at.)
-                if std::env::var_os("VICTORY_HELPER_PRIORITY").is_none() {
+                if victory_core::env::var_os("VICTORY_HELPER_PRIORITY").is_none() {
                     use windows_sys::Win32::System::Threading::{
                         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
                     };
@@ -1070,7 +1070,7 @@ pub(crate) fn ask_once_guarded(ranges: &[(usize, usize)]) {
 /// counted, with how many of them were found late in the submission before as well.
 pub(crate) fn ask_once_guards() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_ASK_ONCE_GUARDS").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_ASK_ONCE_GUARDS").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("verify") => 2,
         _ => 0,
@@ -1462,7 +1462,7 @@ const BLOCK: usize = PAGE;
 /// of all threads' time (run record-1), most of it waiting.
 pub(crate) fn light() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LIGHT_REFRESH").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LIGHT_REFRESH").is_none_or(|v| v != "0"))
 }
 
 /// A bit per block of the address space, in pieces made when first needed
@@ -1749,7 +1749,7 @@ fn publish(pages: &[usize]) {
 /// 111 ms a frame of all threads' time went into waiting for that lock.
 fn known_holes() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_KNOWN_HOLES").is_none_or(|v| v != "0") && light())
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_KNOWN_HOLES").is_none_or(|v| v != "0") && light())
 }
 
 /// Whether `block` lies in a placeholder: a reservation in which pages come
@@ -1949,6 +1949,39 @@ impl Blocks {
         }
     }
 
+    fn insert_range(&mut self, first: usize, last: usize) {
+        if first >= last {
+            return;
+        }
+        for index in first / Self::IN_PIECE..=(last - 1) / Self::IN_PIECE {
+            let base = index * Self::IN_PIECE;
+            let from = first.saturating_sub(base);
+            let to = (last - base).min(Self::IN_PIECE);
+            let piece = self.0.entry(index).or_insert_with(|| Box::new([0; Self::WORDS]));
+            let first_word = from / 64;
+            for (i, word) in piece[first_word..to.div_ceil(64)].iter_mut().enumerate() {
+                *word |= in_word((first_word + i) * 64, from, to);
+            }
+        }
+    }
+
+    fn count_range(&self, first: usize, last: usize) -> usize {
+        if first >= last {
+            return 0;
+        }
+        let mut count = 0;
+        for (&index, piece) in self.0.range(first / Self::IN_PIECE..=(last - 1) / Self::IN_PIECE) {
+            let base = index * Self::IN_PIECE;
+            let from = first.saturating_sub(base);
+            let to = (last - base).min(Self::IN_PIECE);
+            let first_word = from / 64;
+            for (i, &word) in piece[first_word..to.div_ceil(64)].iter().enumerate() {
+                count += (word & in_word((first_word + i) * 64, from, to)).count_ones() as usize;
+            }
+        }
+        count
+    }
+
     /// Those of `range`, in order.
     fn range(&self, range: impl RangeBounds<usize>) -> impl Iterator<Item = usize> + '_ {
         let first = match range.start_bound() {
@@ -2035,7 +2068,11 @@ fn rest() -> std::time::Duration {
             return std::time::Duration::ZERO;
         }
         let us = *US.get_or_init(|| {
-            std::env::var("VICTORY_GUARD_REST").ok().and_then(|v| v.trim().parse().ok()).filter(|us| *us > 1).unwrap_or(3000)
+            victory_core::env::var("VICTORY_GUARD_REST")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .filter(|us| *us > 1)
+                .unwrap_or(3000)
         });
         std::time::Duration::from_micros(us)
     }
@@ -2110,6 +2147,12 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     aliased: Blocks::new(),
     opened: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
 });
+
+/// Whether to do less work under the guards' lock (`VICTORY_GUARDS_SHORT=1`).
+fn short_guards() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_GUARDS_SHORT").is_some_and(|v| v == "1"))
+}
 
 /// (coder G) Runs `f` holding the guards' lock: no protection of theirs changes meanwhile.
 pub(crate) fn with_guards_locked<T>(f: impl FnOnce() -> T) -> T {
@@ -2233,7 +2276,7 @@ static PENDING_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 /// Bits: 1 fast, 2 verify.
 fn fast_mode() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_GUARDS_FAST").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_GUARDS_FAST").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("verify") => 3,
         Ok("old-verify") => 2,
@@ -2911,7 +2954,8 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // `VICTORY_GUARD_ASK=1` asks every time, as before.
     static ASK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let (first, last) = (start / BLOCK, end.div_ceil(BLOCK));
-    let known = !*ASK.get_or_init(|| std::env::var_os("VICTORY_GUARD_ASK").is_some_and(|v| v == "1"))
+    let known = !*ASK
+        .get_or_init(|| victory_core::env::var_os("VICTORY_GUARD_ASK").is_some_and(|v| v == "1"))
         && (PROTECTED.any(first, first + 1) || {
             let g = guards_timed();
             g.protected.contains(first) || g.absent.contains(first)
@@ -2924,9 +2968,11 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // runtime's. Windows is asked with the lock not held (the range is, no
     // other thread asks about it: `ASKING`); what the runtime tells meanwhile
     // takes the block out of the set, and it is looked at as any other.
+    let short = short_guards();
     let unsure: Vec<usize> = {
         let g = guards_timed();
-        if g.clean.range(first..last).count() == last - first
+        let clean = if short { g.clean.count_range(first, last) } else { g.clean.range(first..last).count() };
+        if clean == last - first
             && !BESIDE.any(first, last)
             && !OPENING.any(first, last)
             && !FIXING.any(first, last)
@@ -3057,7 +3103,8 @@ fn is_view(start: usize, end: usize) -> bool {
         MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQuery,
     };
     static HOLES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let holes = *HOLES.get_or_init(|| std::env::var_os("VICTORY_GUARD_HOLES").is_none_or(|v| v != "0"));
+    let holes = *HOLES
+        .get_or_init(|| victory_core::env::var_os("VICTORY_GUARD_HOLES").is_none_or(|v| v != "0"));
     let mut at = start;
     loop {
         // SAFETY: plain data filled in by the query.
@@ -3104,7 +3151,7 @@ pub(crate) const MANY_VIEWS: usize = 64;
 /// (`VICTORY_VIEW_GUARD`).
 fn view_guard() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_GUARD").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_VIEW_GUARD").is_none_or(|v| v != "0"))
 }
 
 /// Diagnostics: blocks guarded together with their other views, blocks
@@ -3234,6 +3281,7 @@ fn protect_here(g: &mut Guards, from: usize, to: usize) {
 /// [`protect_here`], its protection changes.
 fn protect_here_now(g: &mut Guards, from: usize, to: usize) {
     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+    let short = short_guards();
     let set = |from: usize, to: usize| {
         let mut old = 0;
         let timed = std::time::Instant::now();
@@ -3264,8 +3312,13 @@ fn protect_here_now(g: &mut Guards, from: usize, to: usize) {
         done
     };
     let note = |g: &mut Guards, from: usize, to: usize| {
-        g.protected.insert_all(from..to);
-        g.clean.insert_all(from..to);
+        if short && to - from > 1 {
+            g.protected.insert_range(from, to);
+            g.clean.insert_range(from, to);
+        } else {
+            g.protected.insert_all(from..to);
+            g.clean.insert_all(from..to);
+        }
     };
     // Ahead of the protection (`PROTECTED`).
     (from..to).for_each(|block| PROTECTED.set(block));
@@ -3353,6 +3406,13 @@ fn open(g: &mut Guards, start: usize, end: usize) -> usize {
     if first >= last {
         return 0;
     }
+    if last - first == 1 && short_guards() && !g.aliased.contains(first) {
+        if !g.protected.contains(first) {
+            return 0;
+        }
+        unguard(g, &[first]);
+        return 1;
+    }
     let mut blocks: Vec<usize> = g.protected.range(first..last).collect();
     let here = blocks.len();
     let aliased: Vec<usize> = g.aliased.range(first..last).collect();
@@ -3405,7 +3465,7 @@ pub(crate) struct NotesTimed(Option<std::time::Instant>);
 impl NotesTimed {
     pub(crate) fn new() -> NotesTimed {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let on = *ON.get_or_init(|| std::env::var("VICTORY_REMAP_METER").is_ok_and(|v| v.trim() == "1"));
+        let on = *ON.get_or_init(|| victory_core::env::var("VICTORY_REMAP_METER").is_ok_and(|v| v.trim() == "1"));
         NotesTimed(on.then(std::time::Instant::now))
     }
 }
@@ -3439,7 +3499,7 @@ pub fn remap_notes_take() -> u64 {
 /// Counter: "remap marks" in the texture-pass line ([`remap_marks_line`]).
 pub(crate) fn remap_marks() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_REMAP_MARKS").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_REMAP_MARKS").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("guard") => 3,
         _ => 0,
@@ -3626,7 +3686,7 @@ impl Drop for KernelWrite {
 /// queue in an earlier form: still asked for by name.)
 pub(crate) fn page_writes() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_PAGE_WRITES").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_PAGE_WRITES").as_deref().map(str::trim) {
         Ok("0") => 0,
         Ok("1") => 3,
         Ok("slots") => 2,
@@ -3676,9 +3736,11 @@ pub fn title_memory_written(at: usize, len: usize, pages: bool) {
             return;
         }
     }
+    let short = short_guards();
     {
         let mut g = guards();
-        let guarded = g.protected.range(at / BLOCK..end.div_ceil(BLOCK)).count() as u64;
+        let (first, last) = (at / BLOCK, end.div_ceil(BLOCK));
+        let guarded = if short { g.protected.count_range(first, last) } else { g.protected.range(first..last).count() } as u64;
         if pages {
             WRITTEN[2].fetch_add(guarded, Relaxed);
         }
@@ -4053,7 +4115,7 @@ pub(crate) mod fine {
 
     pub(crate) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("VICTORY_MAP_LOCK_FINE").is_ok_and(|v| v.trim() == "1"))
+        *ON.get_or_init(|| victory_core::env::var("VICTORY_MAP_LOCK_FINE").is_ok_and(|v| v.trim() == "1"))
     }
 
     struct State {
@@ -4638,25 +4700,37 @@ pub fn soft_make_real(at: usize, len: usize, by: u8) -> bool {
 /// Registers the handler that takes writes to guarded blocks, once, ahead
 /// of the crash reporter's.
 pub(crate) fn install() {
+    use victory_loader::write_watch;
     use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, NTSTATUS};
     use windows_sys::Win32::System::Diagnostics::Debug::{
         AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
         EXCEPTION_POINTERS,
     };
-    unsafe extern "system" fn on_write(info: *mut EXCEPTION_POINTERS) -> i32 {
+
+    unsafe extern "system" fn on_write<const WRITE_WATCH: bool>(
+        info: *mut EXCEPTION_POINTERS,
+    ) -> i32 {
+        // SAFETY: the system passes the live exception and context.
+        if WRITE_WATCH && let Some(result) = unsafe { write_watch::exception(info) } {
+            return result;
+        }
         // (Coder W, diagnostics) The handler's time, by thread.
         #[cfg(feature = "diagnostics")]
         let began = std::time::Instant::now();
         let was = IN_FAULT.with(|f| f.replace(true));
         // SAFETY: the caller's.
-        let r = unsafe { on_write_timed(info) };
+        let r = unsafe { on_write_timed::<WRITE_WATCH>(info) };
         IN_FAULT.with(|f| f.set(was));
         #[cfg(feature = "diagnostics")]
         crate::copystep::thread_ns(crate::copystep::T_FAULTS, began.elapsed().as_nanos() as u64);
+        if WRITE_WATCH && r == EXCEPTION_CONTINUE_EXECUTION && !was {
+            // SAFETY: the handler has released its guards; this is the live exception.
+            unsafe { write_watch::arm_after_write_fault(info) };
+        }
         r
     }
 
-    unsafe fn on_write_timed(info: *mut EXCEPTION_POINTERS) -> i32 {
+    unsafe fn on_write_timed<const WRITE_WATCH: bool>(info: *mut EXCEPTION_POINTERS) -> i32 {
         // (coder G, VICTORY_LOAD_READ_METER) A guard page of the load-read meter: noted, the access goes on.
         // SAFETY: the exception being dispatched.
         if unsafe { crate::loadmeter::fault(info) } {
@@ -4717,6 +4791,7 @@ pub(crate) fn install() {
         crate::lockmeter::probe_hit(at, context);
         if ours.is_none()
             && PROTECTED.any(block, block + 1)
+            && !(WRITE_WATCH && write_watch::retry_store(at))
             // SAFETY: the context the system passes, to go on from.
             && crate::titlewrite::store(unsafe { &mut *context }, at)
         {
@@ -4815,7 +4890,12 @@ pub(crate) fn install() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     // SAFETY: the handler only touches our guard state and protections.
     ONCE.call_once(|| unsafe {
-        AddVectoredExceptionHandler(1, Some(on_write));
+        let handler = if write_watch::enabled() {
+            on_write::<true>
+        } else {
+            on_write::<false>
+        };
+        AddVectoredExceptionHandler(1, Some(handler));
     });
 }
 
@@ -4830,6 +4910,10 @@ fn writable(at: usize) -> bool {
     let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
     n != 0 && info.State == MEM_COMMIT && info.Protect == PAGE_READWRITE
 }
+
+#[cfg(test)]
+#[path = "watch/write_watch_tests.rs"]
+mod write_watch_tests;
 
 #[cfg(test)]
 mod parts_tests {
@@ -4882,6 +4966,23 @@ mod parts_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn block_range_insert_and_count_match_per_block_operations() {
+        let piece = Blocks::IN_PIECE;
+        let mut by_word = Blocks::new();
+        let mut by_block = Blocks::new();
+        for (first, last) in [(3, 3), (5, 70), (63, 130), (piece - 5, piece + 70), (3 * piece, 3 * piece + 1)] {
+            by_word.insert_range(first, last);
+            by_block.insert_all(first..last);
+            assert_eq!(by_word.0, by_block.0);
+        }
+        for first in [0, 5, 63, 64, 67, 130, piece - 2, piece, 2 * piece, 3 * piece + 1] {
+            for last in [0, 5, 63, 64, 67, 130, piece - 2, piece, 2 * piece, 3 * piece + 1, usize::MAX] {
+                assert_eq!(by_word.count_range(first, last), by_block.range(first..last).count(), "{first}..{last}");
+            }
+        }
+    }
+
     /// An asking begun on the thread kept for it is made when it has been
     /// waited for, and a range it did not hold is asked for afterwards.
     /// (Other tests end the asking that stands at any time: what is looked at

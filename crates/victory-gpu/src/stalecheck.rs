@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // (W) Under `=1` too: its one-in-64 refreshes the old way are checked and the line printed.
-    *ON.get_or_init(|| std::env::var("VICTORY_REFRESH_STALE").is_ok_and(|v| v == "verify" || v == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_REFRESH_STALE").is_ok_and(|v| v == "verify" || v == "1"))
 }
 
 /// Refreshes checked, pages today's look took, pages the stale set lacked,

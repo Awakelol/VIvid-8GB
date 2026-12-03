@@ -140,7 +140,7 @@ static ACTS: AtomicU64 = AtomicU64::new(0);
 fn strategy() -> Option<Strategy> {
     static STRATEGY: OnceLock<Option<Strategy>> = OnceLock::new();
     *STRATEGY.get_or_init(|| {
-        let value = std::env::var(SKIP_MOVIES_ENV).unwrap_or_default();
+        let value = victory_core::env::var(SKIP_MOVIES_ENV).unwrap_or_default();
         Strategy::parse(&value).unwrap_or_else(|()| {
             tracing::warn!(
                 "{SKIP_MOVIES_ENV}={value:?} is not open, end or fast: movies play as usual"

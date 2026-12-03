@@ -67,7 +67,7 @@ pub(crate) fn parse_on(value: Option<&str>) -> bool {
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = parse_on(std::env::var("VICTORY_COPY_DEST_KEEP").ok().as_deref());
+        let on = parse_on(victory_core::env::var("VICTORY_COPY_DEST_KEEP").ok().as_deref());
         if on {
             tracing::info!(
                 "a texture the title fills by a copy on the card keeps the card's bytes: an upload that lands over the \

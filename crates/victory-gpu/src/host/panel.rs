@@ -2,7 +2,6 @@
 //! is rebuilt twice a second, and the present list blends it over the game.
 
 use std::collections::VecDeque;
-use std::ptr::null_mut;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -11,31 +10,31 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F3};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use super::{Host, HostList, transition};
 use crate::klbf_bench;
 
+mod font;
+
 const EVERY: Duration = Duration::from_millis(500);
-// None selects the built-in pixel font. Some selects a Windows font face.
-const GDI_FONT: Option<&str> = None;
 // The GPU buffer has a fixed row stride. The viewport follows the longest
 // line so changing digit counts never requires a new GPU resource.
-const WIDTH: u32 = 384;
-const CELL: u32 = 6;
+// Preserve the round 8 grid and panel scale.
+const CELL: u32 = 7;
+const WIDTH: u32 = 64 * CELL;
 const PAD: u32 = CELL;
-const ROW: u32 = 10;
+const ROW: u32 = 12;
 const PERF_TOP: u32 = 1 + ROW;
-const PERF_HEIGHT: u32 = 18;
+const PERF_HEIGHT: u32 = 2 * ROW;
 const LOAD_TOP: u32 = PERF_TOP + PERF_HEIGHT + 2 * ROW;
 const MEMORY_TOP: u32 = LOAD_TOP + ROW;
 const SETUP_TOP: u32 = MEMORY_TOP + ROW;
 const HEIGHT: u32 = SETUP_TOP + ROW + 1;
 const BAR_WIDTH: u32 = 8 * CELL;
-const GLYPH_HEIGHT: u32 = GLYPH.1 + 1;
-const BAR_TOP: u32 = MEMORY_TOP + (ROW - GLYPH_HEIGHT) / 2;
+const BAR_TOP: u32 = MEMORY_TOP;
+const BAR_HEIGHT: u32 = ROW - 1;
 const GIB: u64 = 1 << 30;
 
 const FPS_NORMAL: f64 = 15.0;
@@ -72,8 +71,27 @@ const WORLD_DRAWS: u64 = 500;
 struct Text {
     value: String,
     area: [u32; 4],
-    zoom: u32,
+    size: TextSize,
     colour: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextSize {
+    Normal,
+    Fps,
+}
+
+impl TextSize {
+    const fn fifths(self) -> u32 {
+        match self {
+            Self::Normal => 5,
+            Self::Fps => 8,
+        }
+    }
+
+    const fn advance(self) -> u32 {
+        (CELL * self.fifths() + 2) / 5
+    }
 }
 
 struct Layout {
@@ -161,13 +179,12 @@ fn ram_colour(free: u64) -> u32 {
         NEAR_LIMIT
     }
 }
-const GLYPH: (u32, u32) = (5, 7);
 
 fn shown() -> &'static AtomicBool {
     static SHOWN: OnceLock<AtomicBool> = OnceLock::new();
     // (VIvid 1/12, user) On by default: the panel is the one place the stats show; `VICTORY_PANEL=0` hides it.
     SHOWN.get_or_init(|| {
-        let on = std::env::var_os("VICTORY_PANEL").is_none_or(|v| v != "0");
+        let on = victory_core::env::var_os("VICTORY_PANEL").is_none_or(|v| v != "0");
         AtomicBool::new(on)
     })
 }
@@ -200,73 +217,6 @@ fn scale(height: u32) -> u32 {
 
 const fn size(scale: u32) -> (u32, u32) {
     (WIDTH * scale, HEIGHT * scale)
-}
-
-/// Seven rows of five dots, the leftmost the highest bit.
-#[rustfmt::skip]
-const fn glyph(c: u8) -> [u8; 7] {
-    match c {
-        b'0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-        b'1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        b'2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        b'3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-        b'4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        b'5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-        b'6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
-        b'7' => [0b11111, 0b00001, 0b00010, 0b00010, 0b00100, 0b00100, 0b00100],
-        b'8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-        b'9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
-        b'A' => [0b00100, 0b01010, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001],
-        b'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
-        b'C' => [0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111],
-        b'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
-        b'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-        b'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
-        b'G' => [0b01111, 0b10000, 0b10000, 0b10011, 0b10001, 0b10001, 0b01111],
-        b'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        b'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        b'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100],
-        b'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
-        b'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
-        b'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
-        b'N' => [0b10001, 0b11001, 0b11001, 0b10101, 0b10011, 0b10011, 0b10001],
-        b'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        b'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
-        b'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
-        b'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-        b'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
-        b'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-        b'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        b'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-        b'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
-        b'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
-        b'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
-        b'a' => [0, 0, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111],
-        b'b' => [0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110],
-        b'c' => [0, 0, 0b01111, 0b10000, 0b10000, 0b10000, 0b01111],
-        b'e' => [0, 0, 0b01110, 0b10001, 0b11111, 0b10000, 0b01111],
-        b'f' => [0b00011, 0b00100, 0b01110, 0b00100, 0b00100, 0b00100, 0b00100],
-        b'm' => [0, 0, 0b11010, 0b10101, 0b10101, 0b10101, 0b10101],
-        b'n' => [0, 0, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001],
-        b's' => [0, 0, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110],
-        b'i' => [0b00100, 0, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110],
-        b'v' => [0, 0, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-        b'd' => [0b00001, 0b00001, 0b01101, 0b10011, 0b10001, 0b10011, 0b01101],
-        b'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-        b'.' => [0, 0, 0, 0, 0, 0b01100, 0b01100],
-        b'(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
-        b')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
-        b'/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
-        b'-' => [0, 0, 0, 0b11111, 0, 0, 0],
-        b'+' => [0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0],
-        0xb7 => [0, 0, 0, 0b00100, 0, 0, 0],
-        b'%' => [0b11001, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b10011],
-        b'|' => [0b00100; 7],
-        b'>' => [0, 0b10000, 0b01000, 0b00100, 0b01000, 0b10000, 0],
-        b' ' => [0; 7],
-        _ if c.is_ascii_lowercase() => glyph(c.to_ascii_uppercase()),
-        _ => [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111],
-    }
 }
 
 fn spark_x(width: u32, sample: usize) -> u32 {
@@ -314,7 +264,7 @@ fn vram_bar(layout: &Layout, scale: u32, picture: &mut [u32]) {
     };
     let extent = BAR_WIDTH * scale;
     let filled = (percent.clamp(0.0, 100.0) * f64::from(extent) / 100.0).round() as usize;
-    for y in BAR_TOP * scale..(BAR_TOP + GLYPH_HEIGHT) * scale {
+    for y in BAR_TOP * scale..(BAR_TOP + BAR_HEIGHT) * scale {
         let start = ((y * WIDTH + layout.bar_left) * scale) as usize;
         picture[start..start + filled].fill(0xff00_0000 | colour);
         picture[start + filled..start + extent as usize].fill(TRACK);
@@ -328,149 +278,41 @@ fn pixel_buffer(len: usize) -> Option<Vec<u32>> {
     Some(picture)
 }
 
-/// Rasterize the panel in the built-in pixel font.
-fn dots(layout: &Layout, scale: u32) -> Option<Vec<u32>> {
-    let (width, height) = size(scale);
-    let mut picture = pixel_buffer((width * height) as usize)?;
+/// Draw the old 5×7 dot font if VT323 or GDI is unavailable.
+fn dots(layout: &Layout, scale: u32, picture: &mut [u32]) {
+    let (width, _) = size(scale);
     for text in &layout.text {
         let [left, top, _, bottom] = text.area;
-        let zoom = text.zoom;
-        let y = top + (bottom - top - GLYPH_HEIGHT * zoom) / 2;
-        let dot = zoom * scale;
-        let stroke = dot + dot.div_ceil(2);
+        let dot = |n| n * text.size.fifths() * scale / 5;
+        let y = top * scale + ((bottom - top) * scale - dot(7)) / 2;
         for (column, c) in text.value.chars().enumerate() {
-            let c = u8::try_from(c).unwrap_or(b'?');
-            let x = left + column as u32 * CELL * zoom;
-            let glyph = glyph(c);
-            for dy in 0..GLYPH_HEIGHT {
-                let bits = glyph[(dy * GLYPH.1 / GLYPH_HEIGHT) as usize];
-                for dx in 0..GLYPH.0 {
-                    if (bits >> (GLYPH.0 - 1 - dx)) & 1 != 0 {
-                        let left = x * scale + dx * dot;
-                        // Thicken horizontally while leaving a pixel between characters.
-                        let wide = stroke.min((CELL - dx) * dot - 1);
-                        let top = y * scale + dy * dot;
-                        for py in top..top + dot {
-                            let at = (py * width + left) as usize;
-                            picture[at..at + wide as usize].fill(0xff00_0000 | text.colour);
-                        }
+            let x = (left + column as u32 * text.size.advance()) * scale;
+            let glyph = font::glyph(u8::try_from(c).unwrap_or(b'?'));
+            for (dy, &bits) in glyph.iter().enumerate() {
+                let dy = dy as u32;
+                for dx in 0..5 {
+                    if bits & (1 << (4 - dx)) == 0 {
+                        continue;
+                    }
+                    for py in y + dot(dy)..y + dot(dy + 1) {
+                        let at = py * width + x;
+                        picture[(at + dot(dx)) as usize..(at + dot(dx + 1)) as usize]
+                            .fill(0xff00_0000 | text.colour);
                     }
                 }
             }
         }
+    }
+}
+
+fn rasterize(layout: &Layout, scale: u32, font_loaded: bool) -> Option<Vec<u32>> {
+    let (width, height) = size(scale);
+    let mut picture = pixel_buffer((width * height) as usize)?;
+    if !font_loaded || !font::gdi(layout, scale, &mut picture) {
+        dots(layout, scale, &mut picture);
     }
     panel_marks(layout, scale, &mut picture);
     Some(picture)
-}
-
-/// Rasterize white text for coverage, then pack coverage and each cell's RGB.
-fn gdi(layout: &Layout, scale: u32, name: &str) -> Option<Vec<u32>> {
-    let (width, height) = size(scale);
-    let face: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    // SAFETY: the DC, font and bitmap belong to this call. The DIB is read
-    // only after GdiFlush, within its width * height * 4 bytes.
-    unsafe {
-        let dc = CreateCompatibleDC(null_mut());
-        if dc.is_null() {
-            return None;
-        }
-        let fonts = [1, 2].map(|zoom| {
-            CreateFontW(
-                -((10 * zoom * scale) as i32),
-                (CELL * zoom * scale) as i32,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                ANTIALIASED_QUALITY as u32,
-                0,
-                face.as_ptr(),
-            )
-        });
-        let info = klbf_bench::dib_info(width as i32, height as i32);
-        let mut bits = null_mut();
-        let dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let mut picture = None;
-        if fonts.iter().all(|font| !font.is_null()) && !dib.is_null() && !bits.is_null() {
-            let old_bitmap = SelectObject(dc, dib);
-            if !old_bitmap.is_null() {
-                let len = (width * height) as usize;
-                std::ptr::write_bytes(bits.cast::<u32>(), 0, len);
-                // GDI silently substitutes another face when name is unavailable.
-                let selected = fonts.iter().all(|&font| {
-                    let mut actual = [0u16; LF_FACESIZE as usize];
-                    !SelectObject(dc, font).is_null()
-                        && GetTextFaceW(dc, actual.len() as i32, actual.as_mut_ptr()) > 0
-                        && String::from_utf16_lossy(
-                            &actual[..actual.iter().position(|&c| c == 0).unwrap_or(actual.len())],
-                        )
-                        .eq_ignore_ascii_case(name)
-                });
-                let configured = selected
-                    && SetBkMode(dc, TRANSPARENT as i32) != 0
-                    && SetTextColor(dc, 0x00ff_ffff) != u32::MAX;
-                let drawn = configured
-                    && layout.text.iter().all(|text| {
-                        let font = fonts[(text.zoom - 1) as usize];
-                        if SelectObject(dc, font).is_null() {
-                            return false;
-                        }
-                        let encoded: Vec<u16> = text.value.encode_utf16().collect();
-                        let [left, top, right, bottom] = text.area.map(|p| (p * scale) as i32);
-                        let mut rect = windows_sys::Win32::Foundation::RECT {
-                            left,
-                            top,
-                            right,
-                            bottom,
-                        };
-                        DrawTextW(
-                            dc,
-                            encoded.as_ptr(),
-                            encoded.len() as i32,
-                            &mut rect,
-                            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-                        ) != 0
-                    });
-                if GdiFlush() != 0 && drawn {
-                    let pixels = std::slice::from_raw_parts(bits.cast::<u32>(), len);
-                    if let Some(mut packed) = pixel_buffer(len) {
-                        for text in &layout.text {
-                            let [left, top, right, bottom] = text.area.map(|p| p * scale);
-                            for y in top..bottom {
-                                let start = (y * width + left) as usize;
-                                let end = (y * width + right) as usize;
-                                for (dst, src) in
-                                    packed[start..end].iter_mut().zip(&pixels[start..end])
-                                {
-                                    let coverage = (src >> 8) & 255;
-                                    if coverage != 0 {
-                                        *dst = (coverage << 24) | text.colour;
-                                    }
-                                }
-                            }
-                        }
-                        panel_marks(layout, scale, &mut packed);
-                        picture = Some(packed);
-                    }
-                }
-            }
-        }
-        DeleteDC(dc);
-        for font in fonts {
-            if !font.is_null() {
-                DeleteObject(font);
-            }
-        }
-        if !dib.is_null() {
-            DeleteObject(dib);
-        }
-        picture
-    }
 }
 
 #[derive(Default)]
@@ -494,6 +336,8 @@ struct Stats {
 }
 
 fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layout {
+    use TextSize::{Fps, Normal};
+
     let gib = |bytes: u64| bytes as f64 / GIB as f64;
     let usage = |n: Option<f64>| n.map_or_else(|| "n/a".into(), |n| format!("{n:.0}"));
     let dims = |[w, h]: [u32; 2]| -> String {
@@ -501,14 +345,14 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
             (0, _) | (_, 0) => "n/a".into(),
             (3840, 2160) => "4K".into(),
             (7680, 4320) => "8K".into(),
-            _ => h.to_string(),
+            _ => format!("{h}p"),
         }
     };
     let status = |enabled| {
         if enabled {
-            ("ON", 1, STATUS_ON)
+            ("on", Normal, STATUS_ON)
         } else {
-            ("OFF", 1, STATUS_OFF)
+            ("off", Normal, STATUS_OFF)
         }
     };
     let base = 1000.0 / s.ms.max(0.001);
@@ -516,7 +360,7 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
     let render = if s.internal == s.output || s.internal.contains(&0) {
         dims(s.output)
     } else {
-        format!("{}>{}", dims(s.internal), dims(s.output))
+        format!("{} > {}", dims(s.internal), dims(s.output))
     };
     let vram = (s.budget != 0).then(|| {
         let percent = 100.0 * s.vram as f64 / s.budget as f64;
@@ -528,18 +372,23 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
     let profile = if profile.is_empty() { "?" } else { profile };
     let mut text = Vec::new();
     let mut width = 2 * PAD;
-    let mut row = |top, height, runs: &[(&str, u32, u32)]| {
+    let mut row = |top, height, runs: &[(&str, TextSize, u32)]| {
         let mut left = PAD;
-        for &(value, zoom, colour) in runs {
+        for &(value, size, colour) in runs {
             let ink = value.trim();
-            let end = left + value.chars().count() as u32 * CELL * zoom;
+            let advance = size.advance();
+            let end = left + value.chars().count() as u32 * advance;
+            if end + PAD > WIDTH {
+                break;
+            }
             if !ink.is_empty() {
-                let start = left + (value.len() - value.trim_start().len()) as u32 * CELL * zoom;
-                let right = start + ink.chars().count() as u32 * CELL * zoom;
+                let start = left
+                    + (value.chars().count() - value.trim_start().chars().count()) as u32 * advance;
+                let right = start + ink.chars().count() as u32 * advance;
                 text.push(Text {
                     value: ink.into(),
                     area: [start, top, right, top + height],
-                    zoom,
+                    size,
                     colour,
                 });
             }
@@ -551,10 +400,10 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
         1,
         ROW,
         &[
-            ("VIvid", 1, WORDMARK_ORANGE),
+            ("VIvid", Normal, WORDMARK_ORANGE),
             (
-                &format!("  \u{b7} {}", commit.chars().take(7).collect::<String>()),
-                1,
+                &format!(" \u{b7} {}", commit.chars().take(7).collect::<String>()),
+                Normal,
                 DIM,
             ),
         ],
@@ -563,27 +412,27 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
         PERF_TOP,
         PERF_HEIGHT,
         &[
-            ("FPS ", 1, DIM),
-            (&format!("{fps:.1}"), 2, fps_colour(fps)),
-            ("  1% ", 1, DIM),
-            (&format!("{:.1}", s.low), 1, fps_colour(s.low)),
-            ("  ", 1, DIM),
-            (&format!("{:.0}", s.ms), 1, frame_colour(s.ms)),
-            (" ms", 1, DIM),
+            ("FPS ", Normal, DIM),
+            (&format!("{fps:.1}"), Fps, fps_colour(fps)),
+            (" 1% ", Normal, DIM),
+            (&format!("{:.1}", s.low), Normal, fps_colour(s.low)),
+            (" ", Normal, DIM),
+            (&format!("{:.0}", s.ms), Normal, frame_colour(s.ms)),
+            (" ms", Normal, DIM),
         ],
     );
     row(
         LOAD_TOP,
         ROW,
         &[
-            ("CPU ", 1, DIM),
-            (&usage(s.cpu), 1, s.cpu.map_or(NORMAL, pressure_colour)),
-            ("  GPU ", 1, DIM),
-            (&usage(s.gpu), 1, s.gpu.map_or(NORMAL, pressure_colour)),
-            ("  PREP ", 1, DIM),
-            (&format!("{:.0}", s.pipe_ms[0]), 1, NORMAL),
-            ("  IDLE ", 1, DIM),
-            (&format!("{:.0}", s.pipe_ms[1]), 1, NORMAL),
+            ("CPU ", Normal, DIM),
+            (&usage(s.cpu), Normal, s.cpu.map_or(NORMAL, pressure_colour)),
+            (" GPU ", Normal, DIM),
+            (&usage(s.gpu), Normal, s.gpu.map_or(NORMAL, pressure_colour)),
+            (" PREP ", Normal, DIM),
+            (&format!("{:.0}", s.pipe_ms[0]), Normal, NORMAL),
+            (" IDLE ", Normal, DIM),
+            (&format!("{:.0}", s.pipe_ms[1]), Normal, NORMAL),
         ],
     );
     let bar_left = PAD + (6 + used.chars().count() as u32) * CELL;
@@ -591,13 +440,13 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
         MEMORY_TOP,
         ROW,
         &[
-            ("VRAM ", 1, DIM),
-            (&used, 1, vram.map_or(NORMAL, |(_, colour)| colour)),
-            ("         ", 1, DIM), // One space and eight characters for the meter.
-            ("  RAM ", 1, DIM),
+            ("VRAM ", Normal, DIM),
+            (&used, Normal, vram.map_or(NORMAL, |(_, colour)| colour)),
+            ("         ", Normal, DIM), // One space and eight characters for the meter.
+            (" RAM ", Normal, DIM),
             (
                 &format!("{:.1}", gib(s.ram)),
-                1,
+                Normal,
                 s.ram_free.map_or(NORMAL, ram_colour),
             ),
         ],
@@ -606,11 +455,11 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
         SETUP_TOP,
         ROW,
         &[
-            (&format!("SERIES {profile}  RT "), 1, DIM),
+            (&format!("Series {profile}  RT "), Normal, DIM),
             status(s.rt),
-            ("  FG ", 1, DIM),
+            (" FG ", Normal, DIM),
             status(s.fg),
-            (&format!("  {render}  STUT {}", s.stutters), 1, DIM),
+            (&format!(" {render} Stut {}", s.stutters), Normal, DIM),
         ],
     );
     Layout {
@@ -872,10 +721,7 @@ impl Panel {
             let Some((upload, mapped)) = host.upload_buffer(bytes) else {
                 return;
             };
-            let Some(pixels) = GDI_FONT
-                .and_then(|name| gdi(layout, scale, name))
-                .or_else(|| dots(layout, scale))
-            else {
+            let Some(pixels) = rasterize(layout, scale, font::loaded()) else {
                 return;
             };
             commands.keep(&upload);
@@ -956,11 +802,11 @@ mod tests {
         };
         let panel = layout(&stats, "d646c6a1c", [None; SPARK_SAMPLES]);
         let expected = [
-            (1, "VIvid  \u{b7} d646c6a"),
-            (PERF_TOP, "FPS 8.4  1% 6.5  118 ms"),
-            (LOAD_TOP, "CPU 47  GPU 64  PREP 53  IDLE 8"),
-            (MEMORY_TOP, "VRAM 6.7/6.9           RAM 19.6"),
-            (SETUP_TOP, "SERIES X  RT OFF  FG OFF  1080>4K  STUT 3"),
+            (1, "VIvid \u{b7} d646c6a"),
+            (PERF_TOP, "FPS 8.4 1% 6.5 118 ms"),
+            (LOAD_TOP, "CPU 47 GPU 64 PREP 53 IDLE 8"),
+            (MEMORY_TOP, "VRAM 6.7/6.9          RAM 19.6"),
+            (SETUP_TOP, "Series X  RT off FG off 1080p > 4K Stut 3"),
         ];
         for (top, expected) in expected {
             let mut row = String::new();
@@ -977,14 +823,15 @@ mod tests {
         assert_eq!(panel.text[0].colour, WORDMARK_ORANGE);
         assert_eq!(
             (&*panel.text[21].value, panel.text[21].colour),
-            ("OFF", STATUS_OFF)
+            ("off", STATUS_OFF)
         );
         assert_eq!(
             (&*panel.text[23].value, panel.text[23].colour),
-            ("OFF", STATUS_OFF)
+            ("off", STATUS_OFF)
         );
         let longest = panel.text.iter().map(|text| text.area[2]).max().unwrap();
         assert_eq!(panel.width, longest + PAD);
+        assert!(panel.width <= WIDTH);
         assert_eq!(panel.bar_left, PAD + "VRAM 6.7/6.9 ".len() as u32 * CELL);
         assert_eq!(spark_x(panel.width, 0), PAD);
         assert_eq!(
@@ -992,8 +839,16 @@ mod tests {
             panel.width - PAD - 1
         );
         assert_eq!(SPARK_HEIGHT, 2 * ROW);
-        assert_eq!(panel.text.iter().filter(|t| t.zoom == 2).count(), 1);
-        assert_eq!(panel.text[3].zoom, 2);
+        assert_eq!(
+            panel
+                .text
+                .iter()
+                .filter(|t| t.size == TextSize::Fps)
+                .count(),
+            1
+        );
+        assert_eq!(panel.text[3].size, TextSize::Fps);
+        assert_eq!(TextSize::Fps.fifths(), 8);
 
         stats.rt = true;
         stats.fg = true;
@@ -1003,10 +858,65 @@ mod tests {
         let panel = layout(&stats, "d646c6a", [None; SPARK_SAMPLES]);
         assert_eq!(panel.text[3].value, "80.0");
         let setup = &panel.text[20..];
-        assert_eq!(setup[0].value, "SERIES S  RT");
-        assert_eq!((&*setup[1].value, setup[1].colour), ("ON", STATUS_ON));
-        assert_eq!((&*setup[3].value, setup[3].colour), ("ON", STATUS_ON));
-        assert_eq!(setup[4].value, "4K  STUT 3");
+        assert_eq!(setup[0].value, "Series S  RT");
+        assert_eq!((&*setup[1].value, setup[1].colour), ("on", STATUS_ON));
+        assert_eq!((&*setup[3].value, setup[3].colour), ("on", STATUS_ON));
+        assert_eq!(setup[4].value, "4K Stut 3");
+    }
+
+    #[test]
+    fn wide_values_fit_the_bitmap() {
+        let stats = Stats {
+            ms: 0.001,
+            low: 1_000_000.0,
+            cpu: Some(100.0),
+            gpu: Some(100.0),
+            vram: u64::MAX,
+            budget: u64::MAX,
+            ram: u64::MAX,
+            profile: "Profile X",
+            output: [u32::MAX, u32::MAX],
+            internal: [u32::MAX - 1, u32::MAX - 1],
+            stutters: 300,
+            ..Stats::default()
+        };
+        let panel = layout(&stats, "abcdef0", [None; SPARK_SAMPLES]);
+        assert!(panel.width <= WIDTH);
+        for text in &panel.text {
+            let [left, top, right, bottom] = text.area;
+            assert!(left >= PAD && right <= panel.width - PAD);
+            assert_eq!(
+                right - left,
+                text.value.chars().count() as u32 * text.size.advance()
+            );
+            assert!(bottom <= HEIGHT && bottom - top >= ROW);
+        }
+        assert!(panel.bar_left + BAR_WIDTH <= panel.width - PAD);
+        assert!(rasterize(&panel, 3, false).is_some());
+    }
+
+    #[test]
+    fn vt323_draws_coloured_text_at_round_eight_scales() {
+        assert!(font::loaded());
+        let panel = layout(&Stats::default(), "abc1234", [None; SPARK_SAMPLES]);
+        for scale in 1..=6 {
+            let (width, height) = size(scale);
+            let mut picture = pixel_buffer((width * height) as usize).unwrap();
+            assert!(font::gdi(&panel, scale, &mut picture));
+            for text in &panel.text {
+                let [left, top, right, bottom] = text.area.map(|p| p * scale);
+                let mut pixels = (top..bottom)
+                    .flat_map(|y| {
+                        &picture[(y * width + left) as usize..(y * width + right) as usize]
+                    })
+                    .filter(|&&pixel| pixel != 0)
+                    .peekable();
+                assert!(pixels.peek().is_some(), "{scale}x {:?}", text.value);
+                assert!(pixels.all(|pixel| pixel & 0xff_ffff == text.colour));
+            }
+            panel_marks(&panel, scale, &mut picture);
+            assert_eq!(rasterize(&panel, scale, true).unwrap(), picture);
+        }
     }
 
     #[test]
@@ -1090,25 +1000,27 @@ mod tests {
     }
 
     #[test]
-    fn pixel_font_uses_bold_strokes_at_the_same_cell_scale() {
+    fn failed_font_registration_falls_back_to_five_by_seven_dots() {
+        let loaded = font::register(b"invalid font");
+        assert!(!loaded);
         let panel = layout(&Stats::default(), "abc1234", [None; SPARK_SAMPLES]);
         for scale in [1, 2, 3] {
-            let picture = dots(&panel, scale).unwrap();
-            // The top of the V has a single dot at the left edge of the cell.
-            let start = ((2 * scale) * (WIDTH * scale) + PAD * scale) as usize;
-            let stroke = (scale + scale.div_ceil(2)) as usize;
+            let picture = rasterize(&panel, scale, loaded).unwrap();
+            // The top of the 5×7 V has one dot at each edge.
+            let top = scale + (ROW - 7) * scale / 2;
+            let start = (top * WIDTH * scale + PAD * scale) as usize;
+            let stroke = scale as usize;
             assert!(
                 picture[start..start + stroke]
                     .iter()
                     .all(|&p| p == (0xff00_0000 | WORDMARK_ORANGE))
             );
             assert_eq!(picture[start + stroke], 0);
-            assert_eq!(picture[start + (CELL * scale - 1) as usize], 0);
         }
     }
 
     #[test]
-    fn rasterizers_pack_value_colours_and_vram_bar() {
+    fn rasterizer_packs_value_colours_and_vram_bar() {
         let mut stats = Stats {
             ms: 110.0,
             low: 12.0,
@@ -1131,62 +1043,59 @@ mod tests {
             let mut spark = [None; SPARK_SAMPLES];
             spark[..3].copy_from_slice(&[Some(50.0), Some(80.0), Some(120.0)]);
             let layout = layout(&stats, "abc1234", spark);
-            let mut pictures = vec![dots(&layout, 1).unwrap()];
-            pictures.extend(gdi(&layout, 1, "Consolas"));
-            for picture in pictures {
-                for (index, colour) in [
-                    (3, CRITICAL),
-                    (5, NEAR_LIMIT),
-                    (6, CRITICAL),
-                    (9, NEAR_LIMIT),
-                    (11, CRITICAL),
-                    (17, expected),
-                    (19, CRITICAL),
-                ] {
-                    let [left, top, right, bottom] = layout.text[index].area;
-                    let mut pixels = (top..bottom)
-                        .flat_map(|y| (left..right).map(move |x| (y * WIDTH + x) as usize))
-                        .map(|i| picture[i])
-                        .filter(|pixel| *pixel != 0)
-                        .peekable();
-                    assert!(pixels.peek().is_some(), "text {index}");
-                    assert!(
-                        pixels.all(|pixel| pixel & 0xff_ffff == colour),
-                        "text {index}"
-                    );
-                }
-                let filled = (f64::from(BAR_WIDTH) * used.min(100) as f64 / 100.0).round() as usize;
-                for y in BAR_TOP..BAR_TOP + GLYPH_HEIGHT {
-                    let start = (y * WIDTH + layout.bar_left) as usize;
-                    let end = start + BAR_WIDTH as usize;
-                    assert!(
-                        picture[start..start + filled]
-                            .iter()
-                            .all(|&p| p == (0xff00_0000 | bar_colour))
-                    );
-                    assert!(picture[start + filled..end].iter().all(|&p| p == TRACK));
-                }
-                for y in [BAR_TOP - 1, BAR_TOP + GLYPH_HEIGHT] {
-                    assert_eq!(picture[(y * WIDTH + layout.bar_left) as usize], 0);
-                }
-                assert_eq!(picture[0], 0xff00_0000 | TURQUOISE_SEA);
-                for (offset, (y, colour)) in [(43, NORMAL), (40, NEAR_LIMIT), (37, CRITICAL)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    assert_eq!(
-                        picture[(y * WIDTH + spark_x(layout.width, offset)) as usize],
-                        0xff00_0000 | colour
-                    );
-                }
+            let picture = rasterize(&layout, 1, false).unwrap();
+            for (index, colour) in [
+                (3, CRITICAL),
+                (5, NEAR_LIMIT),
+                (6, CRITICAL),
+                (9, NEAR_LIMIT),
+                (11, CRITICAL),
+                (17, expected),
+                (19, CRITICAL),
+            ] {
+                let [left, top, right, bottom] = layout.text[index].area;
+                let mut pixels = (top..bottom)
+                    .flat_map(|y| (left..right).map(move |x| (y * WIDTH + x) as usize))
+                    .map(|i| picture[i])
+                    .filter(|pixel| *pixel != 0)
+                    .peekable();
+                assert!(pixels.peek().is_some(), "text {index}");
+                assert!(
+                    pixels.all(|pixel| pixel & 0xff_ffff == colour),
+                    "text {index}"
+                );
+            }
+            let filled = (f64::from(BAR_WIDTH) * used.min(100) as f64 / 100.0).round() as usize;
+            for y in BAR_TOP..BAR_TOP + BAR_HEIGHT {
+                let start = (y * WIDTH + layout.bar_left) as usize;
+                let end = start + BAR_WIDTH as usize;
+                assert!(
+                    picture[start..start + filled]
+                        .iter()
+                        .all(|&p| p == (0xff00_0000 | bar_colour))
+                );
+                assert!(picture[start + filled..end].iter().all(|&p| p == TRACK));
+            }
+            for y in [BAR_TOP - 1, BAR_TOP + BAR_HEIGHT] {
+                assert_eq!(picture[(y * WIDTH + layout.bar_left) as usize], 0);
+            }
+            assert_eq!(picture[0], 0xff00_0000 | TURQUOISE_SEA);
+            for (sample, (offset, colour)) in [(17, NORMAL), (14, NEAR_LIMIT), (9, CRITICAL)]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    picture
+                        [((SPARK_TOP + offset) * WIDTH + spark_x(layout.width, sample)) as usize],
+                    0xff00_0000 | colour
+                );
             }
         }
         stats.budget = 0;
         let layout = layout(&stats, "abc1234", [None; SPARK_SAMPLES]);
         assert_eq!(layout.text[17].value, "0.0/n/a");
-        assert!(gdi(&layout, 1, "VIvidMissingFace").is_none());
         assert_eq!(
-            dots(&layout, 1).unwrap()[(BAR_TOP * WIDTH + layout.bar_left) as usize],
+            rasterize(&layout, 1, false).unwrap()[(BAR_TOP * WIDTH + layout.bar_left) as usize],
             0
         );
     }

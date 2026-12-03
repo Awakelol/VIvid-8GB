@@ -174,7 +174,7 @@ mod tests {
 #[ignore]
 fn reads_every_pool_of_the_title() {
     use std::io::Read;
-    let dir = std::env::var("KLBF_TTPF_DIR").expect("KLBF_TTPF_DIR");
+    let dir = victory_core::env::var("KLBF_TTPF_DIR").expect("KLBF_TTPF_DIR");
     let mut todo = vec![std::path::PathBuf::from(dir)];
     let (mut pools, mut textures, mut chunks) = (0, 0, 0);
     while let Some(p) = todo.pop() {

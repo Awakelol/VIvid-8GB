@@ -18,7 +18,7 @@ const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
 };
 
 pub fn init(default_level: &str) {
-    let filter = std::env::var("VICTORY_LOG")
+    let filter = crate::env::var("VICTORY_LOG")
         .or_else(|_| std::env::var("RUST_LOG"))
         .ok()
         .and_then(|v| EnvFilter::try_new(v).ok())
@@ -40,7 +40,7 @@ struct Lines(Option<std::sync::mpsc::Sender<Vec<u8>>>);
 
 impl Lines {
     fn new() -> Self {
-        if std::env::var_os("VICTORY_LOG_SYNC").is_some_and(|v| v == "1") {
+        if crate::env::var_os("VICTORY_LOG_SYNC").is_some_and(|v| v == "1") {
             return Self(None);
         }
         let (to, from) = std::sync::mpsc::channel::<Vec<u8>>();

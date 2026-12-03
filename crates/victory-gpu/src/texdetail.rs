@@ -31,7 +31,7 @@ fn on() -> bool {
 /// counts are shares, which a sample of frames keeps.
 fn every() -> u64 {
     static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *N.get_or_init(|| match std::env::var("VICTORY_TEXTURE_DETAIL") {
+    *N.get_or_init(|| match victory_core::env::var("VICTORY_TEXTURE_DETAIL") {
         Ok(v) => v.trim().parse().unwrap_or(0),
         Err(_) => 0,
     })

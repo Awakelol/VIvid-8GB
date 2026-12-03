@@ -1000,7 +1000,7 @@ mod tests {
     /// In a child process of the crash test, stops for good at the step
     /// `VICTORY_SAVE_STOP` names and says so.
     pub(super) fn crash_point() {
-        let Ok(stop) = std::env::var("VICTORY_SAVE_STOP") else {
+        let Ok(stop) = victory_core::env::var("VICTORY_SAVE_STOP") else {
             return;
         };
         if stop.parse() == Ok(STEPS.fetch_add(1, Ordering::SeqCst) + 1) {
@@ -1052,7 +1052,7 @@ mod tests {
     /// Run by the crash test in a child process; does nothing otherwise.
     #[test]
     fn crash_child() {
-        let (Ok(root), Ok(op)) = (std::env::var("VICTORY_SAVE_CHILD"), std::env::var("VICTORY_SAVE_OP")) else {
+        let (Ok(root), Ok(op)) = (victory_core::env::var("VICTORY_SAVE_CHILD"), victory_core::env::var("VICTORY_SAVE_OP")) else {
             return;
         };
         let root = PathBuf::from(root);

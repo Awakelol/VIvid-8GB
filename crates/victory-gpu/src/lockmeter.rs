@@ -47,13 +47,13 @@ use std::sync::{Mutex, OnceLock};
 /// `VICTORY_LOCK_METER=1`.
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_LOCK_METER").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_LOCK_METER").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Frames a closed window still counts as announcing (`VICTORY_LOCK_METER_FRAMES`, 0-16, default 2).
 fn frames_kept() -> u64 {
     static N: OnceLock<u64> = OnceLock::new();
-    *N.get_or_init(|| std::env::var("VICTORY_LOCK_METER_FRAMES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2).min(16))
+    *N.get_or_init(|| victory_core::env::var("VICTORY_LOCK_METER_FRAMES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2).min(16))
 }
 
 /// The exceptions, as caller ranges (preferred addresses).
@@ -963,7 +963,7 @@ static RELEASED: AtomicU64 = AtomicU64::new(0);
 
 fn probes_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| on() && std::env::var("VICTORY_LOCK_PROBE").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| on() && victory_core::env::var("VICTORY_LOCK_PROBE").map_or(true, |v| v.trim() != "0"))
 }
 
 /// The CONTEXT at the 16-byte alignment the unwind functions need.

@@ -15,7 +15,7 @@ use super::{HostList, Step};
 /// `VICTORY_PREPARE_SHAPE=1`.
 pub(super) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PREPARE_SHAPE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PREPARE_SHAPE").is_some_and(|v| v == "1"))
 }
 
 /// Submissions, steps, pieces, chains, steps of each piece's largest chain

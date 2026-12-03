@@ -30,7 +30,7 @@ use super::host::{HostHeap, Kept};
 /// `VICTORY_FILL_ASIDE`: 0 off, 1 on, 2 verify.
 pub(crate) fn mode() -> u8 {
     static ON: OnceLock<u8> = OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("VICTORY_FILL_ASIDE").as_deref().map(str::trim) {
+    *ON.get_or_init(|| match victory_core::env::var("VICTORY_FILL_ASIDE").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("2" | "verify") => 2,
         _ => 0,
@@ -48,7 +48,12 @@ pub(crate) type KeptCell = Arc<OnceLock<Option<Kept>>>;
 pub(crate) enum Job {
     /// Make `view` in a recording thread's list views at `at` (its raw twin at
     /// `twin`); what it holds goes to `kept`.
-    Make { view: View, at: usize, twin: usize, kept: KeptCell },
+    Make {
+        view: View,
+        at: usize,
+        twin: Option<usize>,
+        kept: KeptCell,
+    },
     /// Copy that view (`from`, its twin `from_twin`) into slot `index` of
     /// `heap`, with its stride word; the twin when the view has one and the
     /// heap keeps twins.
@@ -132,7 +137,7 @@ pub(crate) static COUNTS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 fn threads() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| std::env::var("VICTORY_FILL_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6usize).clamp(1, 16))
+    *N.get_or_init(|| victory_core::env::var("VICTORY_FILL_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6usize).clamp(1, 16))
 }
 
 type Queue = (Mutex<VecDeque<(Arc<Fills>, Vec<Job>)>>, Condvar);
@@ -179,7 +184,7 @@ fn run(fills: &Fills, job: Job) {
     let handle = |ptr: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr };
     match job {
         Job::Make { view, at, twin, kept } => {
-            let made = super::host::make_twinned_pub(&view, handle(at), Some(handle(twin)));
+            let made = super::host::make_twinned_pub(&view, handle(at), twin.map(handle));
             if made.is_none() {
                 COUNTS[7].fetch_add(1, Ordering::Relaxed);
                 null_made(2, &view);

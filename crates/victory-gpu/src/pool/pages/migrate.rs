@@ -61,7 +61,7 @@ enum Mode {
 fn mode() -> Mode {
     static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = match std::env::var("VICTORY_PAGE_MIGRATE").as_deref().map(str::trim) {
+        let mode = match victory_core::env::var("VICTORY_PAGE_MIGRATE").as_deref().map(str::trim) {
             Ok("1") => Mode::On,
             Ok("verify") => Mode::Verify,
             _ => Mode::Off,

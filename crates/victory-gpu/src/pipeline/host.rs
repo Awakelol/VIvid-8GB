@@ -521,7 +521,7 @@ const QUADS: i32 = 32;
 /// PR #493). `VICTORY_ROOT_SRV_DIRECT=1` goes back to root descriptors.
 pub(crate) fn bounded_root_srvs() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_ROOT_SRV_DIRECT").is_none())
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_ROOT_SRV_DIRECT").is_none())
 }
 
 /// One stage of a host pipeline and where its bindings go.
@@ -1287,7 +1287,7 @@ mod tests {
 
     /// The PC `dxc.exe` (`VICTORY_PC_DXC`, else the newest Windows SDK's).
     fn dxc() -> Option<PathBuf> {
-        let dxc = match std::env::var_os("VICTORY_PC_DXC") {
+        let dxc = match victory_core::env::var_os("VICTORY_PC_DXC") {
             Some(p) => PathBuf::from(p),
             None => victory_shader::emit::validator::Validator::default_path()?
                 .with_file_name("dxc.exe"),

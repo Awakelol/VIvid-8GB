@@ -55,7 +55,10 @@ const ID: &str = "BM-v1";
 /// `long` 30, `marathon` 60. Same place, same rules; the longer ones say whether a build holds.
 fn length() -> (&'static str, u64) {
     static L: LazyLock<(&'static str, u64)> = LazyLock::new(|| {
-        match std::env::var("KLBF_BENCH_LENGTH").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        match victory_core::env::var("KLBF_BENCH_LENGTH")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref()
+        {
             Ok("medium") => ("Medium", 15),
             Ok("long") => ("Long", 30),
             Ok("marathon") => ("Marathon", 60),
@@ -86,7 +89,7 @@ fn target() -> String {
 /// Whether `KLBF_BENCH=bm-v1` is set.
 pub fn active() -> bool {
     static ON: LazyLock<bool> =
-        LazyLock::new(|| std::env::var("KLBF_BENCH").is_ok_and(|v| v.trim().eq_ignore_ascii_case("bm-v1")));
+        LazyLock::new(|| victory_core::env::var("KLBF_BENCH").is_ok_and(|v| v.trim().eq_ignore_ascii_case("bm-v1")));
     *ON
 }
 
@@ -415,8 +418,12 @@ fn profile_name() -> &'static str {
 /// `resolution::asked_render_scale`, 0.5 to 1.0), else 2/3, Series S's too.
 fn title_scale() -> f32 {
     static S: LazyLock<f32> = LazyLock::new(|| {
-        let asked = std::env::var("KLBF_X_RENDER_SCALE").or_else(|_| std::env::var("VICTORY_RENDER_SCALE")).ok();
-        let asked = asked.and_then(|v| v.trim().parse::<f32>().ok()).filter(|s| (0.5..=1.0).contains(s));
+        let asked =
+            victory_core::env::var_with_fallback("KLBF_X_RENDER_SCALE", "VICTORY_RENDER_SCALE")
+                .ok();
+        let asked = asked
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|s| (0.5..=1.0).contains(s));
         asked.filter(|_| profile() == "X").unwrap_or(2.0 / 3.0)
     });
     *S
@@ -438,7 +445,7 @@ pub fn note_provider(name: &str) {
     let mut p = PROVIDER.lock().unwrap_or_else(|e| e.into_inner());
     if *p != version {
         tracing::info!("upscaler: AMD FSR {version} (provider {name:?})");
-        if let Some(dir) = std::env::var_os("VICTORY_CACHE_DIR") {
+        if let Some(dir) = victory_core::env::var_os("VICTORY_CACHE_DIR") {
             let _ = std::fs::write(std::path::Path::new(&dir).join("klbf-upscaler.txt"), format!("AMD FSR {version}"));
         }
         *p = version;
@@ -457,7 +464,7 @@ fn fsr_version() -> &'static str {
     static V: LazyLock<String> = LazyLock::new(|| {
         use windows_sys::Win32::Foundation::FreeLibrary;
         use windows_sys::Win32::System::LibraryLoader::*;
-        let Some(path) = std::env::var_os("VICTORY_FSR_DLL").filter(|p| !p.is_empty()) else { return String::new() };
+        let Some(path) = victory_core::env::var_os("VICTORY_FSR_DLL").filter(|p| !p.is_empty()) else { return String::new() };
         let path: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str()).chain([0]).collect();
         // SAFETY: the file mapped as resources only; the bytes are read inside the resource's size.
         unsafe {
@@ -948,8 +955,11 @@ struct Launch {
 
 impl Launch {
     fn read() -> Launch {
-        let on = |k: &str| std::env::var(k).is_ok_and(|v| v.trim() == "1");
-        let mut exp: Vec<String> = std::env::vars().filter_map(|(k, v)| exp_switch(&k, &v)).collect();
+        let on = |k: &str| victory_core::env::var(k).is_ok_and(|v| v.trim() == "1");
+        let mut exp = experiment_switches(
+            std::env::vars_os().filter_map(|(key, _)| key.into_string().ok()),
+            |key| victory_core::env::var(key).ok(),
+        );
         // (low-end beta) The launcher's Experimental tab also sets this one, not a `KLBF_*` switch
         if on("VICTORY_PAGE_POOL") {
             exp.push("page-pool".into());
@@ -971,6 +981,53 @@ impl Launch {
         let w = |b: bool| if b { "on" } else { "off" };
         format!("memory hooks {} \u{b7} texture trim {}", w(self.hooks), w(self.tex_trim))
     }
+}
+
+fn experiment_switches(
+    keys: impl Iterator<Item = String>,
+    read: impl Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    // VIVID_* also covers VICTORY_* settings. Only settings with a known
+    // KLBF_* spelling belong on a BM-v1 card when supplied through VIVID_* alone.
+    const KNOWN: &[&str] = &[
+        "KLBF_8GB_SAFE",
+        "KLBF_AMBIENT_EST",
+        "KLBF_BUFFER_NO_WAIT",
+        "KLBF_DEFAULTS",
+        "KLBF_EMERGENCY_RECLAIM",
+        "KLBF_EYES_FIX",
+        "KLBF_FOLIAGE_FIX",
+        "KLBF_FPS_CAP",
+        "KLBF_HEAP_SKIP",
+        "KLBF_HEAP_SKIP_VERIFY",
+        "KLBF_LIST_LAZY",
+        "KLBF_NIGHT_LIGHTS",
+        "KLBF_PHONE_SILENT",
+        "KLBF_PIPELINE_NOBLOCK",
+        "KLBF_POOL_DISCARD_FRESH",
+        "KLBF_POOL_DISCARD_SOFT",
+        "KLBF_PORT_ALL",
+        "KLBF_PRIORITY",
+        "KLBF_RAW_VIEW_FIX",
+        "KLBF_REBAR_UPLOAD",
+        "KLBF_REFRESH_COALESCE",
+        "KLBF_RUMBLE",
+        "KLBF_SAMPLER_ORDER",
+        "KLBF_SHRINK_KEPT",
+        "KLBF_SKIP_WC_BACK",
+        "KLBF_SKIP_WC_MIN_KB",
+        "KLBF_TEX_BOOK",
+        "KLBF_TEX_CAP",
+        "KLBF_TEX_FIFO",
+        "KLBF_TEX_TRIM_BELOW_MB",
+        "KLBF_TITLE_WATCHDOG",
+        "KLBF_TREE_FIX",
+        "KLBF_VE_FFX_STATES_OLD",
+    ];
+    keys.filter(|key| key.starts_with("KLBF_") && !KNOWN.contains(&key.as_str()))
+        .filter_map(|key| exp_switch(&key, &read(&key)?))
+        .chain(KNOWN.iter().filter_map(|key| exp_switch(key, &read(key)?)))
+        .collect()
 }
 
 /// An experimental `KLBF_*` switch that is on, as the card names it ("night-lights", "fps-cap=30"); None for
@@ -998,7 +1055,12 @@ impl Settings {
         let [texture_max_dim, skipped, denied] = tree_settings();
         Settings {
             profile: profile(),
-            upscaler: if std::env::var_os("VICTORY_FSR_DLL").is_some_and(|v| !v.is_empty()) { "FSR" } else { "none" },
+            upscaler: if victory_core::env::var_os("VICTORY_FSR_DLL").is_some_and(|v| !v.is_empty())
+            {
+                "FSR"
+            } else {
+                "none"
+            },
             texture_max_dim,
             skipped,
             denied,
@@ -1131,7 +1193,7 @@ fn share_fps(set: &Settings, s: &Summary) -> String {
 
 /// `KLBF_BENCH_SAVE`: the save the launcher isolated for the run, by number only.
 fn bench_save() -> String {
-    save_number(&std::env::var("KLBF_BENCH_SAVE").unwrap_or_default())
+    save_number(&victory_core::env::var("KLBF_BENCH_SAVE").unwrap_or_default())
 }
 
 /// "#N" or "Autosave" from the launcher's label; anything after it (an in-game name, from an older
@@ -1145,12 +1207,12 @@ fn save_number(label: &str) -> String {
 /// `KLBF_BENCH_WHERE`: the player's note of where the run took place, one line of at most 40 characters
 /// ("|" dropped: it separates the share line's fields).
 fn bench_where() -> String {
-    place_note(&std::env::var("KLBF_BENCH_WHERE").unwrap_or_default())
+    place_note(&victory_core::env::var("KLBF_BENCH_WHERE").unwrap_or_default())
 }
 
 /// `KLBF_BENCH_SAVE_ID`: 8 hex digits, else nothing.
 fn bench_save_id() -> String {
-    save_id_of(&std::env::var("KLBF_BENCH_SAVE_ID").unwrap_or_default())
+    save_id_of(&victory_core::env::var("KLBF_BENCH_SAVE_ID").unwrap_or_default())
 }
 
 fn save_id_of(raw: &str) -> String {
@@ -1164,7 +1226,12 @@ fn place_note(raw: &str) -> String {
 }
 
 fn player() -> String {
-    let p: String = std::env::var("KLBF_BENCH_PLAYER").unwrap_or_default().chars().filter(|c| !c.is_control()).take(32).collect();
+    let p: String = victory_core::env::var("KLBF_BENCH_PLAYER")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(32)
+        .collect();
     let p = p.trim();
     if p.is_empty() { "anonymous".into() } else { p.into() }
 }
@@ -1289,7 +1356,7 @@ fn local_time() -> windows_sys::Win32::Foundation::SYSTEMTIME {
 }
 
 fn results_dir() -> Option<PathBuf> {
-    std::env::var_os("KLBF_BENCH_DIR")
+    victory_core::env::var_os("KLBF_BENCH_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok()?.parent().map(|p| p.join("bench-results")))
@@ -2611,7 +2678,7 @@ fn watermark_stats(caption: &str) -> String {
 
 /// Where screenshots go: `KLBF_SHOTS_DIR` (the launcher's choice), else the Pictures folder's "KLBF Lab".
 fn shots_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("KLBF_SHOTS_DIR").filter(|d| !d.is_empty()) {
+    if let Some(d) = victory_core::env::var_os("KLBF_SHOTS_DIR").filter(|d| !d.is_empty()) {
         return Some(d.into());
     }
     use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -2956,7 +3023,7 @@ mod tests {
         card.save = "#1".into();
         card.place = "city driving".into();
         card.save_id = "1a2b3c4d".into();
-        let out = std::env::var("KLBF_CARD_PREVIEW")
+        let out = victory_core::env::var("KLBF_CARD_PREVIEW")
             .unwrap_or_else(|_| std::env::temp_dir().join("klbf-bench-card-sample.png").to_string_lossy().into_owned());
         std::fs::write(&out, render_png(&card)).unwrap();
         // And with long names, next to it.
@@ -2985,7 +3052,7 @@ mod tests {
         let J::O(m) = &mut doc else { unreachable!() };
         m.insert("serial", J::S(id));
         m.insert("share", J::S(share));
-        if let Ok(out) = std::env::var("KLBF_FIXTURE_WRITE") {
+        if let Ok(out) = victory_core::env::var("KLBF_FIXTURE_WRITE") {
             std::fs::write(out, doc.canonical()).unwrap();
         }
         assert_eq!(doc.canonical(), include_str!("../tests/fixtures/KLBF-Bench-BM-v1-d46a5583.json"));
@@ -3075,6 +3142,25 @@ mod tests {
             assert_eq!(exp_switch(shown, "1"), None, "{shown} is shown elsewhere");
         }
         assert_eq!(exp_switch("VICTORY_GPU_ONLY", "1"), None);
+    }
+
+    #[test]
+    fn benchmark_lists_known_experiments_with_or_without_legacy_keys() {
+        let keys = [
+            "VIVID_FPS_CAP",
+            "KLBF_PORT_ALL",
+            "VIVID_PORT_ALL",
+            "KLBF_MANUAL",
+        ];
+        let switches = experiment_switches(keys.into_iter().map(String::from), |key| {
+            match key {
+                "KLBF_FPS_CAP" => Some("30"),
+                "KLBF_PORT_ALL" | "KLBF_MANUAL" => Some("1"),
+                _ => None,
+            }
+            .map(String::from)
+        });
+        assert_eq!(switches, ["manual", "fps-cap=30", "port-all"]);
     }
 
     #[test]

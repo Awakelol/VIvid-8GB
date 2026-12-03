@@ -75,6 +75,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+## Fonts
+
+The stats panel uses VT323 under the SIL Open Font License 1.1. The release archives include the font and its license. [VT323 license](assets/fonts/OFL.txt)
+
 ## License
 
 VIvid-RDNA is free software under the GNU GPL v3 (see LICENSE). It contains modified GPL-3.0 code.

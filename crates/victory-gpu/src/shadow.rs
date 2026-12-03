@@ -172,7 +172,7 @@ struct Card {
 /// range holds its piece (before: never).
 pub(crate) fn cards() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_BUFFERS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_CARD_BUFFERS").is_none_or(|v| v != "0"))
 }
 
 /// Default `(min_mb, max_mb)` for [`card_limits`] chosen from the adapter's
@@ -226,7 +226,7 @@ fn resolve_card_limits(
 fn card_limits() -> (u64, u64) {
     static LIMITS: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
     *LIMITS.get_or_init(|| {
-        let env_mb = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let env_mb = |name: &str| victory_core::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok());
         let vram_budget = crate::host::host().and_then(|h| h.video_memory()).map(|[budget, ..]| budget);
         let (mut min_bytes, max_bytes) = resolve_card_limits(
             vram_budget,
@@ -238,7 +238,9 @@ fn card_limits() -> (u64, u64) {
         // buffer. Copies under 1 MiB are nearly all there are and few bytes;
         // in the PC's memory every load, store and atomic a shader does on
         // them crosses the bus.
-        if let Some(kib) = std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok())
+        if let Some(kib) = victory_core::env::var("VICTORY_CARD_BUFFERS_MIN_KB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
             && kib > 0
         {
             min_bytes = kib << 10;
@@ -291,7 +293,7 @@ static CARD_BYTES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// and the room of a copy turned down is given up ([`CARD_REFUSED`]).
 fn card_room_kept_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_ROOM_FOR_BUFFERS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_CARD_ROOM_FOR_BUFFERS").is_none_or(|v| v != "0"))
 }
 
 /// Title buffers big enough for a copy in the card's memory that were
@@ -333,7 +335,7 @@ static CARDED: Mutex<Vec<std::sync::Weak<Shadow>>> = Mutex::new(Vec::new());
 /// same jobs run.
 fn card_lists() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_LISTS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_CARD_LISTS").is_some_and(|v| v == "1"))
 }
 
 /// (`VICTORY_CARD_LISTS`) The copies touched since [`card_dirty`] last took them.
@@ -417,14 +419,14 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
 /// sides), and so are the bytes put in beside shaders' writes.
 fn card_all() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_ALL").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_CARD_ALL").is_some_and(|v| v == "1"))
 }
 
 /// Let title buffer copies take their own share even when the card is full.
 fn card_buffers_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        buffers_first_for(std::env::var("VICTORY_CARD_BUFFERS_FIRST").ok().as_deref())
+        buffers_first_for(victory_core::env::var("VICTORY_CARD_BUFFERS_FIRST").ok().as_deref())
     })
 }
 
@@ -536,7 +538,11 @@ fn card_room_for(size: u64) -> Option<ID3D12Resource> {
 fn window_card_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MOST.get_or_init(|| {
-        std::env::var("VICTORY_CARD_WINDOWS_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 20
+        victory_core::env::var("VICTORY_CARD_WINDOWS_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+            << 20
     })
 }
 
@@ -574,7 +580,11 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
 fn window_mapped_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MOST.get_or_init(|| {
-        std::env::var("VICTORY_WINDOWS_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 20
+        victory_core::env::var("VICTORY_WINDOWS_BAR_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+            << 20
     })
 }
 
@@ -612,7 +622,7 @@ fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
 /// title's CPU writes, which it does not while they read it).
 fn windows_own() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOWS_OWN").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WINDOWS_OWN").is_some_and(|v| v == "1"))
 }
 
 /// [`window_card_for`] in the card's own memory.
@@ -782,7 +792,7 @@ fn card_dirty_listed(sent_as: u64) -> Vec<(Arc<Shadow>, Vec<(usize, usize)>)> {
 pub(crate) fn stale_pages(most: usize, say: &mut dyn FnMut(&Shadow, usize, usize, (usize, u32, u32))) -> usize {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut all: Vec<Arc<Shadow>> = buffers_read().values().filter_map(|e| e.shadow.clone()).collect();
-    all.extend(LOOSE.write().unwrap_or_else(|e| e.into_inner()).values().cloned());
+    all.extend(LOOSE.write().values().cloned());
     all.retain(|s| s.place.is_none() && s.watched.load(Ordering::Relaxed) == 1);
     all.sort_by_key(|s| s.id);
     let next = NEXT.load(Ordering::Relaxed);
@@ -1079,7 +1089,7 @@ pub(crate) fn relay() -> bool {
     // With kept snapshots too ([`keeps`]): the pieces a flight's look finds
     // differing are not current any more ([`Shadow::found_changed`]).
     *ON.get_or_init(|| {
-        std::env::var("VICTORY_RELAY")
+        victory_core::env::var("VICTORY_RELAY")
             .map_or(!cfg!(test) && !crate::host::rdna2_safe_defaults(), |v| {
                 v == "1" || v == "2"
             })
@@ -1448,7 +1458,7 @@ fn pooled(n: usize) -> Vec<u8> {
 /// [`Shadow::writing`]), and the page faults of filling it.
 fn snapshots_kept() -> usize {
     static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *MOST.get_or_init(|| std::env::var("VICTORY_SNAPSHOT_POOL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1024))
+    *MOST.get_or_init(|| victory_core::env::var("VICTORY_SNAPSHOT_POOL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1024))
 }
 
 /// Returns a snapshot buffer to the pool: at most [`snapshots_kept`] kept,
@@ -1614,7 +1624,7 @@ unsafe fn copy_wide(src: *const u8, dst: *mut u8, len: usize) {
 pub(crate) fn wide_back() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // On by default; `VICTORY_WIDE_BACK=0` turns it off.
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_BACK").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WIDE_BACK").is_none_or(|v| v != "0"))
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -1633,7 +1643,7 @@ struct Workers {
 /// more, 95 times a frame.
 fn spin(there: impl Fn() -> bool) {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let most = *MOST.get_or_init(|| std::env::var("VICTORY_WIDE_SPIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    let most = *MOST.get_or_init(|| victory_core::env::var("VICTORY_WIDE_SPIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
     if most == 0 {
         return;
     }
@@ -1654,7 +1664,7 @@ fn wide_threads() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
         let own = std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6);
-        match std::env::var("VICTORY_WIDE_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        match victory_core::env::var("VICTORY_WIDE_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
             Some(n) => {
                 let n = n.clamp(2, 14);
                 tracing::info!(threads = n, default = own, "host copies refreshed on {n} threads beside the submitting one (VICTORY_WIDE_THREADS)");
@@ -2330,7 +2340,7 @@ fn send_changed() -> bool {
         if crate::copystat::mode() != 0 {
             return false;
         }
-        std::env::var_os("VICTORY_SEND_CHANGED").is_some_and(|v| v != "0")
+        victory_core::env::var_os("VICTORY_SEND_CHANGED").is_some_and(|v| v != "0")
     })
 }
 
@@ -2350,7 +2360,7 @@ pub(crate) fn send_stats() -> [u64; 4] {
 /// stretch from the first changed byte to the last, as before).
 pub(crate) fn exact_back() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_EXACT_BACK").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_EXACT_BACK").is_none_or(|v| v != "0"))
 }
 
 /// Since the last frame-rate line: pieces put back by [`put_changed`], the
@@ -2441,7 +2451,7 @@ unsafe fn word_runs_avx2(title: &[u8], held: &[u8]) -> Vec<(usize, usize)> {
 /// "pages fused" count in [`MERGED_FUSED`].
 fn under_fused() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_UNDER_FUSED").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_UNDER_FUSED").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Pages compared and put in in one pass ([`under_fused`]) since the start.
@@ -2921,7 +2931,7 @@ impl Drop for Shadow {
 /// wrote there since.
 fn keeps() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_KEEP_SNAPSHOTS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_KEEP_SNAPSHOTS").is_some_and(|v| v == "1"))
 }
 
 /// (`VICTORY_KEEP_SNAPSHOTS`) Since the start: bytes of kept pieces not taken
@@ -3064,7 +3074,11 @@ static KEPT_BYTES: AtomicU64 = AtomicU64::new(0);
 fn kept_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MOST.get_or_init(|| {
-        std::env::var("VICTORY_KEEP_SNAPSHOTS_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(256) << 20
+        victory_core::env::var("VICTORY_KEEP_SNAPSHOTS_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(256)
+            << 20
     })
 }
 
@@ -3386,7 +3400,7 @@ static LET_GO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// For the housekeeping line: windows alive (each once) and
 /// their bytes.
 pub(crate) fn windows_alive() -> [u64; 2] {
-    let loose = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+    let loose = LOOSE.read();
     let mut seen = std::collections::HashSet::new();
     let bytes: u64 = loose.values().filter(|s| seen.insert(Arc::as_ptr(s) as usize)).map(|s| s.len).sum();
     [seen.len() as u64, bytes]
@@ -3404,7 +3418,7 @@ pub(crate) fn windows_let_go() -> [u64; 2] {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn windows() -> [u64; 3] {
     let asked: u64 = {
-        let loose = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+        let loose = LOOSE.write();
         loose
             .values()
             .map(|s| {
@@ -3428,7 +3442,7 @@ pub(crate) fn windows() -> [u64; 3] {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn window_use() -> [u64; 8] {
     let mut out = [0u64; 8];
-    let loose = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+    let loose = LOOSE.write();
     for s in loose.values() {
         let copied = s.copied.lock().unwrap_or_else(|e| e.into_inner());
         let pages = copied.iter().filter(|&&at| at != 0).count() as u64;
@@ -3472,7 +3486,7 @@ pub(crate) fn let_go_idle() {
     let gone: Vec<Arc<Shadow>> = {
         // Held from the look to the removal: `loose` hands a copy out
         // under the same lock, so none is handed out in between.
-        let mut map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+        let mut map = LOOSE.write();
         if map.is_empty() {
             return;
         }
@@ -3522,7 +3536,7 @@ pub(crate) fn let_go_idle() {
 /// windows over 1,982 MB of title memory.
 pub(crate) fn window_covered() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_COVERED").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WINDOW_COVERED").is_some_and(|v| v == "1"))
 }
 
 /// Windows let go as covered since the start ([`window_covered`]).
@@ -3567,7 +3581,7 @@ fn covered_windows(windows: impl Iterator<Item = (u64, u64)>) -> std::collection
 /// whether or not anything is mapped under them.
 pub(crate) fn window_unmap() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_UNMAP").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WINDOW_UNMAP").is_some_and(|v| v == "1"))
 }
 
 /// Title memory unmapped since the last sweep, kept as
@@ -3621,7 +3635,7 @@ fn let_go_unmapped() {
         return;
     }
     let mut keys: Vec<(u64, u64)> = {
-        let map = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+        let map = LOOSE.read();
         let all: Vec<(u64, u64)> = map.iter().filter(|(_, s)| s.place.is_none()).map(|(key, _)| *key).collect();
         let longest = all.iter().map(|k| k.1).max().unwrap_or(0);
         let mut keys = windows_under(&all, &ranges, longest);
@@ -3644,7 +3658,7 @@ fn let_go_unmapped() {
             }
             Some(false) => {}
         }
-        let mut map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+        let mut map = LOOSE.write();
         match map.get(&key).map(free) {
             Some(true) => gone.extend(map.remove(&key)),
             Some(false) => again.push(key),
@@ -3681,7 +3695,7 @@ fn let_go_unmapped() {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn memory() -> [u64; 6] {
     let (windows, window_bytes) = {
-        let loose = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+        let loose = LOOSE.write();
         // Each copy once: a window may stand under several keys.
         let mut seen = std::collections::HashSet::new();
         let bytes: u64 = loose
@@ -4940,7 +4954,7 @@ impl Shadow {
     /// title's that arrived between the refresh and the look.
     fn refresh_check(&self, from: usize, to: usize) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_CHECK").is_some_and(|v| v == "1")) {
+        if !*ON.get_or_init(|| victory_core::env::var_os("VICTORY_REFRESH_CHECK").is_some_and(|v| v == "1")) {
             return;
         }
         const SAMPLE: usize = 256;
@@ -5599,7 +5613,7 @@ impl Shadow {
     pub(crate) fn card_hash_size(&self) -> u64 {
         static OWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let size = self.card.as_ref().map_or(self.len, |c| c.size);
-        if *OWN.get_or_init(|| std::env::var_os("VICTORY_CARD_HASH_LEN").is_none_or(|v| v != "0")) {
+        if *OWN.get_or_init(|| victory_core::env::var_os("VICTORY_CARD_HASH_LEN").is_none_or(|v| v != "0")) {
             self.len.next_multiple_of(16).min(size)
         } else {
             size
@@ -5815,7 +5829,7 @@ impl Shadow {
 /// [`Shadow::card_merge_scratch`].
 pub(crate) fn merge_scratch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_MERGE_SCRATCH").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_MERGE_SCRATCH").is_some_and(|v| v == "1"))
 }
 
 /// Since the start, with [`merge_scratch`]: stretches wholly left out (no
@@ -6242,10 +6256,11 @@ struct Entry {
 ///
 /// Read by every view a draw names, on all recording threads at once, and
 /// written when a buffer comes, goes or gets its copy: readers share it.
-static BUFFERS: std::sync::RwLock<BTreeMap<(u64, usize), Entry>> = std::sync::RwLock::new(BTreeMap::new());
+static BUFFERS: crate::striped::StripedRwLock<BTreeMap<(u64, usize), Entry>> =
+    crate::striped::StripedRwLock::new(BTreeMap::new());
 
-fn buffers() -> std::sync::RwLockWriteGuard<'static, BTreeMap<(u64, usize), Entry>> {
-    let map = BUFFERS.write().unwrap_or_else(|e| e.into_inner());
+fn buffers() -> crate::striped::WriteGuard<'static, BTreeMap<(u64, usize), Entry>> {
+    let map = BUFFERS.write();
     // What threads remember of it ([`FOUND`]) is of before.
     BUFFERS_CHANGED.fetch_add(1, Ordering::SeqCst);
     map
@@ -6304,8 +6319,8 @@ fn remember(address: u64, len: u64, changed: u64, shadow: &Arc<Shadow>) {
     });
 }
 
-fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), Entry>> {
-    BUFFERS.read().unwrap_or_else(|e| e.into_inner())
+fn buffers_read() -> crate::striped::ReadGuard<'static, BTreeMap<(u64, usize), Entry>> {
+    BUFFERS.read()
 }
 
 /// A title buffer exists at `start` (`len` bytes).
@@ -6343,7 +6358,7 @@ pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
     let end = at.saturating_add(len);
     let mut gone: Vec<Arc<Shadow>> = Vec::new();
     {
-        let mut map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+        let mut map = LOOSE.write();
         let keys: Vec<(u64, u64)> = map
             .range((at.saturating_sub(WINDOW), 0)..(end, 0))
             .filter(|(key, shadow)| shadow.place.is_some() && key.0 + key.1 > at)
@@ -6372,7 +6387,7 @@ pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
 /// bytes, true).
 pub(crate) fn spans() -> Vec<(u64, u64, bool)> {
     let mut spans: Vec<(u64, u64, bool)> = buffers_read().iter().map(|(key, entry)| (key.0, entry.end - key.0, false)).collect();
-    let loose = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+    let loose = LOOSE.write();
     spans.extend(loose.keys().map(|&(start, len)| (start, len, true)));
     spans
 }
@@ -6412,7 +6427,7 @@ pub(crate) fn find_any(address: u64, len: u64) -> Option<Arc<Shadow>> {
 /// (coder K, `VICTORY_PAGE_KINDS` touch sampling) Whether a copy of a title buffer, or a window, covers `at`.
 pub(crate) fn copy_over(at: u64) -> bool {
     peek(at, 1).is_some() || {
-        let loose = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+        let loose = LOOSE.read();
         loose.range(..=(at, u64::MAX)).rev().take(64).any(|(&(s, l), _)| s <= at && s + l > at)
     }
 }
@@ -6551,7 +6566,9 @@ const WINDOW: u64 = 4 << 20;
 fn window() -> u64 {
     static GRID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *GRID.get_or_init(|| {
-        let kb = std::env::var("VICTORY_WINDOW_KB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let kb = victory_core::env::var("VICTORY_WINDOW_KB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok());
         grid(kb)
     })
 }
@@ -6590,7 +6607,7 @@ fn window_of(address: u64, end: u64, grid: u64) -> (u64, u64) {
 /// tail is that.
 fn tails() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_TAILS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WINDOW_TAILS").is_some_and(|v| v == "1"))
 }
 
 /// Tails begin on multiples of this. A longer tail is a new host buffer,
@@ -6630,7 +6647,7 @@ fn fine() -> bool {
 /// which is copied once for each.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn window_cover() -> u64 {
-    let loose = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+    let loose = LOOSE.write();
     cover(loose.keys().copied())
 }
 
@@ -6695,7 +6712,9 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     static USED: AtomicU64 = AtomicU64::new(0);
     let most = *MOST.get_or_init(|| {
-        let mb = std::env::var("VICTORY_MEMORY_CARD_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let mb = victory_core::env::var("VICTORY_MEMORY_CARD_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok());
         mb.unwrap_or(4096) << 20
     });
     let room = host.video_memory().is_none_or(|[budget, used, ..]| used + len < budget / 100 * 97);
@@ -6737,7 +6756,8 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
 pub(crate) static WINDOWS_MADE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Copies of title memory outside buffers, by (start, length).
-static LOOSE: std::sync::RwLock<BTreeMap<(u64, u64), Arc<Shadow>>> = std::sync::RwLock::new(BTreeMap::new());
+static LOOSE: crate::striped::StripedRwLock<BTreeMap<(u64, u64), Arc<Shadow>>> =
+    crate::striped::StripedRwLock::new(BTreeMap::new());
 
 /// (Vice-Tay #238, Vladimir 1f69d67c) `VICTORY_ALLOC_OUTSIDE=1` (default off): a window ([`loose`])
 /// or a view's own copy ([`exact`]) missing from its table is made (buffer creation, mapping, a
@@ -6747,7 +6767,7 @@ static LOOSE: std::sync::RwLock<BTreeMap<(u64, u64), Arc<Shadow>>> = std::sync::
 /// Not with copies in place (`crate::inplace::level() >= 1`): those keep the one transaction.
 fn alloc_outside() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_ALLOC_OUTSIDE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_ALLOC_OUTSIDE").is_some_and(|v| v == "1"))
 }
 
 /// Since the last frame line: the windows' table taken to write (times, ns waited, ns held), the
@@ -6864,7 +6884,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
     };
     // The window is there already (nearly always): readers share the lock.
     if !(unsized_ask && tails()) && !(any && fine() && !unsized_ask) {
-        let map = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+        let map = LOOSE.read();
         if let Some(shadow) = map.get(&named) {
             note(shadow);
             return Some(shadow.clone());
@@ -6889,7 +6909,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
     // writers' lock taken only to make one (before, every such ask took it:
     // recording threads waited on each other).
     if fine() {
-        let map = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+        let map = LOOSE.read();
         if let Some(shadow) = map.get(&pick(&map)) {
             note(shadow);
             return Some(shadow.clone());
@@ -6900,7 +6920,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
     if alloc_outside() && crate::inplace::level() == 0 {
         loop {
             let key = {
-                let map = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+                let map = LOOSE.read();
                 let key = pick(&map);
                 if let Some(shadow) = map.get(&key) {
                     note(shadow);
@@ -6911,7 +6931,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
             let ticket = pending_ticket(&LOOSE_BUILDING, key);
             let _only = ticket.lock().unwrap_or_else(|e| e.into_inner());
             {
-                let map = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+                let map = LOOSE.read();
                 let chosen = pick(&map);
                 if let Some(shadow) = map.get(&chosen) {
                     note(shadow);
@@ -6925,7 +6945,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
             let candidate = loose_window(key.0, key.1)?;
             ALLOC_METER[4].fetch_add(made.elapsed().as_nanos() as u64, Ordering::Relaxed);
             let waited = std::time::Instant::now();
-            let mut map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+            let mut map = LOOSE.write();
             ALLOC_METER[0].fetch_add(1, Ordering::Relaxed);
             ALLOC_METER[1].fetch_add(waited.elapsed().as_nanos() as u64, Ordering::Relaxed);
             let chosen = pick(&map);
@@ -6951,7 +6971,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         }
     }
     let waited = std::time::Instant::now();
-    let mut map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+    let mut map = LOOSE.write();
     ALLOC_METER[0].fetch_add(1, Ordering::Relaxed);
     ALLOC_METER[1].fetch_add(waited.elapsed().as_nanos() as u64, Ordering::Relaxed);
     let _held = Held(std::time::Instant::now(), 2);
@@ -7407,13 +7427,7 @@ pub(crate) fn near(va: u64) -> String {
         .values()
         .filter_map(|e| e.shadow.as_deref().map(|s| (s.gpu, s.start, s.len)))
         .collect();
-    all.extend(
-        LOOSE
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .map(|s| (s.gpu, s.start, s.len)),
-    );
+    all.extend(LOOSE.read().values().map(|s| (s.gpu, s.start, s.len)));
     let below = all.iter().filter(|c| c.0 <= va).max();
     let above = all.iter().filter(|c| c.0 > va).min();
     let mut text = match below {

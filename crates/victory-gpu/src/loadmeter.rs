@@ -37,7 +37,7 @@ pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = cfg!(feature = "diagnostics")
-            && std::env::var("VICTORY_LOAD_READ_METER").is_ok_and(|v| v.trim() == "1");
+            && victory_core::env::var("VICTORY_LOAD_READ_METER").is_ok_and(|v| v.trim() == "1");
         if on {
             crate::watch::install();
             tracing::info!(

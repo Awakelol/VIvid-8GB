@@ -32,7 +32,7 @@ static DIR: OnceLock<PathBuf> = OnceLock::new();
 pub(crate) fn on(slot: usize) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     slot == 0x218
-        && *ON.get_or_init(|| matches!(std::env::var("VICTORY_PRECOMPILED").as_deref().map(str::trim), Ok("1" | "compute")))
+        && *ON.get_or_init(|| matches!(victory_core::env::var("VICTORY_PRECOMPILED").as_deref().map(str::trim), Ok("1" | "compute")))
 }
 
 /// Whether [`record`] writes the index (the `victory shaders` pass, [`record_on`]).

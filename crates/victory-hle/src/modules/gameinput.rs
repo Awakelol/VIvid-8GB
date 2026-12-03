@@ -176,7 +176,7 @@ fn merged(a: PadState, b: PadState) -> PadState {
 /// until the pad was off again. It also keeps a pad the host lists twice (its
 /// own slot and a remapper's) from being two players.
 fn one_pad() -> bool {
-    std::env::var_os("VICTORY_ONE_PAD").is_none_or(|v| v != "0")
+    victory_core::env::var_os("VICTORY_ONE_PAD").is_none_or(|v| v != "0")
 }
 
 // ponytail: the console's SetRumbleState holds until changed; here an ask the
@@ -453,7 +453,7 @@ static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// four, whether or not the window has focus, so an unattended launch gets
 /// through the title's "press A" screens. 0 (the default) is off.
 static AUTO_A: LazyLock<u64> = LazyLock::new(|| {
-    let seconds = std::env::var("VICTORY_AUTO_A")
+    let seconds = victory_core::env::var("VICTORY_AUTO_A")
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(0);
@@ -800,9 +800,9 @@ impl Script {
 /// `VICTORY_AUTO_INPUT`, `VICTORY_AUTO_INPUT_START_S` (default 0),
 /// `VICTORY_AUTO_INPUT_GAP_MS` (default 400), parsed once.
 static AUTO_INPUT: LazyLock<Option<Mutex<Script>>> = LazyLock::new(|| {
-    let script = std::env::var("VICTORY_AUTO_INPUT").ok()?;
+    let script = victory_core::env::var("VICTORY_AUTO_INPUT").ok()?;
     let number = |name: &str, default: f64| {
-        std::env::var(name)
+        victory_core::env::var(name)
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v >= 0.0)
@@ -886,7 +886,7 @@ impl Hub {
     /// A hub over the host's input, polled from now on.
     fn start(source: Box<dyn Source>) -> &'static Hub {
         let hub = Hub::new(source, one_pad());
-        lock(&hub.motors).off = std::env::var_os("KLBF_RUMBLE").is_some_and(|v| v == "0");
+        lock(&hub.motors).off = victory_core::env::var_os("KLBF_RUMBLE").is_some_and(|v| v == "0");
         let _ = STARTED.set(hub);
         hub.poll();
         std::thread::spawn(move || {
@@ -1792,7 +1792,7 @@ mod host {
     /// `Left`, `Right` (the stand-in pad's table maps them to buttons).
     fn scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, Duration, u8)>)> = LazyLock::new(|| {
-            let list = std::env::var("VICTORY_KEYS").unwrap_or_default();
+            let list = victory_core::env::var("VICTORY_KEYS").unwrap_or_default();
             let keys = list.split(',').filter_map(|entry| {
                 let (at, key) = entry.split_once(':')?;
                 let vk = match key.trim() {

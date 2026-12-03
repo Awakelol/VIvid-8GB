@@ -149,7 +149,7 @@ pub fn compiling(caption: String, sep: &str, making: u64) -> String {
 pub fn present_skip() -> u64 {
     static N: OnceLock<u64> = OnceLock::new();
     *N.get_or_init(|| {
-        let n = std::env::var("VICTORY_PRESENT_SKIP").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        let n = victory_core::env::var("VICTORY_PRESENT_SKIP").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
         match n {
             0 => {}
             1 => tracing::info!("presentation: frames are not shown (VICTORY_PRESENT_SKIP=1): for unattended measurement with the display off"),
@@ -197,7 +197,7 @@ fn logos(dir: &Path, attribute: impl Fn(&str) -> Option<String>) -> [Option<Path
 /// unless `VICTORY_WINDOW_ICON=1`; otherwise the caption has no icon at all ([`no_icons`]).
 fn icons_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_ICON").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WINDOW_ICON").is_some_and(|v| v == "1"))
 }
 
 /// The icons given to each window (handles as numbers), destroyed with

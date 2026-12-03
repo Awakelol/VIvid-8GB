@@ -203,7 +203,7 @@ fn centred(area: &RECT, (w, h): (i32, i32)) -> (i32, i32, i32, i32) {
 /// when unset or gone.
 fn chosen_monitor() -> Option<RECT> {
     use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-    let n: usize = std::env::var("KLBF_WINDOW_MONITOR").ok()?.trim().parse().ok()?;
+    let n: usize = victory_core::env::var("KLBF_WINDOW_MONITOR").ok()?.trim().parse().ok()?;
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> i32 {
         // SAFETY: `list` is the vector below, alive during the call.
         unsafe { (*(list as *mut Vec<HMONITOR>)).push(m) };
@@ -227,7 +227,7 @@ fn parse_window_limit(value: &str) -> Option<(i32, i32)> {
 fn window_limit() -> Option<(i32, i32)> {
     static LIMIT: std::sync::OnceLock<Option<(i32, i32)>> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
-        let value = std::env::var_os("VICTORY_WINDOW_MAX")?;
+        let value = victory_core::env::var_os("VICTORY_WINDOW_MAX")?;
         let parsed = value.to_str().and_then(parse_window_limit);
         if parsed.is_none() {
             tracing::warn!(
@@ -295,7 +295,9 @@ struct Borderless {
 static BORDERLESS: Mutex<Option<Borderless>> = Mutex::new(None);
 
 fn borderless_at_start(hwnd: HWND) {
-    if std::env::var("KLBF_BORDERLESS").is_ok_and(|v| v.trim() == "1") && !victory_gpu::klbf_bench::active() {
+    if victory_core::env::var("KLBF_BORDERLESS").is_ok_and(|v| v.trim() == "1")
+        && !victory_gpu::klbf_bench::active()
+    {
         toggle_borderless(hwnd);
     }
 }
@@ -711,6 +713,10 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     let spawned = std::env::current_exe().and_then(|exe| {
         let mut command = std::process::Command::new(exe);
         command.args(&args);
+        // Only this relaunch can supply a handle valid in the child.
+        if let Some(alias) = victory_core::env::alias_name(RELAUNCHED_FROM) {
+            command.env_remove(alias);
+        }
         if duplicated {
             command.env(RELAUNCHED_FROM, (me as usize).to_string());
         }
@@ -727,14 +733,19 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
 pub fn wait_for_previous() {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
-    let Some(handle) = std::env::var(RELAUNCHED_FROM)
+    let Some(handle) = victory_core::env::var(RELAUNCHED_FROM)
         .ok()
         .and_then(|h| h.parse::<usize>().ok())
     else {
         return;
     };
     // SAFETY: removing our own variable before any other thread reads it.
-    unsafe { std::env::remove_var(RELAUNCHED_FROM) };
+    unsafe {
+        std::env::remove_var(RELAUNCHED_FROM);
+        if let Some(alias) = victory_core::env::alias_name(RELAUNCHED_FROM) {
+            std::env::remove_var(alias);
+        }
+    };
     let handle = handle as HANDLE;
     // SAFETY: the inherited process handle the previous process gave us.
     unsafe {

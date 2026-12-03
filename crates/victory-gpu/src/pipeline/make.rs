@@ -102,17 +102,17 @@ fn family(shaders: &[Arc<Shader>]) -> Option<usize> {
 /// (YukiRyuu/RYUKI-7900XT 362f600b: purple pixels 15-69 per mille to 0-1).
 fn foliage_fix() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_FOLIAGE_FIX").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_FOLIAGE_FIX").is_none_or(|v| v != "0"))
 }
 
 fn left_out(family: Option<usize>) -> Option<&'static str> {
     static SKIP_RT_RESOLVE: OnceLock<bool> = OnceLock::new();
     let skip_rt = *SKIP_RT_RESOLVE.get_or_init(|| {
-        let builder = std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1");
+        let builder = victory_core::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1");
         // Without BVH, ~1,000 CS_RaytracingResolve shaders shade no hits while
         // clogging the cold compiler queue; skip unless VICTORY_RT_RESOLVE=1.
         // With `KLBF_FOLIAGE_FIX` (on): made unless VICTORY_RT_RESOLVE=0.
-        let rt_resolve = std::env::var_os("VICTORY_RT_RESOLVE");
+        let rt_resolve = victory_core::env::var_os("VICTORY_RT_RESOLVE");
         let off = rt_resolve.as_ref().is_some_and(|v| v == "0");
         let skip = !builder && (off || rt_resolve.is_none() && !foliage_fix());
         tracing::info!(
@@ -130,15 +130,15 @@ fn left_out(family: Option<usize>) -> Option<&'static str> {
     }
     static SKIP_ACTIVATE_RAYS: OnceLock<bool> = OnceLock::new();
     let skip_activate = *SKIP_ACTIVATE_RAYS.get_or_init(|| {
-        let builder = std::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1");
+        let builder = victory_core::env::var_os("VICTORY_BVH_BUILDER").is_some_and(|v| v == "1");
         if builder || foliage_fix() {
-            return std::env::var_os("VICTORY_ACTIVATE_RAYS").is_some_and(|v| v == "0");
+            return victory_core::env::var_os("VICTORY_ACTIVATE_RAYS").is_some_and(|v| v == "0");
         }
         // (Fox T) `VICTORY_PROBE_RAYS=1`: made, against empty structures.
         if victory_shader::emit::probe_rays() {
             return false;
         }
-        std::env::var_os("VICTORY_ACTIVATE_RAYS").is_none_or(|v| v == "0")
+        victory_core::env::var_os("VICTORY_ACTIVATE_RAYS").is_none_or(|v| v == "0")
     });
     if skip_activate && family == Some(1) {
         return Some("ray activation shader without BVH, left out (VICTORY_ACTIVATE_RAYS=1: made)");
@@ -296,7 +296,7 @@ static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 /// for again until made. After CHECK6960/Victory-Nvidia-optimized (GPL-3.0).
 fn no_block() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_PIPELINE_NOBLOCK").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_PIPELINE_NOBLOCK").is_some_and(|v| v == "1"))
 }
 
 /// Default non-screen wait budget in milliseconds (`default`), or an explicit `VICTORY_PIPELINE_WAIT_MS`.
@@ -310,7 +310,9 @@ fn wait_budget() -> Duration {
     static BUDGET: OnceLock<Duration> = OnceLock::new();
     *BUDGET.get_or_init(|| {
         let millis = parse_wait_budget_ms(
-            std::env::var("VICTORY_PIPELINE_WAIT_MS").ok().as_deref(),
+            victory_core::env::var("VICTORY_PIPELINE_WAIT_MS")
+                .ok()
+                .as_deref(),
             if no_block() { 80 } else { 500 },
         );
         tracing::info!(millis, "host pipeline wait budget per frame");
@@ -321,7 +323,7 @@ fn wait_budget() -> Duration {
 /// (27/11, #120) Waiting allowed for one pipeline over all frames (`VICTORY_PIPELINE_WAIT_CAP_MS`, 5000; 0: no cap).
 fn wait_cap_ms() -> u64 {
     static CAP: OnceLock<u64> = OnceLock::new();
-    *CAP.get_or_init(|| match std::env::var("VICTORY_PIPELINE_WAIT_CAP_MS").ok().and_then(|v| v.trim().parse().ok()) {
+    *CAP.get_or_init(|| match victory_core::env::var("VICTORY_PIPELINE_WAIT_CAP_MS").ok().and_then(|v| v.trim().parse().ok()) {
         Some(0) => u64::MAX,
         Some(n) => n,
         None => 5000,
@@ -333,7 +335,10 @@ fn wait_cap_ms() -> u64 {
 fn screen_budget() -> Duration {
     static BUDGET: OnceLock<Duration> = OnceLock::new();
     *BUDGET.get_or_init(|| {
-        let millis = std::env::var("VICTORY_SCREEN_WAIT_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(10_000);
+        let millis = victory_core::env::var("VICTORY_SCREEN_WAIT_MS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(10_000);
         Duration::from_millis(millis)
     })
 }
@@ -385,7 +390,7 @@ pub(crate) static VARIANTS: AtomicU64 = AtomicU64::new(0);
 /// draw with the title's pipeline, as before.
 fn variants_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_TARGET_VARIANTS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_TARGET_VARIANTS").is_none_or(|v| v != "0"))
 }
 
 /// Selects the pending pipeline for a draw into views
@@ -507,7 +512,7 @@ pub(crate) fn early(p: &Arc<Pending>) {
 /// On by default; `VICTORY_PIPELINE_WAIT_SHARED=0` counts as before.
 fn shared_budget() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_WAIT_SHARED").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PIPELINE_WAIT_SHARED").is_none_or(|v| v != "0"))
 }
 
 /// Waits for `p` while frame `frame` has budget left.
@@ -613,7 +618,7 @@ const MAKING: u8 = 3;
 fn slow_limit() -> usize {
     static LIMIT: OnceLock<usize> = OnceLock::new();
     *LIMIT.get_or_init(|| {
-        if std::env::var_os("VICTORY_PIPELINE_SLOW").is_some_and(|v| v == "0") {
+        if victory_core::env::var_os("VICTORY_PIPELINE_SLOW").is_some_and(|v| v == "0") {
             usize::MAX
         } else {
             (worker_count(None, std::thread::available_parallelism().map_or(2, |n| n.get())) / 4).max(1)
@@ -761,7 +766,7 @@ fn workers() -> bool {
     *RUNNING.get_or_init(|| {
         let mut running = false;
         let workers = worker_count_for(
-            std::env::var("VICTORY_PIPELINE_WORKERS")
+            victory_core::env::var("VICTORY_PIPELINE_WORKERS")
                 .ok()
                 .and_then(|v| v.trim().parse().ok()),
             std::thread::available_parallelism().map_or(2, |n| n.get()),
@@ -778,7 +783,7 @@ fn workers() -> bool {
                     // Below the title's own threads (loading, recording),
                     // and the streaming one, which is below normal itself
                     // (`VICTORY_PIPELINE_LOWEST=0`: level with it, as before).
-                    let lowest = !screens_only && std::env::var_os("VICTORY_PIPELINE_LOWEST").is_none_or(|v| v != "0");
+                    let lowest = !screens_only && victory_core::env::var_os("VICTORY_PIPELINE_LOWEST").is_none_or(|v| v != "0");
                     // SAFETY: a plain call on our own thread.
                     unsafe {
                         use windows::Win32::System::Threading::*;
@@ -921,14 +926,14 @@ fn wave_forms_line() {
         approximate.join(", "),
         paired.len(),
         paired.join(", "),
-        std::env::var("VICTORY_WAVE_PAIRED_STEP").unwrap_or_default(),
+        victory_core::env::var("VICTORY_WAVE_PAIRED_STEP").unwrap_or_default(),
         victory_shader::emit::PAIRED_STEPS.load(Ordering::Relaxed),
-        std::env::var("VICTORY_WAVE_PAIRS_FIRST").unwrap_or_default(),
-        std::env::var("VICTORY_LOOPS_WAVE").unwrap_or_default(),
+        victory_core::env::var("VICTORY_WAVE_PAIRS_FIRST").unwrap_or_default(),
+        victory_core::env::var("VICTORY_LOOPS_WAVE").unwrap_or_default(),
         victory_shader::emit::LOOPS_WAVE_TAKEN.load(Ordering::Relaxed),
-        std::env::var("VICTORY_LDS_FIRST_INIT").unwrap_or_default(),
+        victory_core::env::var("VICTORY_LDS_FIRST_INIT").unwrap_or_default(),
         victory_shader::emit::LDS_FIRST_INITS.load(Ordering::Relaxed),
-        std::env::var("VICTORY_SKIP_STALLS").unwrap_or_default(),
+        victory_core::env::var("VICTORY_SKIP_STALLS").unwrap_or_default(),
         victory_shader::ir::SKIPS_KEPT.load(Ordering::Relaxed),
     );
 }

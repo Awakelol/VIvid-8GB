@@ -58,13 +58,14 @@ impl Settings {
     /// From `VICTORY_RECORD`, `VICTORY_RECORD_AT` (seconds, or `f<frame>`),
     /// `VICTORY_RECORD_FRAMES` and `VICTORY_RECORD_ALWAYS=1`.
     pub fn from_env() -> Option<Settings> {
-        let folder = PathBuf::from(std::env::var_os("VICTORY_RECORD").filter(|v| !v.is_empty())?);
-        let at = parse_at(&std::env::var("VICTORY_RECORD_AT").unwrap_or_default());
-        let frames = std::env::var("VICTORY_RECORD_FRAMES")
+        let folder =
+            PathBuf::from(victory_core::env::var_os("VICTORY_RECORD").filter(|v| !v.is_empty())?);
+        let at = parse_at(&victory_core::env::var("VICTORY_RECORD_AT").unwrap_or_default());
+        let frames = victory_core::env::var("VICTORY_RECORD_FRAMES")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(1);
-        let always = std::env::var_os("VICTORY_RECORD_ALWAYS").is_some_and(|v| v == "1");
+        let always = victory_core::env::var_os("VICTORY_RECORD_ALWAYS").is_some_and(|v| v == "1");
         Some(Settings {
             folder,
             at,

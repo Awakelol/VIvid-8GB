@@ -20,7 +20,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::crash::locate;
-use crate::stacks::{frames_of, name_of, other_threads, start_of};
+use crate::stacks::{frames_of, name_of, start_of};
+use crate::threads::other_threads;
 
 /// The threads sampled: those that ran most since they were last chosen.
 const BUSIEST: usize = 28;
@@ -61,7 +62,7 @@ fn cpu(thread: HANDLE) -> u64 {
 /// Reads `VICTORY_PROFILE` and, if set, starts the thread that samples.
 /// `phase` is asked at each round.
 pub fn profile_on_schedule(phase: fn() -> u32) {
-    let Ok(list) = std::env::var("VICTORY_PROFILE") else {
+    let Ok(list) = victory_core::env::var("VICTORY_PROFILE") else {
         return;
     };
     let start = Instant::now();

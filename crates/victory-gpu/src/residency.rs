@@ -34,6 +34,10 @@ pub(crate) fn note_staging_deferred() {
     STAGING_DEFERRED.set(true);
 }
 
+pub(crate) fn staging_deferred() -> bool {
+    STAGING_DEFERRED.get()
+}
+
 pub(crate) fn take_staging_deferred() -> bool {
     STAGING_DEFERRED.replace(false)
 }
@@ -167,7 +171,7 @@ pub(crate) fn critical_commit() -> bool {
 pub(crate) fn soft_caps() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("VICTORY_TEXTURE_RAM_CAPS").is_none_or(|v| v != "0");
+        let on = victory_core::env::var_os("VICTORY_TEXTURE_RAM_CAPS").is_none_or(|v| v != "0");
         tracing::info!(
             "texture pass picked by index under host-RAM pressure: {} (VICTORY_TEXTURE_RAM_CAPS={})",
             if on { "soft caps of 64 / 128 MiB a frame and the critical 16 MiB" } else { "only the critical 16 MiB cap (commit < 1.5 GiB or out of memory)" },

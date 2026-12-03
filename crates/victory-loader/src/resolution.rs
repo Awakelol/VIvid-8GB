@@ -18,6 +18,11 @@
 //! used up but for 2 MB (+0x247af25, an `int3`); for another size that
 //! check is jumped over.
 //!
+//! Series S keeps two 4K legacy UI surfaces alongside two output-sized
+//! surfaces. For 1440p and 4K output, `VICTORY_S_OUTPUT_FIX=1` enlarges
+//! its back buffer pool so all four fit. At 4K, it also gives the graphics
+//! arena and aliased render-target pool their Series X sizes.
+//!
 //! (ours, 27/11) `KLBF_X_FSR=1`: AMD FSR on Series X. The title's upscaler
 //! picker (+0x7e93f0) returns 6, its own upscaler, except on Series S, 7,
 //! FidelityFX; it is made to return 7, so the title's FidelityFX calls go to
@@ -43,7 +48,7 @@ pub const MODES: [(u32, u32); 5] = [(1280, 720), (1664, 936), (1920, 1080), (256
 /// `KLBF_X_OUTPUT=<w>x<h>` (or `VICTORY_OUTPUT`): one of [`MODES`]. `None` if unset or not one
 /// (said why).
 pub fn asked_output() -> Option<(u32, u32)> {
-    let spec = std::env::var("KLBF_X_OUTPUT").or_else(|_| std::env::var("VICTORY_OUTPUT")).ok()?;
+    let spec = victory_core::env::var_with_fallback("KLBF_X_OUTPUT", "VICTORY_OUTPUT").ok()?;
     let size = parse_output(&spec);
     if size.is_none() {
         eprintln!("KLBF: KLBF_X_OUTPUT={spec}: expected one of the title's modes: 1920x1080, 2560x1440, 1280x720, 1664x936, 3840x2160");
@@ -56,7 +61,8 @@ pub fn asked_output() -> Option<(u32, u32)> {
 /// for a 1920x1080 output, 1920x1080 at 1.0). Tested upstream at 1.0 (run
 /// res-4); below 2/3 the title's largest render size (+0x94) stays at 2/3.
 pub fn asked_render_scale() -> Option<f32> {
-    let spec = std::env::var("KLBF_X_RENDER_SCALE").or_else(|_| std::env::var("VICTORY_RENDER_SCALE")).ok()?;
+    let spec =
+        victory_core::env::var_with_fallback("KLBF_X_RENDER_SCALE", "VICTORY_RENDER_SCALE").ok()?;
     let scale = parse_render_scale(&spec);
     if scale.is_none() {
         eprintln!("KLBF: KLBF_X_RENDER_SCALE={spec}: expected 0.5 to 1.0");
@@ -72,14 +78,14 @@ pub fn parse_render_scale(spec: &str) -> Option<f32> {
 /// (said why if it is not one), or `None` without it. Needs the PC FSR DLL
 /// (`VICTORY_FSR_DLL`); without it, said so and `None`.
 pub fn asked_fsr() -> Option<f32> {
-    if std::env::var_os("KLBF_X_FSR").is_none_or(|v| v != "1") {
+    if victory_core::env::var_os("KLBF_X_FSR").is_none_or(|v| v != "1") {
         return None;
     }
-    if std::env::var_os("VICTORY_FSR_DLL").is_none_or(|v| v.is_empty()) {
+    if victory_core::env::var_os("VICTORY_FSR_DLL").is_none_or(|v| v.is_empty()) {
         eprintln!("KLBF: KLBF_X_FSR=1 needs VICTORY_FSR_DLL (the PC amd_fidelityfx_upscaler_dx12.dll); not patched");
         return None;
     }
-    let quality = std::env::var("KLBF_X_FSR_QUALITY").unwrap_or_default();
+    let quality = victory_core::env::var("KLBF_X_FSR_QUALITY").unwrap_or_default();
     let scale = fsr_scale(&quality);
     if scale.is_none() {
         eprintln!("KLBF: KLBF_X_FSR_QUALITY={quality}: expected quality, balanced, performance or ultraperformance; quality used");
@@ -148,6 +154,50 @@ pub const POOL_CHECK: Site = Site {
     what: "back buffer pool's left-over check",
     bytes: &[0x48, 0x3d, 0xff, 0xff, 0x1f, 0x00, 0x76, 0x01, 0xcc], // cmp rax, 1FFFFFh ; jbe +1 ; int3
 };
+
+/// The Series S pool size in EAX, selected by the later CMOVNE. Check
+/// the stock Series X size and the allocator setup around it as well.
+#[cfg(windows)]
+const SERIES_S_POOL: Site = Site {
+    at: 0x247ad45,
+    what: "Series S back buffer pool size",
+    bytes: &[
+        0xb8, 0x00, 0x00, 0x20, 0x05, // mov eax, 82 MiB
+        0xb9, 0x00, 0x00, 0x00, 0x04, // mov ecx, 64 MiB
+        0x48, 0x8d, 0x15, 0x0a, 0x7d, 0x22, 0x03, // lea rdx, [pool allocator]
+        0x49, 0x89, 0xf8, // mov r8, rdi
+        0x48, 0x0f, 0x45, 0xc8, // cmovne rcx, rax
+        0x48, 0x89, 0x4f, 0x08, // mov [rdi+8], rcx
+    ],
+};
+
+// From dexyl7's c6ef94f34 and 5ffcf314c. The aliased render-target
+// pool draws from arena 2, so the 4K output needs room in both.
+#[cfg(windows)]
+const SERIES_S_GRAPHICS_ARENA: Site = Site {
+    at: 0x6186268,
+    what: "Series S graphics arena size",
+    bytes: &0x4fd0_0000u64.to_le_bytes(), // 1,277 MiB
+};
+
+#[cfg(windows)]
+const SERIES_S_TARGET_POOL: Site = Site {
+    at: 0x1d488ac,
+    what: "Series S aliased render-target pool size",
+    bytes: &[0xb8, 0x90, 0x12, 0x00, 0x00], // mov eax, 297 MiB in 64 KiB pages
+};
+
+#[cfg(any(windows, test))]
+fn series_s_pool_mib(output: (u32, u32)) -> Option<u32> {
+    // Two legacy 4K surfaces at 510 64 KiB tiles each, plus two output
+    // surfaces (240 tiles at 1440p, 510 at 4K), rounded up to MiB.
+    let output_tiles = match output {
+        (2560, 1440) => 240,
+        (3840, 2160) => 510,
+        _ => return None,
+    };
+    Some(((510u32 + output_tiles) * 2).div_ceil(16))
+}
 
 /// What goes at [`POOL_CHECK`]: `jmp +1` in place of `jbe +1`.
 pub fn pool_check_code() -> Vec<u8> {
@@ -305,11 +355,44 @@ pub unsafe fn write(base: usize, size: usize, site: &Site, code: &[u8]) -> Patch
 /// The image of `size` bytes at `base` stays mapped and no thread runs its
 /// code yet.
 #[cfg(windows)]
-pub unsafe fn apply_asked(base: usize, size: usize) {
+pub unsafe fn apply_asked(base: usize, size: usize, series_s: bool) -> anyhow::Result<()> {
     let mut asked: Vec<(&Site, Vec<u8>, String)> = Vec::new();
+    let mut required = 0;
     if let Some((w, h)) = asked_output() {
+        let pool_mib = series_s_pool_mib((w, h)).filter(|_| {
+            series_s && victory_core::env::var_os("VICTORY_S_OUTPUT_FIX").is_some_and(|v| v == "1")
+        });
+        if let Some(mib) = pool_mib {
+            let mut code = SERIES_S_POOL.bytes[..5].to_vec();
+            code[1..].copy_from_slice(&(mib << 20).to_le_bytes());
+            asked.push((&SERIES_S_POOL, code, format!("{mib} MiB")));
+            if (w, h) == (3840, 2160) {
+                asked.push((
+                    &SERIES_S_GRAPHICS_ARENA,
+                    0x8970_0000u64.to_le_bytes().to_vec(),
+                    "2199 MiB".into(),
+                ));
+                asked.push((
+                    &SERIES_S_TARGET_POOL,
+                    vec![0xb8, 0x60, 0x2c, 0x00, 0x00], // mov eax, 710 MiB in 64 KiB pages
+                    "710 MiB".into(),
+                ));
+            }
+        }
         asked.push((&OUTPUT, output_code(w, h), format!("{w}x{h}")));
-        if (w, h) != (3840, 2160) {
+        if pool_mib.is_some() {
+            required = asked.len();
+            for (site, _, _) in &asked {
+                // SAFETY: the caller's promise. Check every required site before writing.
+                let found = unsafe { matches(base, size, site) };
+                anyhow::ensure!(
+                    found == Patched::Done,
+                    "VICTORY_S_OUTPUT_FIX: {} at title+{:#x}: {found:?}",
+                    site.what,
+                    site.at
+                );
+            }
+        } else if (w, h) != (3840, 2160) {
             asked.push((&POOL_CHECK, pool_check_code(), format!("{w}x{h}")));
         }
     }
@@ -328,7 +411,7 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
             println!("resolution: KLBF_X_FSR not applied (scale site {:?}, picker site {:?})", found[0], found[1]);
         }
     }
-    for (site, code, value) in asked {
+    for (index, (site, code, value)) in asked.into_iter().enumerate() {
         // SAFETY: the caller's promise.
         let done = unsafe { write(base, size, site, &code) };
         let offset = format!("{:#x}", site.at);
@@ -338,12 +421,27 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
             Patched::Failed(why) => tracing::warn!(site = %offset, what = site.what, why, "resolution: not patched"),
         }
         println!("resolution: {} ({value}) at title+{offset}: {done:?}", site.what);
+        if index < required {
+            anyhow::ensure!(
+                done == Patched::Done,
+                "VICTORY_S_OUTPUT_FIX: {} patch at title+{offset}: {done:?}",
+                site.what
+            );
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn series_s_large_output_pool_fits_both_surface_pairs() {
+        assert_eq!(series_s_pool_mib((1920, 1080)), None);
+        assert_eq!(series_s_pool_mib((2560, 1440)), Some(94));
+        assert_eq!(series_s_pool_mib((3840, 2160)), Some(128));
+    }
 
     #[test]
     fn switches_parse() {

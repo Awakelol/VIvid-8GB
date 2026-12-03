@@ -244,7 +244,7 @@ extern "system" fn create_queue(
 extern "system" fn set_staging_buffer_size(_: Factory, size: u32) -> HRESULT {
     static FLOOR_MB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let floor = *FLOOR_MB.get_or_init(|| {
-        std::env::var("VICTORY_DSTORAGE_STAGING_MB")
+        victory_core::env::var("VICTORY_DSTORAGE_STAGING_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(256)
@@ -309,7 +309,10 @@ impl Io {
     fn chosen() -> Io {
         static CHOSEN: OnceLock<Io> = OnceLock::new();
         *CHOSEN.get_or_init(|| {
-            let io = match std::env::var("VICTORY_DSTORAGE_IO").as_deref().map(str::trim) {
+            let io = match victory_core::env::var("VICTORY_DSTORAGE_IO")
+                .as_deref()
+                .map(str::trim)
+            {
                 Ok("one") => Io::One,
                 Ok("handles") => Io::Handles,
                 Ok("overlapped") => Io::Overlapped,
@@ -556,7 +559,7 @@ type QueueRef = *const Instance<Queue>;
 /// decides when it goes on.
 fn oldest_first() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| std::env::var("VICTORY_DSTORAGE_OLDEST_FIRST").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1u8).min(2))
+    *MODE.get_or_init(|| victory_core::env::var("VICTORY_DSTORAGE_OLDEST_FIRST").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1u8).min(2))
 }
 
 /// How many storage workers run at once (
@@ -573,9 +576,19 @@ fn worker_count() -> usize {
         let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
         // Unset (or not a number 1..=64): 32; `physical`: the physical
         // cores; a number 1..=64: that many.
-        match std::env::var("VICTORY_DSTORAGE_WORKERS").ok().as_deref().map(str::trim) {
-            Some("physical") => physical_cores().unwrap_or_else(|| (logical / 2).max(2)).clamp(1, 32),
-            Some(v) => v.parse::<usize>().ok().filter(|n| (1..=64).contains(n)).unwrap_or(32),
+        match victory_core::env::var("VICTORY_DSTORAGE_WORKERS")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+        {
+            Some("physical") => physical_cores()
+                .unwrap_or_else(|| (logical / 2).max(2))
+                .clamp(1, 32),
+            Some(v) => v
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=64).contains(n))
+                .unwrap_or(32),
             // 32 by default since 02 Dec 2026 (runDS1-8: with oldest-first the shortest worst waits).
             None => 32,
         }
@@ -730,7 +743,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         // workers of 10 ms a frame each). Below normal they take the processors no thread of
         // the frame wants; the process runs above normal, so they still come before other
         // programs' threads. The loading meters show whether unpacking keeps up.
-        let priority = std::env::var("VICTORY_DSTORAGE_PRIORITY")
+        let priority = victory_core::env::var("VICTORY_DSTORAGE_PRIORITY")
             .ok()
             .and_then(|v| v.trim().parse::<i32>().ok())
             .map_or(0, |p| p.clamp(-2, 2));
@@ -775,7 +788,10 @@ impl Scheduler {
 fn walls_trace() -> u8 {
     static ON: OnceLock<u8> = OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("VICTORY_WALLS_TRACE").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0)
+        victory_core::env::var("VICTORY_WALLS_TRACE")
+            .ok()
+            .and_then(|v| v.trim().parse::<u8>().ok())
+            .unwrap_or(0)
     })
 }
 
@@ -830,7 +846,7 @@ pub(crate) mod stream_log {
     fn log() -> Option<&'static Log> {
         static LOG: OnceLock<Option<Log>> = OnceLock::new();
         LOG.get_or_init(|| {
-            let path = std::env::var_os("VICTORY_DSTORAGE_LOG")?;
+            let path = victory_core::env::var_os("VICTORY_DSTORAGE_LOG")?;
             let file = std::fs::File::create(&path).ok()?;
             std::thread::spawn(|| {
                 loop {
@@ -850,7 +866,7 @@ pub(crate) mod stream_log {
 
     pub(crate) fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("VICTORY_DSTORAGE_LOG").is_some())
+        *ON.get_or_init(|| victory_core::env::var_os("VICTORY_DSTORAGE_LOG").is_some())
     }
 
     /// Milliseconds since the Unix epoch.
@@ -1207,7 +1223,10 @@ struct Read {
 fn trace() -> u8 {
     static ON: OnceLock<u8> = OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("VICTORY_DSTORAGE_TRACE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+        victory_core::env::var("VICTORY_DSTORAGE_TRACE")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
     })
 }
 
@@ -1455,7 +1474,7 @@ extern "system" fn enqueue_status(this: QueueRef, array: Array, index: u32) {
 /// was for stayed as they were.
 fn half_submits() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_DSTORAGE_HALF").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_DSTORAGE_HALF").is_some_and(|v| v == "1"))
 }
 
 /// Adds a command to the queue; blocks while the queue is full. A queue
@@ -1857,7 +1876,10 @@ fn into_pages(
     // about 1.5 s in all).
     static RETRIES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     let retries = *RETRIES.get_or_init(|| {
-        std::env::var("VICTORY_DSTORAGE_RETRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(12)
+        victory_core::env::var("VICTORY_DSTORAGE_RETRIES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(12)
     });
     let mut written = super::xmem::write_physical(pages, offset, &data[..n]);
     let mut tries = 0;
@@ -2389,7 +2411,7 @@ mod tests {
         const THREADS: usize = 24;
         const SIZE: usize = 48 << 10;
         const READS: usize = 12_000;
-        let path = std::env::var("VICTORY_BENCH_FILE").expect("VICTORY_BENCH_FILE");
+        let path = victory_core::env::var("VICTORY_BENCH_FILE").expect("VICTORY_BENCH_FILE");
         let len = std::fs::metadata(&path).unwrap().len();
         let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64 | 1;
         let mut random = move || {
@@ -2825,7 +2847,7 @@ mod book {
     pub(super) fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var_os("KLBF_TEX_BOOK").is_some_and(|v| v == "1");
+            let on = victory_core::env::var_os("KLBF_TEX_BOOK").is_some_and(|v| v == "1");
             tracing::info!(on, "KLBF_TEX_BOOK: the texture book (which texture and level each pool page holds)");
             on
         })

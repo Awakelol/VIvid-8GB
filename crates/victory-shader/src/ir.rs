@@ -922,7 +922,7 @@ pub(crate) fn skip_stalls() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SKIP_STALLS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_SKIP_STALLS").is_some_and(|v| v == "1"))
 }
 
 /// Skips [`skip_stalls`] kept, over every program translated in this process.
@@ -1220,7 +1220,7 @@ pub(crate) fn without_skips(p: &Program, deep: bool) -> Option<Program> {
         }
         if skip_stalls() && stalls(b, target, first, &inside) {
             SKIPS_KEPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if std::env::var_os("VICTORY_WAVE_WHY").is_some() {
+            if victory_core::env::var_os("VICTORY_WAVE_WHY").is_some() {
                 eprintln!(
                     "WAVE64-SKIP kept at {:#x}: a loop behind it does not end with no lane left",
                     p.blocks[target].offset.min(p.blocks[first].offset)

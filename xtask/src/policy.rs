@@ -37,6 +37,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("apps/victory/klbf-lab.ico", "KLBF Lab's own icon, drawn by us"),
     ("apps/victory/klbf-lab.rc", "the resource script that puts our icon in the exe"),
     ("crates/victory-gpu/src/klbf_card.png", "KLBF Lab's own bench card art, drawn by us"),
+    (
+        "assets/fonts/VT323-Regular.ttf",
+        "the panel font, redistributed under SIL OFL 1.1 with its license in assets/fonts/OFL.txt",
+    ),
 ];
 
 /// Signatures of formats that must never be committed.

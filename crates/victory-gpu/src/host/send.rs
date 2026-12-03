@@ -27,7 +27,7 @@ use crate::shadow::Shadow;
 
 pub(super) fn own() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SEND_OWN").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_SEND_OWN").is_none_or(|v| v != "0"))
 }
 
 /// Runs up to this many bytes go as pairs.
@@ -60,7 +60,7 @@ pub(crate) fn goes_as_words(at: usize, len: usize) -> bool {
 /// same ([`crate::shadow::exact_back`]).
 pub(crate) fn words_under() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| own() && std::env::var_os("VICTORY_UNDER_WORDS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| own() && victory_core::env::var_os("VICTORY_UNDER_WORDS").is_none_or(|v| v != "0"))
 }
 
 const SCATTER: &str = r#"
@@ -162,7 +162,9 @@ static SPARE: Mutex<Vec<Memory>> = Mutex::new(Vec::new());
 fn kept() -> u64 {
     static MOST: OnceLock<Option<u64>> = OnceLock::new();
     let most = *MOST.get_or_init(|| {
-        let mb = std::env::var("VICTORY_SEND_SPARE_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let mb = victory_core::env::var("VICTORY_SEND_SPARE_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok());
         if let Some(mb) = mb {
             tracing::info!(mb, "send buffers: at most {mb} MiB kept spare (VICTORY_SEND_SPARE_MB)");
         }
@@ -180,7 +182,7 @@ fn kept() -> u64 {
 /// default.
 fn on_card() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SEND_BAR").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_SEND_BAR").is_some_and(|v| v == "1"))
 }
 
 fn memory(host: &Host, size: u64) -> Option<Memory> {

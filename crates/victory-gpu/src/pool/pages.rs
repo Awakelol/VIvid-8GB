@@ -56,7 +56,10 @@ pub(crate) enum Mode {
 pub(crate) fn mode() -> Mode {
     static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = match std::env::var("VICTORY_PAGE_POOL").as_deref().map(str::trim) {
+        let mode = match victory_core::env::var("VICTORY_PAGE_POOL")
+            .as_deref()
+            .map(str::trim)
+        {
             Ok("1") => Mode::On,
             Ok("verify") => Mode::Verify,
             _ => Mode::Off,
@@ -78,7 +81,7 @@ pub(crate) fn mode() -> Mode {
 /// 6 % of the submitting thread at most).
 fn budget_us() -> u64 {
     static US: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *US.get_or_init(|| std::env::var("VICTORY_PAGE_POOL_US").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2000))
+    *US.get_or_init(|| victory_core::env::var("VICTORY_PAGE_POOL_US").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2000))
 }
 
 /// The mapping budget's window, about a frame at 30 a second.

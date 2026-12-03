@@ -31,7 +31,7 @@ fn maybe_line() {
 
 pub(crate) fn account_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_ACCOUNT").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_REFRESH_ACCOUNT").is_some_and(|v| v == "1"))
 }
 
 /// 64 KiB block -> the asking number when a copy step last wrote it.
@@ -141,7 +141,10 @@ fn account_line(frames: f64) {
 pub(crate) fn clean_stamp() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
-        let m = match std::env::var("VICTORY_CLEAN_STAMP").as_deref().map(str::trim) {
+        let m = match victory_core::env::var("VICTORY_CLEAN_STAMP")
+            .as_deref()
+            .map(str::trim)
+        {
             Ok("1") => 1,
             Ok("verify") => 2,
             _ => 0,
@@ -350,7 +353,7 @@ static HELD: [[std::sync::atomic::AtomicU64; 2]; HELD_SLOTS + 1] =
 /// take to release by the code that took it. Off: no clock read at each take.
 pub(crate) fn held_meter() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LOCK_HELD").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LOCK_HELD").is_some_and(|v| v == "1"))
 }
 
 pub(crate) fn guards_held(at: &'static std::panic::Location<'static>, ns: u64) {
@@ -405,7 +408,7 @@ static CALLS: [[std::sync::atomic::AtomicU64; 2]; HELD_SLOTS + 1] =
 /// split in parts. Off: none of it reads a clock or a shared counter.
 pub(crate) fn list_meter() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LIST_CALLS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LIST_CALLS").is_some_and(|v| v == "1"))
 }
 
 /// Whether a 5-second line is due (one relaxed load mostly; the clock read once in 4,096 calls).
@@ -640,7 +643,7 @@ static RS: [[std::sync::atomic::AtomicU64; 3]; R_KINDS] =
 
 pub(crate) fn split_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_SPLIT").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_REFRESH_SPLIT").is_some_and(|v| v == "1"))
 }
 
 pub(crate) fn rsplit(kind: usize, at: std::time::Instant, bytes: usize) {

@@ -79,7 +79,7 @@ use crate::shadow::Shadow;
 /// made from older bytes is made again. This is why stage 2 is its own.
 pub(super) fn stage() -> u32 {
     static STAGE: OnceLock<u32> = OnceLock::new();
-    *STAGE.get_or_init(|| match std::env::var("VICTORY_CARD_STEPS").ok().as_deref() {
+    *STAGE.get_or_init(|| match victory_core::env::var("VICTORY_CARD_STEPS").ok().as_deref() {
         Some("1") => 1,
         Some("2") => 2,
         _ => 0,
@@ -660,7 +660,8 @@ struct Own {
 // lands it, then nobody until it is taken out of `POOL`).
 unsafe impl Send for Own {}
 
-/// Those that have landed: closed, their steps dropped.
+/// Those that have landed, their steps dropped. With the reset worker
+/// they are already open for reuse.
 static POOL: Mutex<Vec<Own>> = Mutex::new(Vec::new());
 
 /// Since the last frame-rate line: fills and copies done on the card, their
@@ -731,10 +732,19 @@ impl Taken {
 
     /// The submission has run and landed: the list and its buffer are free.
     pub(super) fn landed(self) {
-        // The host copies its steps held go; its commands stay until the
-        // next use resets it.
-        drop(std::mem::take(&mut *self.own.list.deferred()));
-        POOL.lock().unwrap_or_else(|e| e.into_inner()).push(self.own);
+        recycle_own(self.own);
+    }
+}
+
+fn recycle_own(own: Own) {
+    drop(std::mem::take(&mut *own.list.deferred()));
+    if reset_worker::on() {
+        reset_worker::run(move |aside| {
+            reset_worker::reset(&own.list, aside);
+            POOL.lock().unwrap_or_else(|e| e.into_inner()).push(own);
+        });
+    } else {
+        POOL.lock().unwrap_or_else(|e| e.into_inner()).push(own);
     }
 }
 
@@ -982,7 +992,9 @@ impl Host {
     fn own_list(&self) -> Option<Own> {
         let pooled = POOL.lock().unwrap_or_else(|e| e.into_inner()).pop();
         if let Some(own) = pooled {
-            own.list.reset();
+            if !reset_worker::on() {
+                reset_worker::reset(&own.list, false);
+            }
             return Some(own);
         }
         let between = self.uav_buffer(BETWEEN)?;
@@ -1321,7 +1333,7 @@ mod tests {
         a_bytes[33..133].copy_from_slice(&was[33..133]);
         assert_eq!(a_bytes, &was[..]);
         // As the landing does: its next use records anew.
-        POOL.lock().unwrap().push(own);
+        recycle_own(own);
         let own = host.own_list().unwrap();
         own.list.close();
     }

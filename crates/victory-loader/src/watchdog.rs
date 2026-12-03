@@ -37,7 +37,7 @@ pub fn stop_now_code() -> Vec<u8> {
 
 /// On unless `KLBF_TITLE_WATCHDOG=1`.
 pub fn asked_off() -> bool {
-    std::env::var("KLBF_TITLE_WATCHDOG").map_or(true, |v| v.trim() != "1")
+    victory_core::env::var("KLBF_TITLE_WATCHDOG").map_or(true, |v| v.trim() != "1")
 }
 
 /// Turns the title's watchdog off unless asked to keep it; says what came of it.

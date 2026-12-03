@@ -63,7 +63,7 @@ fn main() {
     let git = |args: &[&str]| {
         std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
-    let env = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let env = |name: &str| victory_core::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let sha = git(&["rev-parse", "--short", "HEAD"]).or_else(|| env("KLBF_GIT_SHA"));
     if let Some(log) = git(&["rev-parse", "--git-path", "logs/HEAD"]) {
         println!("cargo:rerun-if-changed={log}");
@@ -80,5 +80,8 @@ fn main() {
     println!("cargo:rustc-env=KLBF_SHA={}", sha.as_deref().map(clean).unwrap_or_else(|| "unknown".into()));
     for name in ["KLBF_GIT_SHA", "KLBF_GIT_REMOTE", "KLBF_PROJECT_NAME"] {
         println!("cargo:rerun-if-env-changed={name}");
+        if let Some(alias) = victory_core::env::alias_name(name) {
+            println!("cargo:rerun-if-env-changed={alias}");
+        }
     }
 }

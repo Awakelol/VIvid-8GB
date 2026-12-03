@@ -103,7 +103,7 @@ pub fn take() -> [u64; 6] {
 /// so the chunks it reads were named at its close.
 pub fn final_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CHUNK_FINAL").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_CHUNK_FINAL").is_some_and(|v| v == "1"))
 }
 
 /// Per chunk (by index): its retirement number while final (0: not final).

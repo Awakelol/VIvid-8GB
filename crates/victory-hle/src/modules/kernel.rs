@@ -11,6 +11,9 @@ use std::ffi::{CStr, c_char, c_void};
 
 use crate::{HleModule, HostPolicy, hle_export, registry, runtime};
 
+#[cfg(windows)]
+pub(super) mod clock;
+
 /// `GetModuleHandleW(NULL)` must return the title's image, not our exe;
 /// title images and our console modules are found by name.
 pub extern "system" fn GetModuleHandleW(name: *const u16) -> *mut c_void {
@@ -441,7 +444,7 @@ fn title_priority(asked: i32) -> i32 {
 /// [`title_priority`].
 pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
     static AS_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let as_set = *AS_SET.get_or_init(|| std::env::var_os("VICTORY_TITLE_PRIORITIES").is_some_and(|v| v == "0"));
+    let as_set = *AS_SET.get_or_init(|| victory_core::env::var_os("VICTORY_TITLE_PRIORITIES").is_some_and(|v| v == "0"));
     let priority = if as_set { priority } else { title_priority(priority) };
     // SAFETY: the title passes a thread handle.
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
@@ -771,10 +774,10 @@ mod tests {
             ours
         );
         // A plain name stays the host's.
-        let host = host::get_proc_address(kernel32, c"GetTickCount".as_ptr().cast());
+        let host = host::get_proc_address(kernel32, c"GetCurrentProcessId".as_ptr().cast());
         assert!(!host.is_null());
         assert_eq!(
-            GetProcAddress(kernel32, c"GetTickCount".as_ptr().cast()),
+            GetProcAddress(kernel32, c"GetCurrentProcessId".as_ptr().cast()),
             host
         );
         // Host DLLs outside the host policy do not exist for the title.

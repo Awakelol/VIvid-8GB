@@ -86,7 +86,7 @@ pub(crate) fn log(adapter: &IDXGIAdapter3) {
 /// counts as no longer full only below 10 points less: near the limit the
 /// video memory manager pages, and the card waited a second a frame.
 static TIGHT_PERCENT: LazyLock<u64> =
-    LazyLock::new(|| std::env::var("VICTORY_SEGMENT_TIGHT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(80));
+    LazyLock::new(|| victory_core::env::var("VICTORY_SEGMENT_TIGHT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(80));
 
 /// How often the segments are looked at, at most.
 const LOOK_MS: u64 = 100;

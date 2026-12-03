@@ -31,7 +31,7 @@ fn check_cpu_features() -> Result<()> {
     let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
     #[cfg(not(target_arch = "x86_64"))]
     let has_avx2 = true;
-    let skip = std::env::var(SKIP_CPU_CHECK_ENV).ok();
+    let skip = victory_core::env::var(SKIP_CPU_CHECK_ENV).ok();
     check_cpu_features_with(has_avx2, skip.as_deref())
 }
 
@@ -92,7 +92,9 @@ pub fn run(
     // A title that relaunched itself: the old process must be gone first.
     victory_hle::modules::lifecycle::wait_for_previous();
     let cfg = victory_core::Config::load()?;
-    if execute && let Some(seed) = std::env::var_os("VICTORY_BOOK_SEED").filter(|s| !s.is_empty()) {
+    if execute
+        && let Some(seed) = victory_core::env::var_os("VICTORY_BOOK_SEED").filter(|s| !s.is_empty())
+    {
         match seed_pipeline_book(&cfg, Path::new(&seed)) {
             Ok(true) => eprintln!("Seeded the pipeline book. Run `victory warm` before playing."),
             Ok(false) => {}
@@ -216,17 +218,31 @@ pub fn run(
         // The title's output size and render scale on Series X (KLBF_X_OUTPUT, KLBF_X_RENDER_SCALE;
         // off without them).
         // SAFETY: the image stays mapped and nothing of it has run yet.
-        unsafe { victory_loader::resolution::apply_asked(image.base(), size) };
+        unsafe {
+            victory_loader::resolution::apply_asked(
+                image.base(),
+                size,
+                matches!(console, Console::SeriesS),
+            )?
+        };
         // The title's own hang watchdog off (KLBF_TITLE_WATCHDOG=1 keeps it): a 30 s stall of its main
         // loop on a cold shader cache made it crash the run on purpose (#69, #116).
         // SAFETY: the image stays mapped and nothing of it has run yet.
         #[cfg(windows)]
         unsafe { victory_loader::watchdog::apply_asked(image.base(), size) };
     }
+    // The title's LOD and culling settings (VICTORY_LOD_SCALE,
+    // VICTORY_SMALL_CULL, VICTORY_VEHICLE_LOD_BIAS; each off without it).
+    #[cfg(windows)]
+    if execute {
+        let size = image.info().size_of_image as usize;
+        // SAFETY: the image stays mapped and nothing of it has run yet.
+        unsafe { victory_loader::detail::apply_asked(image.base(), size) };
+    }
     #[cfg(windows)]
     if execute && let Some(ms) = victory_loader::frame_rate::asked_interval_ms() {
         use victory_loader::frame_rate::{Patched, SITES, apply, title_interval_us, title_rate};
-        let asked = std::env::var("VICTORY_TITLE_FPS").ok();
+        let asked = victory_core::env::var("VICTORY_TITLE_FPS").ok();
         match title_rate(ms, asked.as_deref()) {
             Some(rate) => {
                 let size = image.info().size_of_image as usize;
@@ -248,7 +264,7 @@ pub fn run(
     }
     victory_loader::report_crashes();
     // Beside the run logs when our launcher names their folder (KLBF_LOG_DIR).
-    victory_loader::log_crashes_to(crashes_log(std::env::var_os("KLBF_LOG_DIR"), &temp));
+    victory_loader::log_crashes_to(crashes_log(victory_core::env::var_os("KLBF_LOG_DIR"), &temp));
     victory_hle::runtime::use_console_timers();
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
@@ -294,7 +310,7 @@ fn diagnostics(image: &victory_loader::LoadedImage, cfg: &victory_core::Config) 
     // Debugging aid: `VICTORY_CRASH_SAVE=<rva>:<len>,...` (hex) writes those
     // title ranges to `crash-<rva>.bin` in the cache dir on a crash.
     let size = image.info().size_of_image as usize;
-    let ranges = std::env::var("VICTORY_CRASH_SAVE").unwrap_or_default();
+    let ranges = victory_core::env::var("VICTORY_CRASH_SAVE").unwrap_or_default();
     let hex = |s: &str| usize::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok();
     victory_loader::save_on_crash(
         ranges
@@ -314,7 +330,7 @@ fn diagnostics(image: &victory_loader::LoadedImage, cfg: &victory_core::Config) 
 /// title+rva whenever it changes, polled every 5 ms (an engine's state, say).
 #[cfg(all(windows, feature = "diagnostics"))]
 fn watch(base: usize, size: usize) {
-    let Ok(list) = std::env::var("VICTORY_WATCH") else {
+    let Ok(list) = victory_core::env::var("VICTORY_WATCH") else {
         return;
     };
     let rvas: Vec<usize> = list
@@ -345,7 +361,7 @@ fn watch(base: usize, size: usize) {
 /// writable title data.
 #[cfg(all(windows, feature = "diagnostics"))]
 fn poke(base: usize, size: usize) {
-    let Ok(list) = std::env::var("VICTORY_POKE") else {
+    let Ok(list) = victory_core::env::var("VICTORY_POKE") else {
         return;
     };
     let hex = |s: &str| usize::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok();
@@ -575,7 +591,7 @@ mod tests {
 
     #[test]
     fn cpu_feature_check_matches_host() {
-        let skip = std::env::var(super::SKIP_CPU_CHECK_ENV).ok();
+        let skip = victory_core::env::var(super::SKIP_CPU_CHECK_ENV).ok();
         #[cfg(target_arch = "x86_64")]
         let expected_ok =
             std::arch::is_x86_feature_detected!("avx2") || skip.as_deref() == Some("1");

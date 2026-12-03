@@ -27,6 +27,7 @@ pub mod callhook;
 mod console_insn;
 mod crash;
 mod movies;
+pub mod detail;
 pub mod frame_rate;
 pub mod prepare;
 pub(crate) mod publish;
@@ -45,6 +46,8 @@ mod thunks;
 mod tls;
 #[cfg(windows)]
 pub mod write_sites;
+#[cfg(windows)]
+pub mod write_watch;
 #[cfg(windows)]
 mod windows;
 

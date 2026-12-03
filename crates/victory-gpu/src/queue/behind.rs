@@ -640,7 +640,7 @@ fn frames_most() -> usize {
 }
 
 fn number(name: &str) -> Option<usize> {
-    std::env::var(name).ok()?.trim().parse().ok()
+    victory_core::env::var(name).ok()?.trim().parse().ok()
 }
 
 thread_local! {
@@ -659,7 +659,9 @@ pub(super) fn on() -> bool {
     }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        (std::env::var_os("VICTORY_ASYNC_SUBMIT").is_some_and(|v| v == "1") || crate::list::thin::wanted()) && started()
+        (victory_core::env::var_os("VICTORY_ASYNC_SUBMIT").is_some_and(|v| v == "1")
+            || crate::list::thin::wanted())
+            && started()
     })
 }
 

@@ -43,7 +43,7 @@ fn parse(text: &str) -> Vec<(f64, f64)> {
 
 fn asked() -> &'static [(f64, f64)] {
     static ASKED: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
-    ASKED.get_or_init(|| std::env::var("VICTORY_POP_WATCH").map(|v| parse(&v)).unwrap_or_default())
+    ASKED.get_or_init(|| victory_core::env::var("VICTORY_POP_WATCH").map(|v| parse(&v)).unwrap_or_default())
 }
 
 /// Whether frames are watched now.
@@ -292,7 +292,7 @@ fn folder() -> Option<&'static PathBuf> {
     static FOLDER: OnceLock<Option<PathBuf>> = OnceLock::new();
     FOLDER
         .get_or_init(|| {
-            let folder = PathBuf::from(std::env::var_os("VICTORY_POP_FOLDER")?);
+            let folder = PathBuf::from(victory_core::env::var_os("VICTORY_POP_FOLDER")?);
             std::fs::create_dir_all(&folder).ok()?;
             Some(folder)
         })
@@ -311,7 +311,7 @@ fn save(p: &mut Picture) {
 }
 
 fn watch(from: &mpsc::Receiver<Job>) {
-    let all = std::env::var_os("VICTORY_POP_ALL").is_some_and(|v| v == "1");
+    let all = victory_core::env::var_os("VICTORY_POP_ALL").is_some_and(|v| v == "1");
     let mut last: VecDeque<Picture> = VecDeque::new();
     let mut seen: [Seen; 4] = Default::default();
     let mut told = crate::host::now_ms();

@@ -2317,7 +2317,7 @@ pub(crate) enum Moved {
 /// through lane moves with modifiers or lanes past the wave too, as before).
 fn spill_strict() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SPILL_STRICT").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_SPILL_STRICT").is_none_or(|v| v != "0"))
 }
 
 fn plain_lane(v: &crate::gfx10::Valu) -> bool {

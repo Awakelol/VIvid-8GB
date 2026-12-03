@@ -45,7 +45,7 @@ fn fast_of(sets: &[(u32, u8)]) -> Vec<u32> {
 /// slow ones stood idle.
 fn stage() -> u32 {
     static STAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *STAGE.get_or_init(|| std::env::var("VICTORY_FAST_CORES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2))
+    *STAGE.get_or_init(|| victory_core::env::var("VICTORY_FAST_CORES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2))
 }
 
 /// Asks the system to run the calling thread, which a frame waits for, on
@@ -62,7 +62,7 @@ pub(crate) fn keep_on_fast_cores(what: &str) {
 /// eikkapine/victory-amd (GPL-3.0), rewritten.
 pub(crate) fn klbf_priority() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_PRIORITY").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_PRIORITY").is_some_and(|v| v == "1"))
 }
 
 /// The calling thread at `level` (a `THREAD_PRIORITY_*`) when [`klbf_priority`] is on.
@@ -119,7 +119,7 @@ fn ask(what: &str, from: u32) {
 /// 9.6 fps, refreshes 23.1 / 17.6 ms a frame, waiting for the heaps' records 6.2 / 2.5 ms.
 pub(crate) fn helpers_raised() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_HELPER_PRIORITY").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_HELPER_PRIORITY").is_some_and(|v| v == "1"))
 }
 
 /// Raises the calling helper thread to above normal when [`helpers_raised`]; nothing otherwise.

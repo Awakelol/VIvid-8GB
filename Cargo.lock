@@ -698,7 +698,9 @@ dependencies = [
  "mimalloc",
  "tempfile",
  "tracing",
+ "victory-core",
  "victory-formats",
+ "victory-loader",
  "victory-pipeline",
  "victory-shader",
  "windows",
@@ -713,6 +715,7 @@ dependencies = [
  "opus-pure",
  "tempfile",
  "tracing",
+ "victory-core",
  "victory-formats",
  "victory-gpu",
  "victory-loader",
@@ -761,6 +764,7 @@ name = "victory-shader"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "victory-core",
  "windows",
  "windows-sys",
  "zlib-rs",

@@ -81,7 +81,7 @@ pub(crate) static STATS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
 pub(crate) fn wanted() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        if !std::env::var_os("VICTORY_LEVELS_ON_DEMAND").is_some_and(|v| v == "1") {
+        if !victory_core::env::var_os("VICTORY_LEVELS_ON_DEMAND").is_some_and(|v| v == "1") {
             return false;
         }
         let Some(host) = host() else {
@@ -115,7 +115,7 @@ pub(crate) fn wanted() -> bool {
 pub(crate) fn all_levels() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("VICTORY_LEVELS_ALL").is_ok_and(|v| v.trim() == "1");
+        let on = victory_core::env::var("VICTORY_LEVELS_ALL").is_ok_and(|v| v.trim() == "1");
         if on {
             tracing::info!("every texture that fits takes tiled card memory (VICTORY_LEVELS_ALL=1)");
         }
@@ -189,7 +189,7 @@ fn parse_floor(value: Option<&str>) -> u64 {
 /// tiles at most, and most of the calls for nothing.)
 pub(crate) fn floor() -> u64 {
     static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *BYTES.get_or_init(|| parse_floor(std::env::var("VICTORY_LEVELS_MIN_KB").ok().as_deref()))
+    *BYTES.get_or_init(|| parse_floor(victory_core::env::var("VICTORY_LEVELS_MIN_KB").ok().as_deref()))
 }
 
 /// The bytes of the tiles given to textures now: the card's memory they
@@ -886,7 +886,8 @@ void look() {
         fn new() -> Option<Rig> {
             // SAFETY: plain object creation on a device of our own.
             unsafe {
-                let card = std::env::var_os("VICTORY_TILES_TEST_CARD").is_some_and(|v| v == "1");
+                let card =
+                    victory_core::env::var_os("VICTORY_TILES_TEST_CARD").is_some_and(|v| v == "1");
                 // The debug layer, before the device is made: a call that
                 // is not well formed is then refused and named by the
                 // runtime, not handed to the driver.

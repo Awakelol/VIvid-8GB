@@ -34,7 +34,7 @@ use super::Digest;
 
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_PARTIAL_DELTA").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_PARTIAL_DELTA").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Per host copy serial: subresource key (level << 16 | slice) -> digest of

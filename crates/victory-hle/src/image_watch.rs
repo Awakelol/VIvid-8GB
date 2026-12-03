@@ -48,7 +48,7 @@ fn read(base: usize, word: &Word) -> Option<u64> {
 
 /// Starts watching the image at `base`, if asked for.
 pub(crate) fn start(base: usize) {
-    let Ok(text) = std::env::var("VICTORY_IMAGE_WATCH") else {
+    let Ok(text) = victory_core::env::var("VICTORY_IMAGE_WATCH") else {
         return;
     };
     let words = words(&text);

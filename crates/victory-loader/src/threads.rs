@@ -11,6 +11,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::{DLL_PROCESS_DETACH, LoadedImage};
+use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 
 const DLL_THREAD_ATTACH: u32 = 2;
 const DLL_THREAD_DETACH: u32 = 3;
@@ -31,8 +36,7 @@ fn images() -> std::sync::MutexGuard<'static, Vec<Mapped>> {
 }
 
 pub(crate) fn mapped(image: &LoadedImage) {
-    // SAFETY: reads our own static, so the linker keeps it (and its section).
-    unsafe { std::ptr::from_ref(&ON_THREAD).read_volatile() };
+    keep_callback();
     let image = Arc::new(image.clone());
     let mut images = images();
     images.retain(|m| m.image.base() != image.base());
@@ -159,43 +163,15 @@ fn end_process() {
 /// process fails fast) and which run no title code (no title image uses
 /// that pool).
 fn end_other_threads(keep: &[u32]) {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
-    };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcessId, GetCurrentThreadId, OpenThread, THREAD_TERMINATE, TerminateThread,
-        THREAD_QUERY_INFORMATION,
+        OpenThread, THREAD_QUERY_INFORMATION, THREAD_TERMINATE, TerminateThread,
     };
-    // SAFETY: plain queries of the calling process and thread.
-    let (process, me) = unsafe { (GetCurrentProcessId(), GetCurrentThreadId()) };
     let mut ended = std::collections::HashSet::new();
     loop {
-        // SAFETY: a snapshot of every thread, walked with a sized entry.
-        let others: Vec<u32> = unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                break;
-            }
-            let mut entry = THREADENTRY32 {
-                dwSize: size_of::<THREADENTRY32>() as u32,
-                ..std::mem::zeroed()
-            };
-            let mut ids = Vec::new();
-            let mut more = Thread32First(snapshot, &mut entry) != 0;
-            while more {
-                if entry.th32OwnerProcessID == process
-                    && entry.th32ThreadID != me
-                    && !keep.contains(&entry.th32ThreadID)
-                {
-                    ids.push(entry.th32ThreadID);
-                }
-                more = Thread32Next(snapshot, &mut entry) != 0;
-            }
-            CloseHandle(snapshot);
-            ids
-        };
-        let new: Vec<u32> = others.into_iter().filter(|id| ended.insert(*id)).collect();
+        let new: Vec<u32> = other_threads()
+            .into_iter()
+            .filter(|id| !keep.contains(id) && ended.insert(*id))
+            .collect();
         if new.is_empty() {
             break;
         }
@@ -212,6 +188,38 @@ fn end_other_threads(keep: &[u32]) {
             }
         }
     }
+}
+
+/// The ids of this process's threads but the caller's.
+pub(crate) fn other_threads() -> Vec<u32> {
+    // SAFETY: plain queries and a snapshot of this process's threads.
+    let (me, process, snapshot) = unsafe {
+        (
+            GetCurrentThreadId(),
+            GetCurrentProcessId(),
+            CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0),
+        )
+    };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Vec::new();
+    }
+    let mut ids = Vec::new();
+    // SAFETY: a snapshot of every thread, walked with a sized entry.
+    unsafe {
+        let mut entry = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..std::mem::zeroed()
+        };
+        let mut more = Thread32First(snapshot, &mut entry) != 0;
+        while more {
+            if entry.th32OwnerProcessID == process && entry.th32ThreadID != me {
+                ids.push(entry.th32ThreadID);
+            }
+            more = Thread32Next(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    ids
 }
 
 pub(crate) fn unmapped(base: usize) {
@@ -237,6 +245,12 @@ pub fn disable_thread_calls(base: usize) -> Option<bool> {
 #[unsafe(link_section = ".CRT$XLAV")]
 static ON_THREAD: unsafe extern "system" fn(*mut c_void, u32, *mut c_void) = on_thread;
 
+/// Keeps the TLS callback linked even when the caller maps no title image.
+pub(crate) fn keep_callback() {
+    // SAFETY: reads our own static, so the linker keeps it and its section.
+    unsafe { std::ptr::from_ref(&ON_THREAD).read_volatile() };
+}
+
 unsafe extern "system" fn on_thread(_: *mut c_void, reason: u32, _: *mut c_void) {
     if reason != DLL_THREAD_ATTACH && reason != DLL_THREAD_DETACH {
         return;
@@ -244,6 +258,9 @@ unsafe extern "system" fn on_thread(_: *mut c_void, reason: u32, _: *mut c_void)
     if EXITING.load(Ordering::SeqCst) {
         return; // our exit watchdog, or threads ending with the process
     }
+    let _watch = (reason == DLL_THREAD_ATTACH)
+        .then(crate::write_watch::thread_attach)
+        .flatten();
     // A snapshot: title code may map and attach another DLL from here.
     let notify: Vec<_> = images()
         .iter()
@@ -404,7 +421,7 @@ mod tests {
     /// did not.
     #[test]
     fn exit_child() {
-        if std::env::var_os("VICTORY_EXIT_CHILD").is_none() {
+        if victory_core::env::var_os("VICTORY_EXIT_CHILD").is_none() {
             return;
         }
         static ENDS: AtomicU64 = AtomicU64::new(0);

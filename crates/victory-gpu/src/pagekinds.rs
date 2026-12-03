@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 /// Whether the meter runs.
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| cfg!(feature = "diagnostics") && std::env::var("VICTORY_PAGE_KINDS").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| cfg!(feature = "diagnostics") && victory_core::env::var("VICTORY_PAGE_KINDS").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// (B) `VICTORY_GPU_ONLY`: 0 off (default), 1 on (coder K: pages the title keeps GPU-only are not tracked;
@@ -19,7 +19,7 @@ pub fn on() -> bool {
 /// have missed counted).
 pub fn gpu_only_mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_GPU_ONLY").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_GPU_ONLY").as_deref().map(str::trim) {
         Ok("verify") => 2,
         Ok("1") => {
             tracing::info!(
@@ -733,7 +733,7 @@ pub(crate) fn lifetime_on() -> bool {
 /// 9.5-10.5 / 0.8-1.1 GB without the rule. `VICTORY_GPU_ONLY_HOLD=1` needs a lifetime mode.
 pub(crate) fn lifetime_mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_GPU_ONLY_LIFETIME").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_GPU_ONLY_LIFETIME").as_deref().map(str::trim) {
         Ok("free") => 1,
         Ok("dead") => 2,
         _ => 0,
@@ -1144,7 +1144,10 @@ fn region() -> (usize, usize, usize, usize) {
 fn touch_at() -> u64 {
     static AT: OnceLock<u64> = OnceLock::new();
     *AT.get_or_init(|| {
-        std::env::var("VICTORY_PAGE_KINDS_TOUCH_AT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(120)
+        victory_core::env::var("VICTORY_PAGE_KINDS_TOUCH_AT")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(120)
     })
 }
 

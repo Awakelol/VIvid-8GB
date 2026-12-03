@@ -14,7 +14,7 @@ static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 pub(super) fn enabled(host: &Host) -> bool {
     static REQUESTED: OnceLock<bool> = OnceLock::new();
-    *REQUESTED.get_or_init(|| std::env::var_os("VICTORY_SUBMIT_SPLIT").is_some_and(|v| v == "1"))
+    *REQUESTED.get_or_init(|| victory_core::env::var_os("VICTORY_SUBMIT_SPLIT").is_some_and(|v| v == "1"))
         && relay_exact()
         && relay_copy()
         && send::own()
@@ -22,7 +22,7 @@ pub(super) fn enabled(host: &Host) -> bool {
         // These paths issue mapping calls or waits directly on the drawing
         // queue, outside the submission lock.
         && !crate::tiles::wanted()
-        && !std::env::var("VICTORY_PAGE_POOL").is_ok_and(|value| matches!(value.trim(), "1" | "verify"))
+        && !victory_core::env::var("VICTORY_PAGE_POOL").is_ok_and(|value| matches!(value.trim(), "1" | "verify"))
         && host.relay_copying().is_some()
         && WORKER.get_or_init(start).is_some()
 }
@@ -33,7 +33,7 @@ pub(super) fn active() -> bool {
 
 pub(super) fn off_line() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_OFF_LINE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_OFF_LINE").is_some_and(|v| v == "1"))
 }
 
 fn start() -> Option<Worker> {

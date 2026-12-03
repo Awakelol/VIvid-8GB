@@ -39,7 +39,7 @@ enum Kind {
 
 fn low() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_UPLOAD_LOW").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_UPLOAD_LOW").is_none_or(|v| v != "0"))
 }
 
 /// The first place of `n` free blocks side by side.
@@ -73,7 +73,7 @@ static ROOM_USED: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
 
 fn keep_room_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_KEEP_ROOM").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_KEEP_ROOM").is_some_and(|v| v == "1"))
 }
 
 /// The kept room's start (0: none, or the switch is off).

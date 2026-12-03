@@ -31,20 +31,28 @@ const CHUNK: usize = 1 << 20;
 
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_TEX_RECHECK").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_TEX_RECHECK").is_ok_and(|v| v.trim() == "1"))
 }
 
 fn budget() -> u64 {
     static MB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MB.get_or_init(|| {
-        std::env::var("VICTORY_TEX_RECHECK_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(64u64).max(1)
+        victory_core::env::var("VICTORY_TEX_RECHECK_MB")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(64u64)
+            .max(1)
     }) << 20
 }
 
 fn tail() -> u64 {
     static T: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *T.get_or_init(|| {
-        std::env::var("VICTORY_TEX_RECHECK_TAIL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(400u64).max(1)
+        victory_core::env::var("VICTORY_TEX_RECHECK_TAIL")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(400u64)
+            .max(1)
     })
 }
 

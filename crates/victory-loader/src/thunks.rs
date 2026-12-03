@@ -157,7 +157,7 @@ mod tests {
     /// that traps, with the crash log where `VICTORY_TRAP_LOG` says.
     #[test]
     fn trap_child() {
-        let Some(log) = std::env::var_os("VICTORY_TRAP_LOG") else {
+        let Some(log) = victory_core::env::var_os("VICTORY_TRAP_LOG") else {
             return;
         };
         crate::log_crashes_to(log.into());

@@ -35,7 +35,7 @@ const DLLS: [&str; 3] = [
 ];
 
 fn path() -> Option<std::path::PathBuf> {
-    std::env::var_os(VARIABLE)
+    victory_core::env::var_os(VARIABLE)
         .filter(|p| !p.is_empty())
         .map(Into::into)
 }
@@ -66,6 +66,9 @@ pub fn check_at_start() {
         unsafe {
             for v in [VARIABLE, "KLBF_X_FSR", "KLBF_FRAMEGEN"] {
                 std::env::remove_var(v);
+                if let Some(alias) = victory_core::env::alias_name(v) {
+                    std::env::remove_var(alias);
+                }
             }
         }
     }
@@ -415,7 +418,7 @@ fn jitter_phase_count(render: u32, display: u32) -> i32 {
 /// were not in (Series S path). `KLBF_VE_FFX_STATES_OLD=1`: the older layout, as before.
 fn d3d12_state(ffx: u32) -> u32 {
     static OLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let old = *OLD.get_or_init(|| std::env::var_os("KLBF_VE_FFX_STATES_OLD").is_some_and(|v| v == "1"));
+    let old = *OLD.get_or_init(|| victory_core::env::var_os("KLBF_VE_FFX_STATES_OLD").is_some_and(|v| v == "1"));
     d3d12_state_in(ffx, old)
 }
 
@@ -575,10 +578,16 @@ mod tests {
             std::env::set_var(VARIABLE, r"C:\nowhere\amd_fidelityfx_upscaler_dx12.dll");
             std::env::set_var("KLBF_X_FSR", "1");
             std::env::set_var("KLBF_FRAMEGEN", "1");
+            std::env::set_var("VIVID_FSR_DLL", r"C:\nowhere\amd_fidelityfx_upscaler_dx12.dll");
+            std::env::set_var("VIVID_X_FSR", "1");
+            std::env::set_var("VIVID_FRAMEGEN", "1");
         }
         check_at_start();
         assert!(!enabled());
-        assert!(std::env::var_os("KLBF_X_FSR").is_none() && std::env::var_os("KLBF_FRAMEGEN").is_none());
+        assert!(
+            victory_core::env::var_os("KLBF_X_FSR").is_none()
+                && victory_core::env::var_os("KLBF_FRAMEGEN").is_none()
+        );
     }
 
     #[test]

@@ -104,7 +104,7 @@ pub mod readback {
     }
 
     fn switch(name: &str) -> bool {
-        std::env::var(name).is_ok_and(|v| v.trim() == "1")
+        victory_core::env::var(name).is_ok_and(|v| v.trim() == "1")
     }
 
     pub fn set_on() -> bool {

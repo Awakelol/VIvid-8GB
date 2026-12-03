@@ -50,7 +50,7 @@ fn on() -> bool {
         }
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("KLBF_SHRINK_KEPT").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| victory_core::env::var("KLBF_SHRINK_KEPT").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// The size a cleared table with room for `room` entries, which held `held` before the

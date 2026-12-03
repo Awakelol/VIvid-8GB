@@ -414,10 +414,13 @@ pub mod host {
 
     /// The launcher data folder (`KLBF_HOME`, else `%USERPROFILE%\Saved Games\KLBF Lab`).
     pub fn path() -> Option<PathBuf> {
-        let home = std::env::var_os("KLBF_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
-            let user = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty())?;
-            Some(PathBuf::from(user).join("Saved Games").join("KLBF Lab"))
-        })?;
+        let home = victory_core::env::var_os("KLBF_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                let user = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty())?;
+                Some(PathBuf::from(user).join("Saved Games").join("KLBF Lab"))
+            })?;
         Some(home.join("controls.json"))
     }
 

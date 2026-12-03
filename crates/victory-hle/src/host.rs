@@ -201,7 +201,7 @@ mod imp {
         /// loader keeps a process from exiting, so the parent kills it.
         #[test]
         fn loading_a_host_dll_does_not_block_thread_attach() {
-            if std::env::var_os(CHILD).is_none() {
+            if victory_core::env::var_os(CHILD).is_none() {
                 let name = "host::imp::tests::loading_a_host_dll_does_not_block_thread_attach";
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", name])

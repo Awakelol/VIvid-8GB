@@ -46,7 +46,7 @@ struct FilePaths {
 impl Config {
     /// Loads configuration from the environment and the config file.
     pub fn load() -> Result<Self> {
-        let explicit = explicit_config_path(|k| std::env::var_os(k));
+        let explicit = explicit_config_path(crate::env::var_os);
         let path = explicit
             .clone()
             .unwrap_or_else(|| PathBuf::from("victory.toml"));
@@ -70,7 +70,7 @@ impl Config {
             }
             None => (None, FileConfig::default()),
         };
-        let env = |k: &str| std::env::var_os(k);
+        let env = crate::env::var_os;
         let own_data = env("VICTORY_DATA_DIR").is_some_and(|v| !v.is_empty()) || parsed.paths.data_dir.is_some();
         let cfg = Self::resolve(parsed.paths, source, env)?;
         // (27/11) Our own data folder, first start: the older folders' saves come with it (any launcher).

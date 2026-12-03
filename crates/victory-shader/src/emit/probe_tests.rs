@@ -12,7 +12,7 @@ use crate::native::{HwStage, RootType};
 #[test]
 #[ignore = "a tool: VICTORY_PROBE=<folder>"]
 fn probe() {
-    let Some(folder) = std::env::var_os("VICTORY_PROBE") else { return };
+    let Some(folder) = victory_core::env::var_os("VICTORY_PROBE") else { return };
     let host = Host::new(false).expect("a card");
     let mut files: Vec<_> = std::fs::read_dir(folder)
         .expect("the folder")
@@ -84,7 +84,7 @@ fn probe() {
 #[test]
 #[ignore = "a tool: VICTORY_INSPECT=<file.cdxil>[;...]"]
 fn inspect() {
-    let Some(list) = std::env::var_os("VICTORY_INSPECT") else { return };
+    let Some(list) = victory_core::env::var_os("VICTORY_INSPECT") else { return };
     super::lower::set_host_max_wave(32);
     for file in list.to_string_lossy().split(';').filter(|f| !f.is_empty()) {
         let bytes = std::fs::read(file).expect("the file");
@@ -112,7 +112,7 @@ fn inspect() {
                 names.iter().filter(|x| x.starts_with("ds_")).count(),
                 p.blocks.len(),
             );
-            if std::env::var_os("VICTORY_INSPECT_DISASM").is_some() {
+            if victory_core::env::var_os("VICTORY_INSPECT_DISASM").is_some() {
                 for (n, i) in crate::gfx10::decode(&native.code).unwrap_or_default().iter().enumerate() {
                     eprintln!("    {n:4} {:#06x} {}", i.offset, i.text(native.wave64));
                 }

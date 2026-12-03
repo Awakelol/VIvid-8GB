@@ -322,14 +322,14 @@ pub(crate) fn e5_stand_in(this: This) -> bool {
 /// (it has no alpha; the stand-in keeps what the pixel shader exported there).
 pub(crate) fn e5_alpha_one() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_E5_ALPHA_ONE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_E5_ALPHA_ONE").is_some_and(|v| v == "1"))
 }
 
 /// (Fox T, diagnostics) `VICTORY_E5_METER=1`: draws into R9G9B9E5 stand-in
 /// targets per frame, by pipeline and target index; line 'R9G9B9E5 targets'.
 pub(crate) fn e5_meter() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_E5_METER").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_E5_METER").is_some_and(|v| v == "1"))
 }
 
 static E5_DRAWS: std::sync::Mutex<Option<std::collections::HashMap<(std::sync::Arc<str>, usize), u64>>> = std::sync::Mutex::new(None);
@@ -520,7 +520,9 @@ fn twin_texture(
         return None;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_DEPTH_TWINS").is_none_or(|v| v != "0")) {
+    if !*ON
+        .get_or_init(|| victory_core::env::var_os("VICTORY_DEPTH_TWINS").is_none_or(|v| v != "0"))
+    {
         return None;
     }
     // R32G8X24 and R24G8 typeless: depth with a stencil plane, whose twin
@@ -531,7 +533,7 @@ fn twin_texture(
     let stencil = WITH_STENCIL.contains(&typeless);
     static STENCIL_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let stencil_only = *STENCIL_ONLY
-        .get_or_init(|| std::env::var_os("VICTORY_DEPTH_TWINS").is_some_and(|v| v == "stencil"));
+        .get_or_init(|| victory_core::env::var_os("VICTORY_DEPTH_TWINS").is_some_and(|v| v == "stencil"));
     if !stencil && stencil_only {
         return None;
     }
@@ -607,7 +609,7 @@ fn twin_texture(
     // 120), whose shaders write 16-bit steps, R32 typeless (39) otherwise.
     static NO_PLANE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let no_plane = *NO_PLANE
-        .get_or_init(|| std::env::var_os("VICTORY_DEPTH_TWINS").is_some_and(|v| v == "nodepth"));
+        .get_or_init(|| victory_core::env::var_os("VICTORY_DEPTH_TWINS").is_some_and(|v| v == "nodepth"));
     let plane = if stencil && !no_plane {
         d.format = if (118..=120).contains(&desc.format) {
             53
@@ -1331,7 +1333,7 @@ pub(crate) static MADE_AGAIN_BY: [[std::sync::atomic::AtomicU64; 2]; 5] =
 /// release at the title's free stays.
 pub(crate) fn gpu_only_hold() -> bool {
     static HOLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *HOLD.get_or_init(|| matches!(std::env::var("VICTORY_GPU_ONLY_HOLD").as_deref().map(str::trim), Ok("1")))
+    *HOLD.get_or_init(|| matches!(victory_core::env::var("VICTORY_GPU_ONLY_HOLD").as_deref().map(str::trim), Ok("1")))
 }
 
 /// Whether a texture the title places in memory is read, kept and uploaded
@@ -1346,7 +1348,8 @@ pub(crate) fn gpu_only_hold() -> bool {
 pub(crate) fn held_only() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("VICTORY_HELD_LEVELS").is_none_or(|v| v != "0") && !crate::tiles::wanted()
+        victory_core::env::var_os("VICTORY_HELD_LEVELS").is_none_or(|v| v != "0")
+            && !crate::tiles::wanted()
     })
 }
 
@@ -1355,7 +1358,7 @@ pub(crate) fn held_only() -> bool {
 pub(crate) fn texture_mip_drop() -> u32 {
     static DROP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *DROP.get_or_init(|| {
-        let drop = std::env::var("VICTORY_TEXTURE_MIP_DROP")
+        let drop = victory_core::env::var("VICTORY_TEXTURE_MIP_DROP")
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .unwrap_or(0)
@@ -1377,7 +1380,7 @@ pub(crate) fn texture_mip_drop() -> u32 {
 fn mip_drop_min_size() -> u64 {
     static MIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MIN.get_or_init(|| {
-        std::env::var("VICTORY_TEXTURE_MIP_DROP_MIN_SIZE")
+        victory_core::env::var("VICTORY_TEXTURE_MIP_DROP_MIN_SIZE")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(1024)
@@ -1430,7 +1433,7 @@ pub(crate) fn read_from(layout: &victory_formats::texture::Layout, first: u32) -
 #[cfg(windows)]
 fn tex_cap(desc: &ResourceDesc) -> u32 {
     static SET: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let set = *SET.get_or_init(|| std::env::var("KLBF_TEX_CAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    let set = *SET.get_or_init(|| victory_core::env::var("KLBF_TEX_CAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
     let side = match set {
         0 => return 0,
         1 => {
@@ -1524,6 +1527,122 @@ pub(crate) fn placed_bytes_from(desc: &[u32; 14], first: u32) -> Option<u64> {
 /// ([`host_resource`]): when, and the copy.
 #[cfg(windows)]
 static REPLACED: std::sync::Mutex<Vec<(u64, Made)>> = std::sync::Mutex::new(Vec::new());
+
+/// Since the start: textures moved out of draining blocks, and their bytes.
+#[cfg(windows)]
+static POOL_MOVED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+#[cfg(windows)]
+struct PoolMoveBudget(u64);
+
+#[cfg(windows)]
+impl PoolMoveBudget {
+    fn bytes(asked: Option<&str>) -> u64 {
+        asked
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(128)
+            .clamp(8, 4096)
+            << 20
+    }
+
+    fn begin(next: &std::sync::atomic::AtomicU64, now: u64, bytes: u64) -> Option<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let due = next.load(Relaxed);
+        (now >= due
+            && next
+                .compare_exchange(due, now + 1000, Relaxed, Relaxed)
+                .is_ok())
+        .then_some(Self(bytes))
+    }
+
+    fn take(&mut self, bytes: u64) -> bool {
+        let Some(left) = self.0.checked_sub(bytes) else {
+            return false;
+        };
+        self.0 = left;
+        true
+    }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn pool_moves_fit_the_budget_at_most_once_a_second() {
+    const MIB: u64 = 1 << 20;
+    let bytes = PoolMoveBudget::bytes(Some(" 16 "));
+    assert_eq!(bytes, 16 * MIB);
+    assert_eq!(PoolMoveBudget::bytes(None), 128 * MIB);
+    let next = std::sync::atomic::AtomicU64::new(0);
+    let mut budget = PoolMoveBudget::begin(&next, 100, bytes).unwrap();
+    assert!(budget.take(10 * MIB));
+    assert!(!budget.take(7 * MIB));
+    assert!(budget.take(6 * MIB));
+    assert!(!budget.take(1));
+    assert!(PoolMoveBudget::begin(&next, 100, bytes).is_none());
+    assert!(PoolMoveBudget::begin(&next, 1099, bytes).is_none());
+    assert!(
+        PoolMoveBudget::begin(&next, 1100, bytes)
+            .unwrap()
+            .take(bytes)
+    );
+}
+
+/// Replaces title-filled copies in draining blocks as [`want_level`] does.
+/// The old copy is retired by the sweep, and slots can hold it until the
+/// new copy has been uploaded. Queue those slots to start the upload.
+#[cfg(windows)]
+fn move_out(all: &std::collections::BTreeSet<usize>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let bytes = *BYTES.get_or_init(|| {
+        PoolMoveBudget::bytes(victory_core::env::var("VICTORY_POOL_MOVE_MB").ok().as_deref())
+    });
+    let Some(mut budget) = PoolMoveBudget::begin(&NEXT, crate::host::now_ms(), bytes) else {
+        return;
+    };
+    let mut starts = Vec::new();
+    let mut replaced = Vec::new();
+    for &at in all {
+        if budget.0 == 0 {
+            break;
+        }
+        // SAFETY: the texture table is locked, as in `sweep_idle`.
+        let r = unsafe { &*(at as *const Resource) };
+        if !fills(&r.desc) || !r.host.placed.load(Relaxed) {
+            continue;
+        }
+        let Ok(mut made) = r.host.made.try_lock() else {
+            continue;
+        };
+        let Some((host, None)) = made.as_ref() else {
+            continue;
+        };
+        if host.committed
+            || host.tiled.is_some()
+            || !crate::pool::is_draining(&host.texture)
+            || crate::texture::host_wrote(at)
+            || !budget.take(host.bytes)
+        {
+            continue;
+        }
+        crate::texture::unstage(at as This);
+        r.host.grown.store(true, Relaxed);
+        if let Some(old) = made.take() {
+            replaced.push((crate::host::moment(), old));
+            starts.push(r.data() as u64);
+        }
+    }
+    if !starts.is_empty() {
+        REPLACED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(replaced);
+        POOL_MOVED[0].fetch_add(starts.len() as u64, Relaxed);
+        POOL_MOVED[1].fetch_add(bytes - budget.0, Relaxed);
+        crate::descriptor::host::textures_moved(starts);
+    }
+}
 
 /// Since the start: host copies made with a first level other than the
 /// title's, and their bytes; host copies replaced by one with more levels;
@@ -1626,13 +1745,13 @@ pub(crate) fn alias_of(this: This) -> Option<This> {
     use std::sync::atomic::Ordering::Relaxed;
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if this.is_null()
-        || !*ON.get_or_init(|| std::env::var_os("VICTORY_ALIAS_COPY").is_none_or(|v| v != "0"))
+        || !*ON.get_or_init(|| victory_core::env::var_os("VICTORY_ALIAS_COPY").is_none_or(|v| v != "0"))
     {
         return None;
     }
     static WHOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let whole =
-        *WHOLE.get_or_init(|| std::env::var_os("VICTORY_ALIAS_COPY").is_none_or(|v| v != "1"));
+    let whole = *WHOLE
+        .get_or_init(|| victory_core::env::var_os("VICTORY_ALIAS_COPY").is_none_or(|v| v != "1"));
     let r = resource(this);
     // A level count of 0 asks for a full chain: not counted here.
     let one = |d: &ResourceDesc| {
@@ -1692,7 +1811,7 @@ pub(crate) fn alias_of(this: This) -> Option<This> {
 #[cfg(windows)]
 fn lazy() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LAZY_TEXTURES").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LAZY_TEXTURES").is_none_or(|v| v != "0"))
 }
 
 /// Whether a texture described by `desc` takes its contents from title
@@ -1715,7 +1834,7 @@ pub(crate) fn title_fills(this: This) -> bool {
 fn texture_retry() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // On by default since 02 Dec 2026; `VICTORY_TEXTURE_RETRY=0` turns it off.
-    *ON.get_or_init(|| !std::env::var_os("VICTORY_TEXTURE_RETRY").is_some_and(|v| v == "0"))
+    *ON.get_or_init(|| !victory_core::env::var_os("VICTORY_TEXTURE_RETRY").is_some_and(|v| v == "0"))
 }
 
 #[cfg(windows)]
@@ -1996,8 +2115,8 @@ fn texture_floor_bytes(vram_budget: Option<u64>) -> u64 {
 /// Whether more host copies of textures the title fills may be made for
 /// shaders that pick textures by index (`draw.rs` `heap_textures`): always
 /// up to [`texture_floor_bytes`] bytes of them, beyond that while the card's
-/// memory in use by this process is under nine tenths of the budget the system
-/// gives it ([`room_percent`] says another share; `VICTORY_TEXTURE_BUDGET_MB`
+/// memory in use by this process is under the share of the budget set by
+/// [`room_percent`] (`VICTORY_TEXTURE_BUDGET_MB`
 /// sets a limit on those copies' bytes instead). Past the budget the system moves the card's memory into the PC's,
 /// which ended runs 20 and 24.
 #[cfg(windows)]
@@ -2006,7 +2125,7 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
     const WITHOUT_BUDGET: u64 = 4 << 30;
     static LIMIT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     let limit = *LIMIT.get_or_init(|| {
-        let mb = std::env::var("VICTORY_TEXTURE_BUDGET_MB").ok()?;
+        let mb = victory_core::env::var("VICTORY_TEXTURE_BUDGET_MB").ok()?;
         mb.trim().parse::<u64>().ok().map(|mb| mb << 20)
     });
     // (With the tiles of the copies made level by level, whose own bytes
@@ -2054,7 +2173,7 @@ pub(crate) fn targets_room_kept() -> u64 {
     use std::sync::atomic::Ordering::Relaxed;
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let most = *MOST.get_or_init(|| {
-        std::env::var("VICTORY_CARD_ROOM_FOR_TARGETS_MB")
+        victory_core::env::var("VICTORY_CARD_ROOM_FOR_TARGETS_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map_or(3072 << 20, |mb| mb.min(8192) << 20)
@@ -2092,7 +2211,10 @@ pub(crate) fn targets_room_kept() -> u64 {
 pub(crate) fn targets_settle_ms() -> u64 {
     static SETTLE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *SETTLE.get_or_init(|| {
-        std::env::var("VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0)
+        victory_core::env::var("VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0)
     })
 }
 
@@ -2175,7 +2297,9 @@ pub(crate) fn room_lately() -> bool {
 }
 
 /// The share of the card's budget, in percent, up to which host copies of
-/// textures picked by index are made ([`room`]): 90 unless
+/// textures picked by index are made ([`room`]). `VICTORY_CARD_LOAD_TO`
+/// sets it at least three points above the sweep's drain mark, up to 97.
+/// The default is 90 unless
 /// `VICTORY_TEXTURE_ROOM_PERCENT` says another (50 to 97). At 90 about a
 /// tenth of the budget, 1,020 MB of 10,200, stays unused while thousands of
 /// textures wait (runs 170-174); the card copies of title buffers from
@@ -2185,13 +2309,38 @@ pub(crate) fn room_lately() -> bool {
 fn room_percent() -> u64 {
     static PERCENT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *PERCENT.get_or_init(|| {
-        std::env::var("VICTORY_TEXTURE_ROOM_PERCENT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            // (nathanbzrr, RAZDA4A-XEN PR #1) `KLBF_8GB_SAFE=1` (off): 65, for an 8 GB card
-            // whose live budget falls to ~5.9 GB once the world is up.
-            .map_or(if crate::switch::on("KLBF_8GB_SAFE") { 65 } else { 90 }, |percent| percent.clamp(50, 97))
+        let percent = |name| victory_core::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok());
+        room_percent_for(
+            percent("VICTORY_CARD_LOAD_TO"),
+            percent("VICTORY_TEXTURE_ROOM_PERCENT"),
+            crate::switch::on("KLBF_8GB_SAFE"),
+        )
     })
+}
+
+#[cfg(windows)]
+fn room_percent_for(load_to: Option<u64>, room: Option<u64>, safe: bool) -> u64 {
+    if let Some(percent) = load_to {
+        return percent.clamp(crate::host::VRAM_DRAIN_PERCENT + 3, 97);
+    }
+    // `KLBF_8GB_SAFE=1` defaults to 65 for cards whose budget falls when the world loads.
+    room.map_or(if safe { 65 } else { 90 }, |percent| percent.clamp(50, 97))
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn card_load_to_stays_above_the_sweep_drain() {
+    let budget = 1000;
+    let used = 900;
+    let (_, released) = crate::host::vram_keep(budget, used);
+    let drain = (used - released) / (budget / 100);
+    assert_eq!(drain, 85);
+    assert_eq!(room_percent_for(Some(drain), None, false), drain + 3);
+    assert_eq!(room_percent_for(Some(93), Some(80), true), 93);
+    assert_eq!(room_percent_for(Some(100), None, false), 97);
+    assert_eq!(room_percent_for(None, None, false), 90);
+    assert_eq!(room_percent_for(None, None, true), 65);
+    assert_eq!(room_percent_for(None, Some(drain), true), drain);
 }
 
 /// For the card accounting line ([`card_accounting`]): the title texture
@@ -2203,7 +2352,7 @@ pub(crate) fn placed_known(address: u64, desc: &[u32; 14]) -> Option<This> {
     let mut key = *desc;
     key[1] = 0;
     key[13] = 0;
-    let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+    let map = PLACED_TEXTURES.read();
     map.get(&(address, key)).or_else(|| map.get(&(address, *desc))).map(|&r| r as This)
 }
 
@@ -2237,7 +2386,7 @@ pub(crate) fn placed_copies() -> Vec<(u64, u64, u64, u64)> {
 #[cfg(windows)]
 pub(crate) fn placed_copy_in(at: u64, len: u64) -> Option<u64> {
     let found: Vec<usize> = {
-        let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+        let map = PLACED_TEXTURES.read();
         map.range((at, [0u32; 14])..(at + len.max(1), [0u32; 14])).map(|(_, &r)| r).collect()
     };
     found.into_iter().find_map(|r| {
@@ -2489,7 +2638,9 @@ fn sweep_idle(trim: Option<([u64; 4], u64)>) -> (u64, u64) {
     use std::sync::atomic::Ordering::Relaxed;
     const IDLE_FRAMES: u64 = 4;
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SWEEP").is_none_or(|v| v != "0")) {
+    if !*ON
+        .get_or_init(|| victory_core::env::var_os("VICTORY_TEXTURE_SWEEP").is_none_or(|v| v != "0"))
+    {
         return (0, 0);
     }
     // Copies replaced by ones with more levels, as any let go.
@@ -2518,7 +2669,7 @@ fn sweep_idle(trim: Option<([u64; 4], u64)>) -> (u64, u64) {
     let hold = crate::pagekinds::lifetime_on() && gpu_only_hold();
     static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let keep = *KEEP
-        .get_or_init(|| !matches!(std::env::var("VICTORY_TEXTURE_KEEP").as_deref(), Ok("0") | Ok("1")));
+        .get_or_init(|| !matches!(victory_core::env::var("VICTORY_TEXTURE_KEEP").as_deref(), Ok("0") | Ok("1")));
     let (idle_ms, most) = match memory {
         Some([budget, used, ..]) if keep => {
             let raw = used;
@@ -2578,7 +2729,7 @@ fn sweep_idle(trim: Option<([u64; 4], u64)>) -> (u64, u64) {
     const PART: usize = 8192;
     static FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static WHOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let whole = *WHOLE.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SWEEP").is_some_and(|v| v == "whole"));
+    let whole = *WHOLE.get_or_init(|| victory_core::env::var_os("VICTORY_TEXTURE_SWEEP").is_some_and(|v| v == "whole"));
     let part = if most != u64::MAX {
         0
     } else if whole || idle_ms < 60_000 {
@@ -2706,6 +2857,9 @@ fn sweep_idle(trim: Option<([u64; 4], u64)>) -> (u64, u64) {
             }
         }
     }
+    if trim.is_none() && crate::pool::move_on() && crate::pool::has_draining_blocks() {
+        move_out(&all);
+    }
     if by_room {
         ROOM_LET_GO[2].fetch_add(1, Relaxed);
     }
@@ -2751,7 +2905,11 @@ fn let_go_freed(most: u64) -> u64 {
         0
     } else {
         *DEAD_MS.get_or_init(|| {
-            std::env::var("VICTORY_GPU_ONLY_DEAD_S").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(10) * 1000
+            victory_core::env::var("VICTORY_GPU_ONLY_DEAD_S")
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(10)
+                * 1000
         })
     };
     let pressure = most != u64::MAX;
@@ -2762,7 +2920,7 @@ fn let_go_freed(most: u64) -> u64 {
         let given_up = crate::host::long_ago(when, 60_000, 4);
         let expired = crate::host::long_ago(when, dead_ms, 4);
         let found: Vec<usize> = {
-            let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+            let map = PLACED_TEXTURES.read();
             map.range((at, [0u32; 14])..(at + len.max(1), [0u32; 14])).map(|(_, &r)| r).collect()
         };
         let mut released = false;
@@ -2864,7 +3022,7 @@ fn let_go_freed(most: u64) -> u64 {
 #[cfg(windows)]
 pub(crate) fn rule_copies(from: u64, most: u64) -> Vec<(u64, u64, u64, Option<crate::texture::Digest>, usize)> {
     let found: Vec<usize> = {
-        let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+        let map = PLACED_TEXTURES.read();
         map.range((from, [0u32; 14])..).map(|(_, &r)| r).take(4096).collect()
     };
     let mut out = Vec::new();
@@ -2905,7 +3063,7 @@ pub(crate) fn rule_copies(from: u64, most: u64) -> Vec<(u64, u64, u64, Option<cr
 #[cfg(windows)]
 pub(crate) fn texture_copy_over(at: u64) -> bool {
     let found: Vec<usize> = {
-        let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+        let map = PLACED_TEXTURES.read();
         map.range(..(at + 1, [0u32; 14])).rev().take(16).map(|(_, &r)| r).collect()
     };
     found.into_iter().any(|this| {
@@ -2975,7 +3133,10 @@ fn raw_guard(budget: u64, raw: u64) -> Option<(u64, u64)> {
     use std::sync::atomic::Ordering::Relaxed;
     static PCT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     let pct = (*PCT.get_or_init(|| {
-        std::env::var("VICTORY_VRAM_RAW_PCT").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|p| p.clamp(80, 99))
+        victory_core::env::var("VICTORY_VRAM_RAW_PCT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|p| p.clamp(80, 99))
     }))?;
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if budget == 0 || raw <= budget / 100 * pct {
@@ -3009,8 +3170,8 @@ static RAW_GUARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 pub(crate) fn unmap_exact() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("VICTORY_TEXTURE_SWEEP").is_none_or(|v| v != "0")
-            && std::env::var_os("VICTORY_UNMAP_EXACT").is_some_and(|v| v == "1")
+        victory_core::env::var_os("VICTORY_TEXTURE_SWEEP").is_none_or(|v| v != "0")
+            && victory_core::env::var_os("VICTORY_UNMAP_EXACT").is_some_and(|v| v == "1")
     })
 }
 
@@ -3259,7 +3420,7 @@ pub(crate) fn housekeeping() {
     use std::sync::atomic::Ordering::Relaxed;
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_HOUSEKEEPING_LOG").is_none_or(|v| v != "0")) {
+    if !*ON.get_or_init(|| victory_core::env::var_os("VICTORY_HOUSEKEEPING_LOG").is_none_or(|v| v != "0")) {
         return;
     }
     let now = crate::host::now_ms();
@@ -3299,6 +3460,14 @@ pub(crate) fn housekeeping() {
     let exact: [u64; 6] = std::array::from_fn(|i| EXACT[i].load(Relaxed));
     let free_ram = crate::host::available_physical_ram().map_or(0, |b| b >> 20);
     let blocks = crate::pool::texture_blocks();
+    if crate::pool::move_on() {
+        tracing::info!(
+            "memory housekeeping, texture pool moves since the start (VICTORY_POOL_MOVE=1): {} blocks given back, {} textures moved, {} MB moved",
+            blocks[7],
+            POOL_MOVED[0].load(Relaxed),
+            mb(POOL_MOVED[1].load(Relaxed)),
+        );
+    }
     static LAST_POOL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let last_pool = LAST_POOL.load(Relaxed);
     if (last_pool == 0 || now >= last_pool + 60_000)
@@ -3363,7 +3532,7 @@ pub(crate) fn housekeeping() {
         mb(ROOM_LET_GO[1].load(Relaxed)),
         ROOM_LET_GO[2].load(Relaxed),
         RAW_GUARD.load(Relaxed),
-        std::env::var("VICTORY_VRAM_RAW_PCT").unwrap_or_else(|_| "-".into()),
+        victory_core::env::var("VICTORY_VRAM_RAW_PCT").unwrap_or_else(|_| "-".into()),
         blocks[0],
         blocks[6],
         blocks[7],
@@ -3396,7 +3565,7 @@ pub(crate) fn housekeeping() {
             now[1],
             mb(now[2]),
             now[3] / 1000,
-            std::env::var("VICTORY_IDLE_EVICT_NOW").unwrap_or_else(|_| "0".into()),
+            victory_core::env::var("VICTORY_IDLE_EVICT_NOW").unwrap_or_else(|_| "0".into()),
             mb(targets_room_kept()),
             if TARGETS_RELEASED[0].load(Relaxed) == 1 { "yes" } else { "no" },
             TARGETS_RELEASED[1].load(Relaxed),
@@ -3668,7 +3837,7 @@ impl Drop for HostTexture {
 /// (never released), for the memory line.
 #[cfg(all(windows, feature = "diagnostics"))]
 pub(crate) fn placed_textures() -> u64 {
-    PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner()).len() as u64
+    PLACED_TEXTURES.read().len() as u64
 }
 
 /// Moves the host texture to `wanted` (a host texture state); the host
@@ -4260,8 +4429,10 @@ pub(crate) extern "system" fn create_at_address(
 /// its host texture is let go when nothing names it any more
 /// ([`let_go_idle`]) and made again on the next use.
 #[cfg(windows)]
-static PLACED_TEXTURES: std::sync::Mutex<std::collections::BTreeMap<(u64, [u32; 14]), usize>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static PLACED_TEXTURES: crate::striped::StripedRwLock<
+    std::collections::BTreeMap<(u64, [u32; 14]), usize>,
+    true,
+> = crate::striped::StripedRwLock::new(std::collections::BTreeMap::new());
 
 /// The placed textures asked for with filler words set, as asked
 /// (address and description): for [`PLACED_TWINS`].
@@ -4351,7 +4522,7 @@ pub(crate) fn texture_at_made(address: u64, desc: &[u32; 14]) -> Option<This> {
     let mut key = *desc;
     key[1] = 0;
     key[13] = 0;
-    let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+    let map = PLACED_TEXTURES.read();
     let found = map.get(&(address, key)).or_else(|| map.get(&(address, *desc)))?;
     Some(*found as This)
 }
@@ -4376,12 +4547,18 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
     static KEPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let raw = *desc;
     let mut key = *desc;
-    if !*KEPT.get_or_init(|| std::env::var_os("VICTORY_PLACED_FILLER").is_some_and(|v| v == "1")) {
+    if !*KEPT.get_or_init(|| victory_core::env::var_os("VICTORY_PLACED_FILLER").is_some_and(|v| v == "1")) {
         key[1] = 0;
         key[13] = 0;
     }
     let desc = &key;
-    let mut map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+    if crate::striped::enabled()
+        && raw == key
+        && let Some(&r) = PLACED_TEXTURES.read().get(&(address, key))
+    {
+        return Some(r as This);
+    }
+    let mut map = PLACED_TEXTURES.write();
     // How many resources the filler alone would have added (a count for
     // the log: `placed_filler_twins`).
     if raw != key {

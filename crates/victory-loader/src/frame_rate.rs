@@ -45,7 +45,7 @@
 /// (`victory-gpu`'s `frame`), 0 for no wait at all. `None` if unset or
 /// malformed (said why).
 pub fn asked_interval_ms() -> Option<f64> {
-    let spec = std::env::var("VICTORY_FRAME_INTERVAL_MS").ok()?;
+    let spec = victory_core::env::var("VICTORY_FRAME_INTERVAL_MS").ok()?;
     let ms = parse_interval_ms(&spec);
     if ms.is_none() {
         eprintln!("KLBF Lab: VICTORY_FRAME_INTERVAL_MS={spec}: expected milliseconds from 0 (no wait) to 1000");

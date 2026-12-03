@@ -216,7 +216,7 @@ static PREPARED: AtomicU64 = AtomicU64::new(0);
 /// The folder of the PC FSR DLL (`VICTORY_FSR_DLL`), where AMD's loader and
 /// frame generation DLL are looked for.
 fn dir() -> Option<std::path::PathBuf> {
-    let dll = std::path::PathBuf::from(std::env::var_os("VICTORY_FSR_DLL").filter(|p| !p.is_empty())?);
+    let dll = std::path::PathBuf::from(victory_core::env::var_os("VICTORY_FSR_DLL").filter(|p| !p.is_empty())?);
     dll.parent().map(std::path::Path::to_path_buf)
 }
 
@@ -225,7 +225,7 @@ fn dir() -> Option<std::path::PathBuf> {
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let asked = std::env::var_os("KLBF_FRAMEGEN").is_some_and(|v| v == "1");
+        let asked = victory_core::env::var_os("KLBF_FRAMEGEN").is_some_and(|v| v == "1");
         let on = asked && dir().is_some();
         if asked && !on {
             tracing::warn!("frame generation off: KLBF_FRAMEGEN=1 needs VICTORY_FSR_DLL (AMD's signed FidelityFX DLLs)");

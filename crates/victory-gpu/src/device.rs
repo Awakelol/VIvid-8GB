@@ -427,7 +427,7 @@ pub(crate) mod methods {
 
     fn mode() -> u8 {
         static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-        *MODE.get_or_init(|| match std::env::var("VICTORY_PIPELINE_METHODS").as_deref().map(str::trim) {
+        *MODE.get_or_init(|| match victory_core::env::var("VICTORY_PIPELINE_METHODS").as_deref().map(str::trim) {
             Ok("1") => 1,
             Ok("dump") => 2,
             _ => 0,

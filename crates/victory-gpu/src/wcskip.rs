@@ -18,7 +18,9 @@ static WC: Mutex<BTreeMap<usize, usize>> = Mutex::new(BTreeMap::new());
 static SKIPPED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 fn setting(names: [&str; 2]) -> Option<String> {
-    names.iter().find_map(|n| std::env::var(n).ok()).map(|v| v.trim().to_string())
+    victory_core::env::var_with_fallback(names[0], names[1])
+        .ok()
+        .map(|v| v.trim().to_string())
 }
 
 /// `VICTORY_SKIP_WC_BACK` / `KLBF_SKIP_WC_BACK`: on unless `0`.

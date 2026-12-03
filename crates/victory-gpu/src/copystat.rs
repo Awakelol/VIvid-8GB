@@ -176,7 +176,7 @@ fn taken(i: usize) -> u64 {
 /// How copies run: 0 guarded (as always), 1 plain, 2 not at all.
 pub(crate) fn mode() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_COPY_MODE").as_deref() {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_COPY_MODE").as_deref() {
         Ok("plain") => 1,
         Ok("none") => 2,
         _ => 0,
@@ -272,7 +272,7 @@ pub(crate) fn card_waited(us: u64, what: impl FnOnce() -> String) {
 /// what another has not finished writing.
 pub(crate) fn barrier_test() -> u8 {
     static TEST: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *TEST.get_or_init(|| match std::env::var("VICTORY_BARRIER_TEST").as_deref() {
+    *TEST.get_or_init(|| match victory_core::env::var("VICTORY_BARRIER_TEST").as_deref() {
         Ok("groups") => 1,
         Ok("indirect") => 2,
         Ok("both") => 3,
@@ -541,7 +541,7 @@ fn system_memory() -> (u64, u64) {
 /// write-watch askings and the title's faults wait meanwhile, 11-17 ms.)
 fn memory_map() -> u64 {
     static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *EVERY.get_or_init(|| match std::env::var("VICTORY_MEMORY_MAP") {
+    *EVERY.get_or_init(|| match victory_core::env::var("VICTORY_MEMORY_MAP") {
         Ok(v) => v.trim().parse().unwrap_or(6),
         Err(_) => 6,
     })
@@ -916,8 +916,8 @@ fn log_memory() {
             d[2],
             made[0],
             mb(made[1]),
-            std::env::var("VICTORY_WINDOW_KB").unwrap_or_else(|_| "4096".into()),
-            std::env::var("VICTORY_WINDOW_TAILS").unwrap_or_else(|_| "0".into()),
+            victory_core::env::var("VICTORY_WINDOW_KB").unwrap_or_else(|_| "4096".into()),
+            victory_core::env::var("VICTORY_WINDOW_TAILS").unwrap_or_else(|_| "0".into()),
             crate::shadow::COVERED_LET_GO.load(Relaxed),
             u8::from(crate::shadow::window_covered()),
         );

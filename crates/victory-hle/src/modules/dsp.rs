@@ -39,7 +39,7 @@ mod convolve;
 /// 1024-frame blocks are computed (TVs, phone calls, reverb). Read at each
 /// activation (rare).
 fn convolve_on() -> bool {
-    let on = std::env::var("VICTORY_DSP_CONVOLVE").is_ok_and(|v| v == "1");
+    let on = victory_core::env::var("VICTORY_DSP_CONVOLVE").is_ok_and(|v| v == "1");
     if on {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| tracing::info!(gain = gain(), "VICTORY_DSP_CONVOLVE: mono 1024-frame convolutions are computed"));
@@ -51,7 +51,7 @@ fn convolve_on() -> bool {
 /// (value estimated by ear; the hardware's scaling is not known).
 fn gain() -> f32 {
     static GAIN: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *GAIN.get_or_init(|| std::env::var("VICTORY_DSP_GAIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2.0))
+    *GAIN.get_or_init(|| victory_core::env::var("VICTORY_DSP_GAIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2.0))
 }
 
 static CONVOLVED_STREAMS: AtomicU64 = AtomicU64::new(0);
@@ -255,7 +255,8 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
 
 fn phone_silent() -> bool {
     static SILENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SILENT.get_or_init(|| std::env::var("KLBF_PHONE_SILENT").is_ok_and(|v| v.trim() == "1"))
+    *SILENT
+        .get_or_init(|| victory_core::env::var("KLBF_PHONE_SILENT").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Completes the command at once: a convolution's output block is its input
@@ -321,7 +322,7 @@ pub extern "system" fn XDspSubmitCommand(
 fn dry() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("VICTORY_DSP_DRY").is_ok_and(|v| v == "1");
+        let on = victory_core::env::var("VICTORY_DSP_DRY").is_ok_and(|v| v == "1");
         if on {
             tracing::info!("VICTORY_DSP_DRY: audio DSP blocks pass their input through (times the command's gains)");
         }

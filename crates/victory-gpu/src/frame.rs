@@ -36,7 +36,7 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 fn asked() -> Option<Duration> {
     static ASKED: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
     *ASKED.get_or_init(|| {
-        let spec = std::env::var("VICTORY_FRAME_INTERVAL_MS").ok()?;
+        let spec = victory_core::env::var("VICTORY_FRAME_INTERVAL_MS").ok()?;
         let ms = parse_ms(&spec);
         match ms {
             Some(d) => tracing::info!(interval = ?d, "frame interval of ours in place of the title's (VICTORY_FRAME_INTERVAL_MS)"),
@@ -159,7 +159,11 @@ fn next_tick(kind: u32) -> (u64, Duration) {
 fn fps_cap() -> Option<Duration> {
     static CAP: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
     *CAP.get_or_init(|| {
-        let fps: f64 = std::env::var("KLBF_FPS_CAP").ok()?.trim().parse().ok()?;
+        let fps: f64 = victory_core::env::var("KLBF_FPS_CAP")
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
         (fps > 0.0 && fps <= 1000.0).then(|| Duration::from_secs_f64(1.0 / fps))
     })
 }
@@ -207,7 +211,8 @@ pub(crate) extern "system" fn wait(
     // time-out shorter than a tick) answer as before.
     // `VICTORY_LATE_WAITS=1` sleeps to the next tick, as before.
     static SLEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*SLEEP.get_or_init(|| std::env::var_os("VICTORY_LATE_WAITS").is_some_and(|v| v == "1"))
+    if !*SLEEP
+        .get_or_init(|| victory_core::env::var_os("VICTORY_LATE_WAITS").is_some_and(|v| v == "1"))
         && limit >= wait
         && tick > last(kind).load(Ordering::Relaxed) + 1
     {
@@ -285,7 +290,7 @@ mod pace {
 
     fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("VICTORY_TIMER_LOG").is_ok_and(|v| v.trim() == "1"))
+        *ON.get_or_init(|| victory_core::env::var("VICTORY_TIMER_LOG").is_ok_and(|v| v.trim() == "1"))
     }
 
     pub(super) fn begun() {

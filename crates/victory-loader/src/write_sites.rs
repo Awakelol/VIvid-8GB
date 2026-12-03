@@ -285,7 +285,7 @@ pub unsafe fn apply(name: &str, base: usize, size: usize, list: &str) -> usize {
 /// # Safety
 /// As [`apply`].
 pub unsafe fn apply_asked(name: &str, base: usize, size: usize) {
-    let Some(file) = std::env::var_os("VICTORY_WRITE_SITES") else {
+    let Some(file) = victory_core::env::var_os("VICTORY_WRITE_SITES") else {
         return;
     };
     let Ok(list) = std::fs::read_to_string(Path::new(&file)) else {

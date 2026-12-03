@@ -32,6 +32,20 @@ pub(crate) const SOURCES: usize = 4;
 /// as often still fits 32 bits.
 pub(crate) const TIMES: u32 = 31;
 
+/// Opt in to the shader that skips empty groups and decides each group's
+/// budget fits in one scan per reservation attempt.
+pub(super) fn shader_source() -> std::borrow::Cow<'static, str> {
+    if victory_core::env::var_os("VICTORY_CLAMP_FAST").is_some_and(|v| v == "1") {
+        fast_shader_source().into()
+    } else {
+        SOURCE.into()
+    }
+}
+
+pub(super) fn fast_shader_source() -> String {
+    format!("#define CLAMP_FAST 1\n{SOURCE}")
+}
+
 pub(crate) const SOURCE: &str = r#"
 #define RS "SRV(t0), SRV(t1), SRV(t2), SRV(t3), SRV(t4), UAV(u0), UAV(u1)"
 ByteAddressBuffer src0 : register(t0);
@@ -61,8 +75,18 @@ uint load(uint source, uint at) {
 }
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
-void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint gi : SV_GroupIndex) {
     uint count = jobs.Load(0);
+#if CLAMP_FAST
+    uint first = group.x * 64u;
+    // The table is finalized before submission. Every lane of an empty
+    // group takes this exit, so no lane skips a barrier another reaches.
+    if (first >= count) {
+        return;
+    }
+#else
+    uint first = id.x - gi;
+#endif
     bool active = id.x < count;
     uint4 job = uint4(0, 0, 0, 0);
     uint record[5] = {0, 0, 0, 0, 0};
@@ -126,11 +150,38 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         InterlockedMax(largest_asked, asked, was);
         InterlockedAdd(all_asked, min(asked, 1u << 24), was);
     }
-    uint first = id.x - gi;
     uint n = count > first ? min(64u, count - first) : 0u;
     if (gi == 0 && n > 0) {
         uint before;
         budget.InterlockedOr(0, 0, before);
+#if CLAMP_FAST
+        uint refused;
+        uint biggest;
+        [allow_uav_condition]
+        while (true) {
+            uint next = before;
+            refused = 0;
+            biggest = 0;
+            for (uint j = 0; j < n; j++) {
+                uint c = costs[j];
+                uint fit = 1;
+                if (c > 0) {
+                    fit = (next < BUDGET && BUDGET - next >= c) ? 1u : 0u;
+                    next = fit != 0 ? next + c : (REST ? BUDGET : next);
+                    refused += 1 - fit;
+                    biggest = max(biggest, c);
+                }
+                fits[j] = fit;
+            }
+            // Fits are only read after the group barrier. A failed
+            // reservation overwrites all of them against the new budget.
+            if (next == before) break;
+            uint prev;
+            budget.InterlockedCompareExchange(0, before, next, prev);
+            if (prev == before) break;
+            before = prev;
+        }
+#else
         [allow_uav_condition]
         while (before < BUDGET) {
             uint next = before;
@@ -160,6 +211,7 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             }
             fits[k] = fit;
         }
+#endif
         // Diagnostics: the records that run empty for want of budget, and
         // the largest cost there was (small ones are not told).
         uint told;

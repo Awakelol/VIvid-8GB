@@ -55,7 +55,11 @@ fn mode() -> Mode {
         2 => return Mode::Console,
         _ => {}
     }
-    let m = match std::env::var("VICTORY_AFFINITY").ok().as_deref().map(str::trim) {
+    let m = match victory_core::env::var("VICTORY_AFFINITY")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
         Some("free") => Mode::Free,
         None | Some("") | Some("console") => Mode::Console,
         Some(other) => {

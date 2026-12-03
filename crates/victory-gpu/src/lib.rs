@@ -116,6 +116,7 @@ mod memory;
 mod shadow;
 // (Fox T) VICTORY_REFRESH_STALE=verify: the stale-page refresh's verify harness (W's hook calls it)
 mod stalecheck;
+mod striped;
 // (Fox T) VICTORY_NAN_METER=1: NaNs and infinities counted per program where they are stored
 #[cfg(feature = "diagnostics")]
 mod nanmeter;

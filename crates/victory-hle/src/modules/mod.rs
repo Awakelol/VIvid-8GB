@@ -63,6 +63,8 @@ pub(crate) fn all() -> Vec<HleModule> {
         xg::module(),
     ];
     #[cfg(windows)]
+    all.extend(kernel::clock::module());
+    #[cfg(windows)]
     all.push(affinity::module());
     #[cfg(windows)]
     all.push(apu::module());

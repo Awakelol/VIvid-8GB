@@ -85,7 +85,7 @@ fn build() -> [u8; 32] {
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
-            if let Some(value) = std::env::var_os(name) {
+            if let Some(value) = victory_core::env::var_os(name) {
                 bytes.extend_from_slice(value.as_encoded_bytes());
             }
             bytes.push(0);

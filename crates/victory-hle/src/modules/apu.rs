@@ -405,7 +405,7 @@ fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &
 fn opus_result() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("VICTORY_OPUS_RESULT").is_ok_and(|v| v == "1");
+        let on = victory_core::env::var("VICTORY_OPUS_RESULT").is_ok_and(|v| v == "1");
         if on {
             tracing::info!("VICTORY_OPUS_RESULT: Opus process results report state 1|2 and the target pitch");
         }

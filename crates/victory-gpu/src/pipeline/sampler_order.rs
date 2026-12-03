@@ -156,7 +156,7 @@ pub(crate) static NEW: AtomicU64 = AtomicU64::new(0);
 
 fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_SAMPLER_ORDER").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_SAMPLER_ORDER").is_some_and(|v| v == "1"))
 }
 
 /// A root signature that holds the one static sampler `k` and nothing else.

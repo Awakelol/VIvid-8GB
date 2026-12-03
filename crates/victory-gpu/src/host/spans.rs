@@ -69,7 +69,9 @@ fn on() -> bool {
     // `VICTORY_CARD_METER=1`, our card meter's switch, asks for them
     // too: they feed the frame log's card column ("all other lists").
     *ON.get_or_init(|| {
-        ["VICTORY_CARD_SPANS", "VICTORY_CARD_METER"].iter().any(|name| std::env::var_os(name).is_some_and(|v| v == "1"))
+        ["VICTORY_CARD_SPANS", "VICTORY_CARD_METER"]
+            .iter()
+            .any(|name| victory_core::env::var_os(name).is_some_and(|v| v == "1"))
     })
 }
 

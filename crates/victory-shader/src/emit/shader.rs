@@ -132,7 +132,7 @@ pub fn groups_split() -> bool {
 /// (the host probes each program now and then, one execution a list at most).
 pub fn groups_split_mode() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_GROUPS_SPLIT").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_GROUPS_SPLIT").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("2") => 2,
         _ => 0,

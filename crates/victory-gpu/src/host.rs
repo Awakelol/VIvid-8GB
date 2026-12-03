@@ -90,7 +90,7 @@ static RETIRED: [Mutex<std::collections::VecDeque<(u64, Retired)>>; 16] =
 /// The calling thread's part of [`RETIRED`] (part 0 without `VICTORY_RETIRED_PARTS=1`).
 fn retired_part() -> &'static Mutex<std::collections::VecDeque<(u64, Retired)>> {
     static ON: OnceLock<bool> = OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_RETIRED_PARTS").is_some_and(|v| v == "1")) {
+    if !*ON.get_or_init(|| victory_core::env::var_os("VICTORY_RETIRED_PARTS").is_some_and(|v| v == "1")) {
         return &RETIRED[0];
     }
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -162,6 +162,9 @@ pub(crate) fn available_physical_ram() -> Option<u64> {
     ok.then_some(m.ullAvailPhys)
 }
 
+/// The share of the budget the texture sweep drains to under pressure.
+pub(crate) const VRAM_DRAIN_PERCENT: u64 = 85;
+
 /// How long host copies of textures the title fills must have been idle to
 /// be let go, in milliseconds, and how many bytes of them go at most (the
 /// longest idle first): none but those of ten minutes while what is in use
@@ -184,9 +187,9 @@ pub(crate) fn vram_keep(budget: u64, used: u64) -> (u64, u64) {
     if used < share(88) {
         (KEPT_MS, u64::MAX)
     } else if used < share(95) {
-        (IDLE_MS, used - share(85))
+        (IDLE_MS, used - share(VRAM_DRAIN_PERCENT))
     } else {
-        (SHORT_MS, used - share(85))
+        (SHORT_MS, used - share(VRAM_DRAIN_PERCENT))
     }
 }
 
@@ -200,7 +203,8 @@ pub(crate) fn vram_keep(budget: u64, used: u64) -> (u64, u64) {
 /// `VICTORY_TEXTURE_KEEP=0`: 5 s there too, as before.
 pub(crate) fn vram_idle_ms(video_memory: Option<[u64; 4]>) -> u64 {
     static KEEP: OnceLock<bool> = OnceLock::new();
-    let keep = *KEEP.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_KEEP").is_none_or(|v| v != "0"));
+    let keep = *KEEP
+        .get_or_init(|| victory_core::env::var_os("VICTORY_TEXTURE_KEEP").is_none_or(|v| v != "0"));
     vram_idle_for(video_memory, keep)
 }
 
@@ -241,7 +245,7 @@ fn vram_idle_for(video_memory: Option<[u64; 4]>, keep: bool) -> u64 {
 /// lay in a texture made in the same tenth of a second, in a new block).
 fn wait_resident() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WAIT_RESIDENT").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WAIT_RESIDENT").is_none_or(|v| v != "0"))
 }
 
 /// The flag memory is made with that [`resident`] waits for.
@@ -257,7 +261,7 @@ pub(crate) fn not_resident() -> D3D12_HEAP_FLAGS {
 /// as the main source of hitches (about 25 s of a five-minute session); rewritten here.
 fn short_no_wait() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_BUFFER_NO_WAIT").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_BUFFER_NO_WAIT").is_some_and(|v| v == "1"))
 }
 
 /// Heap flags of the short-lived buffers ([`short_no_wait`]).
@@ -270,7 +274,7 @@ fn short_flags() -> D3D12_HEAP_FLAGS {
 /// ([`HostList::defer_refresh`]).
 fn refresh_coalesce() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_REFRESH_COALESCE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_REFRESH_COALESCE").is_some_and(|v| v == "1"))
 }
 
 /// The range (address, bytes) covering `last` and `new` if they touch or overlap.
@@ -299,7 +303,7 @@ fn refreshes_coalesce_only_when_they_touch() {
 /// card memory short). Idea from Paradoxo321's rodrion-vi.
 fn rebar_upload() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_REBAR_UPLOAD").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_REBAR_UPLOAD").is_some_and(|v| v == "1"))
 }
 
 /// Whether an upload buffer of `size` bytes may go in card memory ([`rebar_upload`]): up to 32 MiB, and the
@@ -466,7 +470,7 @@ static RESIDENT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic:
 /// scratch chunks.
 pub(crate) fn keep_freed() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_KEEP_FREED").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_KEEP_FREED").is_none_or(|v| v != "0"))
 }
 
 /// Effective idle timeout (in milliseconds) for system-RAM caches (staging
@@ -538,12 +542,12 @@ pub(crate) fn let_go_idle_now() -> Option<bool> {
     static GAP: OnceLock<u64> = OnceLock::new();
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if !*ON.get_or_init(|| {
-        std::env::var_os("VICTORY_IDLE_EVICT_NOW").is_some_and(|v| v == "1")
-            && std::env::var_os("VICTORY_SWEEP").is_none_or(|v| v != "0")
+        victory_core::env::var_os("VICTORY_IDLE_EVICT_NOW").is_some_and(|v| v == "1")
+            && victory_core::env::var_os("VICTORY_SWEEP").is_none_or(|v| v != "0")
     }) {
         return None;
     }
-    let gap = *GAP.get_or_init(|| std::env::var("VICTORY_IDLE_EVICT_NOW_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(100));
+    let gap = *GAP.get_or_init(|| victory_core::env::var("VICTORY_IDLE_EVICT_NOW_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(100));
     let now = now_ms();
     let last = LAST.load(Ordering::Relaxed);
     if (last != 0 && now < last + gap) || LAST.compare_exchange(last, now.max(1), Ordering::Relaxed, Ordering::Relaxed).is_err() {
@@ -569,27 +573,25 @@ pub(crate) fn let_go_idle_now() -> Option<bool> {
 /// had room, the bytes let go, and its microseconds.
 pub(crate) static EVICT_NOW: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
-/// Once a second, before a submission starts: lets go of what nothing
-/// names any more (copies of windows of title memory, staging buffers,
-/// host copies of textures the title fills).
-/// `VICTORY_SWEEP=0` keeps everything, as before.
-fn sweep() {
-    // The in-place probe and census, if asked for (`VICTORY_INPLACE_PROBE`).
-    crate::inplace::tick();
+static LAST_SWEEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn sweep_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP").is_none_or(|v| v != "0")) {
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_SWEEP").is_none_or(|v| v != "0"))
+}
+
+fn sweep_due() -> bool {
+    sweep_on() && now_ms() >= LAST_SWEEP.load(Ordering::Relaxed) + 1000
+}
+
+/// Lets go of what nothing names any more. Called at rest, under the
+/// submission lock, so no new flight can use a cache entry during the sweep.
+fn sweep(aside: bool) {
+    if !sweep_due() {
         return;
     }
-    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let now = now_ms();
-    let last = LAST.load(Ordering::Relaxed);
-    if now < last + 1000
-        || LAST
-            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
-            .is_err()
-    {
-        return;
-    }
+    LAST_SWEEP.store(now_ms(), Ordering::Relaxed);
+    let began = std::time::Instant::now();
     #[cfg(feature = "diagnostics")]
     crate::book::check();
     crate::residency::refresh();
@@ -610,6 +612,82 @@ fn sweep() {
     crate::list::let_go_idle_lists();
     // The housekeeping line, every five seconds.
     crate::resource::housekeeping();
+    use crate::framelog::{T, add};
+    add(T::Sweeps, 1);
+    add(
+        if aside {
+            T::SweepAsideUs
+        } else {
+            T::SweepInlineUs
+        },
+        began.elapsed().as_micros() as u64,
+    );
+}
+
+fn sweep_aside_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_SWEEP_ASIDE").is_some_and(|v| v == "1"))
+}
+
+fn recycle_aside() -> bool {
+    reset_worker::on() || sweep_aside_on()
+}
+
+fn check_cleanup_wait(result: windows::Win32::Foundation::WAIT_EVENT, work: &str) {
+    if result != windows::Win32::Foundation::WAIT_OBJECT_0 && recycle_aside() {
+        fail(format_args!(
+            "the event wait for {work} failed ({result:?})"
+        ));
+    }
+}
+
+/// Requests a sweep with at most one wake queued. The worker can use a
+/// gap after this submission, or try again when a later submission asks.
+fn request_sweep() -> bool {
+    use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+    static WORKER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
+    if !sweep_aside_on() || !sweep_on() {
+        return false;
+    }
+    if !sweep_due() {
+        return true;
+    }
+    let worker = WORKER.get_or_init(|| {
+        let (wake, requests) = sync_channel(1);
+        std::thread::Builder::new()
+            .name("victory-sweep".into())
+            .spawn(move || {
+                let Some(host) = host() else { return };
+                for () in requests {
+                    let mut submitted = host.submitted.lock().unwrap_or_else(|e| e.into_inner());
+                    if !sweep_due() {
+                        continue;
+                    }
+                    if flying()
+                        && late_free_present()
+                        && now_ms() > LAST_SWEEP.load(Ordering::Relaxed) + 1500
+                    {
+                        // With presents sent ahead, a long run may never
+                        // leave a gap. Make one as the inline sweep did.
+                        host.settle(&mut submitted, WHY_SYNC);
+                    }
+                    if flying() {
+                        continue;
+                    }
+                    // SAFETY: a plain fence query under the submission lock.
+                    let completed = unsafe { host.fence.GetCompletedValue() };
+                    if completed != u64::MAX && completed >= *submitted {
+                        sweep(true);
+                    }
+                }
+            })
+            .inspect_err(|error| tracing::warn!(%error, "no worker for the idle sweep"))
+            .ok()
+            .map(|_| wake)
+    });
+    worker
+        .as_ref()
+        .is_some_and(|wake| matches!(wake.try_send(()), Ok(()) | Err(TrySendError::Full(()))))
 }
 
 /// (crossducking, RAZDA4A-XEN, adapted) `KLBF_EMERGENCY_RECLAIM=1` (off): at each sweep
@@ -684,8 +762,15 @@ pub(crate) fn retire_resource(object: ID3D12Resource) {
 fn bury_lag() -> u64 {
     static LAG: OnceLock<u64> = OnceLock::new();
     *LAG.get_or_init(|| {
-        let default = if crate::residency::limited_host_ram() { 16 } else { 64 };
-        std::env::var("VICTORY_BURY_LAG").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+        let default = if crate::residency::limited_host_ram() {
+            16
+        } else {
+            64
+        };
+        victory_core::env::var("VICTORY_BURY_LAG")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
     })
 }
 
@@ -703,27 +788,50 @@ fn bury(finished: u64) {
     if done.is_empty() {
         return;
     }
-    if crate::cores::klbf_priority() {
-        // (KLBF_PRIORITY) COM releases on a thread below normal,
-        // not on the thread that waits for the card.
+    if sweep_aside_on() || crate::cores::klbf_priority() {
+        // COM releases run on this worker after the original eligibility
+        // check. KLBF_PRIORITY also lowers the worker's priority.
         static TO: OnceLock<Option<std::sync::mpsc::Sender<Vec<(u64, Retired)>>>> = OnceLock::new();
         let to = TO.get_or_init(|| {
             let (to, from) = std::sync::mpsc::channel::<Vec<(u64, Retired)>>();
             std::thread::Builder::new()
                 .name("victory-bury".into())
                 .spawn(move || {
-                    crate::cores::priority_if_asked("victory-bury", windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL);
-                    from.iter().for_each(drop);
+                    crate::cores::priority_if_asked(
+                        "victory-bury",
+                        windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
+                    );
+                    for done in from {
+                        drop_retired(done, true);
+                    }
                 })
                 .ok()
                 .map(|_| to)
         });
         if let Some(to) = to {
-            let _ = to.send(done);
+            if let Err(done) = to.send(done) {
+                drop_retired(done.0, false);
+            }
             return;
         }
     }
+    drop_retired(done, false);
+}
+
+fn drop_retired(done: Vec<(u64, Retired)>, aside: bool) {
+    use crate::framelog::{T, add};
+    let count = done.len() as u64;
+    let began = std::time::Instant::now();
     drop(done);
+    add(T::RetiredDropped, count);
+    add(
+        if aside {
+            T::RetiredAsideUs
+        } else {
+            T::RetiredInlineUs
+        },
+        began.elapsed().as_micros() as u64,
+    );
 }
 
 /// Objects [`retire`] dropped at once (no submission was running) and
@@ -745,7 +853,7 @@ const TRAIL_MOST: usize = 96;
 
 fn trail_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_TRAIL").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_TRAIL").is_none_or(|v| v != "0"))
 }
 
 /// Microseconds since the first call.
@@ -1359,7 +1467,7 @@ fn create() -> windows::core::Result<Host> {
         // stopped (run 54, 08:32:01 to 08:32:06). Left as it is by default:
         // whether the card is slower with the shaders it then keeps is not
         // known.
-        if std::env::var_os("VICTORY_D3D12_BACKGROUND").is_some_and(|v| v == "0")
+        if victory_core::env::var_os("VICTORY_D3D12_BACKGROUND").is_some_and(|v| v == "0")
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
             let set = device6.SetBackgroundProcessingMode(
@@ -1753,7 +1861,7 @@ pub(crate) struct HostList {
 /// lists are empty either way.
 pub(crate) fn lists_open() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LISTS_OPEN").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LISTS_OPEN").is_some_and(|v| v == "1"))
 }
 
 /// Since the last frame line: host lists left open ([`lists_open`]), the
@@ -1841,7 +1949,7 @@ fn trim_preludes_to(keep: usize) {
 /// `VICTORY_LAZY_PRELUDE=0`: made with the list, as before.
 fn lazy_prelude() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LAZY_PRELUDE").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LAZY_PRELUDE").is_none_or(|v| v != "0"))
 }
 
 /// Timestamps per list (diagnostics); commands past them are not timed.
@@ -1957,7 +2065,7 @@ fn refresh_kinds_line(frames: f64) {
 /// depth-equal: about 0.84 uses a frame in run-231).
 pub(crate) fn plane_now() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PLANE_NOW").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PLANE_NOW").is_some_and(|v| v == "1"))
 }
 
 /// (Fox T) Depth planes used before their pass, and those given their twin
@@ -2419,7 +2527,8 @@ pub(crate) fn dred_on() -> bool {
 pub(crate) fn dred_light() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        cfg!(feature = "diagnostics") && std::env::var_os("VICTORY_D3D12_DRED").is_some_and(|v| v == "light")
+        cfg!(feature = "diagnostics")
+            && victory_core::env::var_os("VICTORY_D3D12_DRED").is_some_and(|v| v == "light")
     })
 }
 
@@ -2434,7 +2543,8 @@ pub(crate) fn dred_any() -> bool {
 pub(crate) fn dred_faults() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        cfg!(feature = "diagnostics") && std::env::var_os("VICTORY_D3D12_DRED").is_some_and(|v| v == "faults")
+        cfg!(feature = "diagnostics")
+            && victory_core::env::var_os("VICTORY_D3D12_DRED").is_some_and(|v| v == "faults")
     })
 }
 
@@ -2479,7 +2589,7 @@ static BUDGET_NOTES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::ato
 /// crosses the bus.
 fn card_budget() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_INDIRECT_CARD_BUDGET").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_INDIRECT_CARD_BUDGET").is_none_or(|v| v != "0"))
 }
 
 /// Whether each list of a submission runs and is timed on its own, slow
@@ -2630,7 +2740,7 @@ fn spare_most() -> u64 {
 /// `VICTORY_SCRATCH_SPARE_MB`, if set: MiB.
 fn spare_set() -> Option<u64> {
     static SET: OnceLock<Option<u64>> = OnceLock::new();
-    *SET.get_or_init(|| std::env::var("VICTORY_SCRATCH_SPARE_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()))
+    *SET.get_or_init(|| victory_core::env::var("VICTORY_SCRATCH_SPARE_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()))
 }
 
 /// What the sweep keeps of the spare chunks under host memory pressure: up to [`SPARE_MOST`]
@@ -2660,7 +2770,7 @@ pub(crate) fn scratch_spare_most() -> u64 {
 /// `VICTORY_SCRATCH_POOL=0`: chunks of 4 MiB kept by their list, as before.
 fn scratch_pool() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SCRATCH_POOL").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_SCRATCH_POOL").is_none_or(|v| v != "0"))
 }
 
 /// Things of some sizes that nothing holds now, kept for whoever next asks
@@ -2960,7 +3070,7 @@ unsafe fn card_pass(list: &ID3D12GraphicsCommandList, span: &crate::shadow::Card
 /// a fetch that finds nothing and loses no shader write.
 fn rehash_runs() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_REHASH_RUNS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_CARD_REHASH_RUNS").is_some_and(|v| v == "1"))
 }
 
 /// Since the last frame-rate line, of our own passes over copies in the
@@ -2979,7 +3089,7 @@ static CARD_PASSES: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atom
 /// landings do not come here: `crate::land` has threads of its own.)
 fn wide_merge() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_MERGE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WIDE_MERGE").is_some_and(|v| v == "1"))
 }
 
 /// One declared range of a copy in the card's memory, in a submission.
@@ -3091,6 +3201,7 @@ struct Deferred {
     /// since the list last wrote title memory (source, bytes): the scratch
     /// buffer, its host address, its CPU address, and the fill's step.
     constants: std::collections::HashMap<(usize, usize), (ID3D12Resource, u64, usize, usize), std::hash::BuildHasherDefault<AddressHash>>,
+    title_writes: u64,
     /// (Fox draw-cost, meter) The same ranges, whatever the switch says.
     #[cfg(feature = "diagnostics")]
     constants_meter: std::collections::HashSet<(u64, u64), std::hash::BuildHasherDefault<AddressHash>>,
@@ -3139,6 +3250,9 @@ impl Deferred {
         self.gpu_written.clear();
         self.filled.clear();
         self.constants.clear();
+        if crate::draw::bind_cache_on() {
+            self.title_writes += 1;
+        }
         #[cfg(feature = "diagnostics")]
         self.constants_meter.clear();
     }
@@ -3171,7 +3285,7 @@ impl Drop for Deferred {
 /// bytes the title writes meanwhile).
 pub(crate) fn take_ahead() -> u8 {
     static ON: OnceLock<u8> = OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("VICTORY_TAKE_AHEAD").as_deref().map(str::trim) {
+    *ON.get_or_init(|| match victory_core::env::var("VICTORY_TAKE_AHEAD").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("2" | "verify") => 2,
         _ => 0,
@@ -3716,10 +3830,10 @@ pub(crate) fn late() -> bool {
 fn late_stage() -> u8 {
     static STAGE: OnceLock<u8> = OnceLock::new();
     *STAGE.get_or_init(|| {
-        if std::env::var_os("VICTORY_GPU_TIMING").is_some() {
+        if victory_core::env::var_os("VICTORY_GPU_TIMING").is_some() {
             return 0;
         }
-        match std::env::var("VICTORY_LATE_WAIT").as_deref() {
+        match victory_core::env::var("VICTORY_LATE_WAIT").as_deref() {
             Ok("1") => 1,
             Ok("2") => 2,
             Ok("3") => 3,
@@ -3819,7 +3933,7 @@ fn relay_exact() -> bool {
     // Stage 2 unless `VICTORY_RELAY=1` asks for the first one (the default
     // since the walls of the first room were found drawn in every run with
     // this set and in fewer than half without it).
-    *ON.get_or_init(|| relay() && std::env::var_os("VICTORY_RELAY").is_none_or(|v| v == "2"))
+    *ON.get_or_init(|| relay() && victory_core::env::var_os("VICTORY_RELAY").is_none_or(|v| v == "2"))
 }
 
 /// Whether the pieces the relay fetches from the card's memory come over the
@@ -3840,7 +3954,7 @@ fn relay_exact() -> bool {
 /// may be in what is fetched, as before.
 fn relay_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_RELAY_COPY").is_some_and(|v| v == "1"))
 }
 
 /// Told when something joins [`LINE`], for the thread that lands flights
@@ -3945,7 +4059,11 @@ mod relay_tests {
 fn late_most() -> usize {
     static MOST: OnceLock<usize> = OnceLock::new();
     *MOST.get_or_init(|| {
-        std::env::var("VICTORY_LATE_WAIT_LISTS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(256).max(1)
+        victory_core::env::var("VICTORY_LATE_WAIT_LISTS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(256)
+            .max(1)
     })
 }
 
@@ -3955,7 +4073,7 @@ fn late_most() -> usize {
 /// such a value from one that does not).
 fn late_writes() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LATE_WAIT_WRITES").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LATE_WAIT_WRITES").is_none_or(|v| v != "0"))
 }
 
 /// Per host copy, the ranges a submission's shaders may write, as declared
@@ -4162,8 +4280,11 @@ fn late_blocked(runs: &[&HostList]) -> Option<usize> {
 fn fill_is_titles(src: usize, len: usize) -> bool {
     const SMALL: usize = 64 << 10;
     static ON: OnceLock<bool> = OnceLock::new();
-    let on = *ON.get_or_init(|| std::env::var_os("VICTORY_FILL_TITLE").is_some_and(|v| v == "1"));
-    on && len <= SMALL && (crate::watch::written_since_taken(src, len) || !crate::watch::landed_lately(src, len, 600))
+    let on = *ON
+        .get_or_init(|| victory_core::env::var_os("VICTORY_FILL_TITLE").is_some_and(|v| v == "1"));
+    on && len <= SMALL
+        && (crate::watch::written_since_taken(src, len)
+            || !crate::watch::landed_lately(src, len, 600))
 }
 
 /// Diagnostics: the waits for flights, by what waited, why it was not done
@@ -4392,7 +4513,7 @@ fn copy_blocked(written: &[(usize, usize)], dst: usize, src: usize, len: usize) 
 /// still writing, as before.
 fn host_read_wait() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_HOST_READ_WAIT").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_HOST_READ_WAIT").is_some_and(|v| v == "1"))
 }
 
 /// Since the start: host-work reads of title memory the card steps' plan looked at, those
@@ -4568,7 +4689,7 @@ pub(crate) fn joins() -> (usize, usize) {
 
 fn joins_asked() -> (usize, usize) {
     static MOST: OnceLock<(usize, usize)> = OnceLock::new();
-    let of = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<usize>().ok());
+    let of = |name: &str| victory_core::env::var(name).ok().and_then(|v| v.trim().parse::<usize>().ok());
     let (parts, lists) = *MOST.get_or_init(|| (of("VICTORY_JOIN_PARTS").unwrap_or(1).max(1), of("VICTORY_JOIN_LISTS").unwrap_or(48).max(1)));
     #[cfg(feature = "diagnostics")]
     if let Some(on) = crate::ab::pick("VICTORY_JOIN_PARTS") {
@@ -5198,6 +5319,7 @@ mod card_steps;
 pub(crate) mod indirects;
 mod panel;
 mod place;
+pub(crate) mod reset_worker;
 mod segments;
 mod send;
 mod submit_worker;
@@ -5293,7 +5415,7 @@ mod late_tests {
 /// only the copy that held it did.
 fn join_copies() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_JOIN_COPIES").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_JOIN_COPIES").is_some_and(|v| v == "1"))
 }
 
 /// Since the last frame-rate line: title buffer copies recorded, and those
@@ -5317,7 +5439,7 @@ fn continues(last: (usize, usize, usize), next: (usize, usize, usize)) -> bool {
 /// See [`HostList::defer_gpu_write`].
 fn declare_once() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_DECLARE_ONCE").map_or(true, |v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_DECLARE_ONCE").map_or(true, |v| v != "0"))
 }
 
 /// The ranges the shaders of `runs` may write, per host copy, as declared.
@@ -5357,7 +5479,7 @@ fn declared_writes(runs: &[&HostList]) -> Vec<Declared> {
 /// runtime, the read requests that fail (with 2: every request).
 pub(crate) fn walls_trace() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WALLS_TRACE").is_some_and(|v| v == "1" || v == "2"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WALLS_TRACE").is_some_and(|v| v == "1" || v == "2"))
 }
 
 /// After `list` has run: the texels its read-backs copied into host
@@ -6362,7 +6484,7 @@ impl Host {
                     fence.SetEventOnCompletion(sent, event)?;
                     #[cfg(feature = "diagnostics")]
                     let _card = crate::timeline::card_wait(None);
-                    WaitForSingleObject(event, INFINITE);
+                    check_cleanup_wait(WaitForSingleObject(event, INFINITE), "relay copy");
                     return Ok(behind);
                 }
                 // In the order of the queue: the sends of title bytes so
@@ -6377,7 +6499,7 @@ impl Host {
                 fence.SetEventOnCompletion(sent, event)?;
                 #[cfg(feature = "diagnostics")]
                 let _card = crate::timeline::card_wait(None);
-                WaitForSingleObject(event, INFINITE);
+                check_cleanup_wait(WaitForSingleObject(event, INFINITE), "relay fetch");
                 Ok(after)
             })()
         };
@@ -6671,7 +6793,7 @@ impl Host {
                     self.queue.Signal(&self.fence, *submitted)?;
                     self.fence.SetEventOnCompletion(*submitted, self.event)?;
                     let was_working = working(false);
-                    WaitForSingleObject(self.event, INFINITE);
+                    check_cleanup_wait(WaitForSingleObject(self.event, INFINITE), "card copy-back");
                     stood(waiting);
                     working(was_working);
                     Ok(())
@@ -6963,11 +7085,19 @@ impl Host {
                             working(false);
                             #[cfg(feature = "diagnostics")]
                             let _card = crate::timeline::card_wait(Some(*submitted));
-                            WaitForSingleObject(self.event, INFINITE);
+                            check_cleanup_wait(
+                                WaitForSingleObject(self.event, INFINITE),
+                                "flights",
+                            );
                             stood(waiting);
                             working(true);
                         }
-                        Err(e) => tracing::warn!(error = %e, "submissions sent ahead not waited for"),
+                        Err(e) if recycle_aside() => {
+                            fail(format_args!("submissions sent ahead not waited for ({e})"))
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "submissions sent ahead not waited for")
+                        }
                     }
                 }
                 let gpu = waiting.elapsed();
@@ -7220,13 +7350,20 @@ impl Host {
         // sweep waits for a submission that finds none in the air: there is
         // one at every present).
         static SWEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let on_worker = request_sweep();
         if !behind {
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
-            sweep();
+            crate::inplace::tick();
+            if !on_worker {
+                sweep(false);
+            }
             SWEPT.store(now_ms(), Ordering::Relaxed);
-        } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500 {
+        } else if (!on_worker || upcheck::on())
+            && late_free_present()
+            && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500
+        {
             if let Some((first, _)) = asked_first.take() {
                 first.wait();
             }
@@ -7236,7 +7373,10 @@ impl Host {
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
-            sweep();
+            crate::inplace::tick();
+            if !on_worker {
+                sweep(false);
+            }
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
         let behind = late && flying();
@@ -7554,9 +7694,15 @@ impl Host {
                         working(false);
                         #[cfg(feature = "diagnostics")]
                         let _card = crate::timeline::card_wait(Some(*submitted));
-                        WaitForSingleObject(self.event, INFINITE);
+                        check_cleanup_wait(
+                            WaitForSingleObject(self.event, INFINITE),
+                            "a submission",
+                        );
                         stood(started);
                         working(true);
+                    }
+                    Err(e) if recycle_aside() => {
+                        fail(format_args!("host submission not waited for ({e})"))
                     }
                     Err(e) => tracing::warn!(error = %e, "host submission not waited for"),
                 }
@@ -8271,6 +8417,11 @@ impl HostList {
     /// See [`HostList::changed_something`].
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Relaxed)
+    }
+
+    /// Which submission-time version of title memory a new table CBV reads.
+    pub(crate) fn title_writes(&self) -> u64 {
+        self.deferred().title_writes
     }
 
     /// Whether any deferred steps or texture state transitions have been
@@ -9531,7 +9682,7 @@ pub(crate) static CONST_CHECKS: [std::sync::atomic::AtomicU64; 2] = [const { std
 /// mismatches).
 pub(crate) fn word_hash() -> u8 {
     static ON: OnceLock<u8> = OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("VICTORY_WORD_HASH").as_deref().map(str::trim) {
+    *ON.get_or_init(|| match victory_core::env::var("VICTORY_WORD_HASH").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("2" | "verify") => 2,
         _ => 0,
@@ -9747,7 +9898,7 @@ fn split_line(frames: f64) {
             "texture passes with no room per frame: {looks:.2} let idle copies go first ({:.1} ms, room after {room:.2}), {skipped:.2} \
              did not (VICTORY_FULL_LET_GO_MS={})",
             us / 1e3,
-            std::env::var("VICTORY_FULL_LET_GO_MS").unwrap_or_else(|_| "0".into()),
+            victory_core::env::var("VICTORY_FULL_LET_GO_MS").unwrap_or_else(|_| "0".into()),
         );
     }
 }
@@ -9768,7 +9919,9 @@ fn wide_refresh() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         wide_refresh_enabled(
-            std::env::var("VICTORY_WIDE_REFRESH").ok().as_deref(),
+            victory_core::env::var("VICTORY_WIDE_REFRESH")
+                .ok()
+                .as_deref(),
             std::thread::available_parallelism().ok().map(|n| n.get()),
         )
     })
@@ -9808,7 +9961,7 @@ thread_local! {
 
 fn batch_keep() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BATCH_KEEP").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BATCH_KEEP").is_some_and(|v| v == "1"))
 }
 
 /// Submissions whose [`Batch`] was this thread's kept one, since the start.
@@ -9938,7 +10091,7 @@ struct Batch {
 /// them would have to be a step that did not name them).
 fn refresh_pages() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_REFRESH_PAGES").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_REFRESH_PAGES").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("verify") => 2,
         _ => 0,
@@ -10005,7 +10158,7 @@ fn union_of(mut runs: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
 /// be 0; the title's own threads writing meanwhile would count too).
 fn narrow_writes() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_NARROW_WRITES").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_NARROW_WRITES").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("verify") => 2,
         _ => 0,
@@ -10058,7 +10211,7 @@ fn written_views(at: usize, len: usize) -> Vec<(usize, usize)> {
 /// (Coder W) `VICTORY_ASK_KEPT_EARLY=1` ([`Batch::flush_all`]).
 fn ask_kept_early() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_ASK_KEPT_EARLY").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_ASK_KEPT_EARLY").is_some_and(|v| v == "1"))
 }
 
 /// (Coder W, diagnostics) Flushes that left the ask ahead out ([`ask_kept_early`]).
@@ -10072,7 +10225,7 @@ pub(crate) static KEPT_EARLY: std::sync::atomic::AtomicU64 = std::sync::atomic::
 /// flush's refreshes from 2 copies (4 by default). Only those two thresholds.
 fn prepare_wide() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PREPARE_WIDE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PREPARE_WIDE").is_some_and(|v| v == "1"))
 }
 
 /// `VICTORY_REFRESH_ONCE=1` (default off): A copy's range brought up
@@ -10092,7 +10245,7 @@ fn prepare_wide() -> bool {
 /// skip would have missed": must read 0 for `=1` to be adopted).
 fn refresh_once() -> Once {
     static ON: OnceLock<Once> = OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("VICTORY_REFRESH_ONCE").as_deref().map(str::trim) {
+    *ON.get_or_init(|| match victory_core::env::var("VICTORY_REFRESH_ONCE").as_deref().map(str::trim) {
         Ok("1") => Once::On,
         Ok("verify") if cfg!(feature = "diagnostics") => Once::Verify,
         _ => Once::Off,
@@ -10158,7 +10311,7 @@ fn once_verify(shadow: &std::sync::Arc<crate::shadow::Shadow>, address: usize, l
 /// 6.5 ms (session play-1125-0203).
 fn ahead_of_writes() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_AHEAD").is_none_or(|v| v != "0") && wide_refresh() && crate::watch::light())
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_REFRESH_AHEAD").is_none_or(|v| v != "0") && wide_refresh() && crate::watch::light())
 }
 
 /// Whether everything a submission refreshes is brought up to date in one go,
@@ -10291,7 +10444,7 @@ fn front_runs(steps: impl Iterator<Item = Touch>) -> (Vec<(usize, usize, usize)>
 /// both ways, the submitting thread's is used, and plans that differ are counted (must be 0).
 fn plan_beside() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("VICTORY_PLAN_BESIDE").as_deref().map(str::trim) {
+    *MODE.get_or_init(|| match victory_core::env::var("VICTORY_PLAN_BESIDE").as_deref().map(str::trim) {
         Ok("1") => 1,
         Ok("verify") => 2,
         _ => 0,
@@ -10590,7 +10743,7 @@ mod written_spans_tests {
 /// submission goes on from its steps.
 fn wide_fills() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_FILLS").is_none_or(|v| v != "0") && wide_refresh())
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WIDE_FILLS").is_none_or(|v| v != "0") && wide_refresh())
 }
 
 /// Whether a submission's textures are brought up to date on several
@@ -10608,7 +10761,7 @@ fn wide_fills() -> bool {
 /// is then uploaded by a later list too, once more than needed.
 fn wide_textures() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_TEXTURES").is_none_or(|v| v != "0") && wide_refresh())
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WIDE_TEXTURES").is_none_or(|v| v != "0") && wide_refresh())
 }
 
 impl Batch {
@@ -11415,7 +11568,7 @@ impl Batch {
 fn wide_copy() -> Option<(usize, usize)> {
     static ON: OnceLock<Option<(usize, usize)>> = OnceLock::new();
     *ON.get_or_init(|| {
-        let v = std::env::var("VICTORY_WIDE_COPY").ok()?;
+        let v = victory_core::env::var("VICTORY_WIDE_COPY").ok()?;
         let v = v.trim();
         if v == "1" {
             return Some((8 << 20, 2 << 20));
@@ -11498,7 +11651,7 @@ pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: b
     // `VICTORY_COPY_ASK=1` asks first, as before.
     static ASK: OnceLock<bool> = OnceLock::new();
     let ask_first = title_dst
-        && *ASK.get_or_init(|| std::env::var_os("VICTORY_COPY_ASK").is_some_and(|v| v == "1"));
+        && *ASK.get_or_init(|| victory_core::env::var_os("VICTORY_COPY_ASK").is_some_and(|v| v == "1"));
     if ask_first && !crate::texture::committed(dst, len) {
         return;
     }
@@ -11762,7 +11915,7 @@ unsafe extern "system" {
 /// (run 24). On by default; `VICTORY_DIRECT_WRITES=0` writes as before.
 fn direct_writes() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_DIRECT_WRITES").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_DIRECT_WRITES").is_none_or(|v| v != "0"))
 }
 
 /// Copies host memory into title memory after a submission (what shaders
@@ -11999,7 +12152,7 @@ struct Meter {
 /// `0`: on the presenting thread, as before.
 fn meter_lines(lines: impl FnOnce() + Send + 'static) {
     static ON: OnceLock<bool> = OnceLock::new();
-    let on = *ON.get_or_init(|| std::env::var("VICTORY_METER_THREAD").is_ok_and(|v| v.trim() == "1"));
+    let on = *ON.get_or_init(|| victory_core::env::var("VICTORY_METER_THREAD").is_ok_and(|v| v.trim() == "1"));
     type Lines = Box<dyn FnOnce() + Send>;
     static TO: OnceLock<Option<Mutex<std::sync::mpsc::Sender<Lines>>>> = OnceLock::new();
     let to = on.then(|| {
@@ -12112,6 +12265,7 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         shape::line(frames);
         crate::draw::bind_same_line(frames);
+        crate::draw::bind_cache_line();
         crate::draw::table_memo_line(frames);
         crate::draw::table_named_only_line(frames);
         crate::resource::e5_line(frames);
@@ -12244,26 +12398,35 @@ impl Meter {
                     "textures picked by index, since the start: passes cut by a host-RAM cap {critical} critical, {soft} soft \
                      (VICTORY_TEXTURE_RAM_CAPS={}; host memory pressure now {}); partial answers of the runtime's views checked \
                      with the host {checked}, the host found more {more}, all there {whole} (VICTORY_MAPPED_CHECK={})",
-                    u8::from(crate::residency::soft_caps()),
-                    if crate::residency::pressured() { "on" } else { "off" },
-                    u8::from(std::env::var_os("VICTORY_MAPPED_CHECK").is_some_and(|v| v == "1"))
-                );
-                tracing::info!(
-                    "since the start: {} copies of a card-written texture into its aliased view after the list had uploaded that view                      from title memory (fxceless 19a45d1; skipped before); {} pipelines made again for the render target formats bound                      at their draw (VICTORY_TARGET_VARIANTS=0: off); {} views moved to their first level with memory kept the title's                      minimum level (ResourceMinLODClamp)",
-                    crate::texture::ALIAS_AFTER_UPLOAD.load(Ordering::Relaxed),
-                    crate::pipeline::variants_made(),
-                    crate::tiles::KEPT_MIN_LOD.load(Ordering::Relaxed)
-                );
-                tracing::info!(
-                    "since the start: {} table slots made with the unsigned twin of a 16-bit float buffer view, for shaders that move halves                      as integers (the face programs; VICTORY_HALF_VIEWS=0: off)",
-                    crate::draw::HALF_VIEWS_SHOWN.load(Ordering::Relaxed)
-                );
-            }
-            if crate::resource::held_only() {
-                let [copies, bytes, grown, whole] = [0, 1, 2, 3].map(|i| crate::resource::HELD[i].load(Ordering::Relaxed));
-                let [flipped, missed] = [0, 1].map(|i| crate::descriptor::host::FLIPPED[i].load(Ordering::Relaxed));
-                tracing::info!(
-                    "textures from the first level viewed (VICTORY_HELD_LEVELS=0: whole), since the start: {copies} host copies of the \
+                        u8::from(crate::residency::soft_caps()),
+                        if crate::residency::pressured() {
+                            "on"
+                        } else {
+                            "off"
+                        },
+                        u8::from(
+                            victory_core::env::var_os("VICTORY_MAPPED_CHECK")
+                                .is_some_and(|v| v == "1")
+                        )
+                    );
+                    tracing::info!(
+                        "since the start: {} copies of a card-written texture into its aliased view after the list had uploaded that view                      from title memory (fxceless 19a45d1; skipped before); {} pipelines made again for the render target formats bound                      at their draw (VICTORY_TARGET_VARIANTS=0: off); {} views moved to their first level with memory kept the title's                      minimum level (ResourceMinLODClamp)",
+                        crate::texture::ALIAS_AFTER_UPLOAD.load(Ordering::Relaxed),
+                        crate::pipeline::variants_made(),
+                        crate::tiles::KEPT_MIN_LOD.load(Ordering::Relaxed)
+                    );
+                    tracing::info!(
+                        "since the start: {} table slots made with the unsigned twin of a 16-bit float buffer view, for shaders that move halves                      as integers (the face programs; VICTORY_HALF_VIEWS=0: off)",
+                        crate::draw::HALF_VIEWS_SHOWN.load(Ordering::Relaxed)
+                    );
+                }
+                if crate::resource::held_only() {
+                    let [copies, bytes, grown, whole] =
+                        [0, 1, 2, 3].map(|i| crate::resource::HELD[i].load(Ordering::Relaxed));
+                    let [flipped, missed] =
+                        [0, 1].map(|i| crate::descriptor::host::FLIPPED[i].load(Ordering::Relaxed));
+                    tracing::info!(
+                        "textures from the first level viewed (VICTORY_HELD_LEVELS=0: whole), since the start: {copies} host copies of the \
                      levels viewed alone ({} MB on the card, {} MB of title memory whole), {grown} replaced by one with more levels, \
                      {flipped} slots made from their new view after its upload had run ({missed} written again first); {} uploads left \
                      out as the host copy held those bytes (VICTORY_TEXTURE_SAME=0: made); {} MB of texture blocks free; \
@@ -13675,7 +13838,10 @@ mod refresh_tests {
         use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         assert!(crate::safecopy::on());
         const LEN: usize = 24 * PAGE;
-        let rounds: usize = std::env::var("VICTORY_TEST_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+        let rounds: usize = victory_core::env::var("VICTORY_TEST_ROUNDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(120);
         let region = title(LEN, true);
         let dword = |at: usize| unsafe { &*((region + at) as *const AtomicU32) };
         let carded = [Carded::new(region, LEN, 3), Carded::new(region + 4 * PAGE + 1000, LEN - 6 * PAGE - 4, 5)];
@@ -13686,7 +13852,7 @@ mod refresh_tests {
         };
         // What was last written so, by offset.
         let mut undeclared = std::collections::HashMap::new();
-        let exact = std::env::var_os("VICTORY_SEND_CHANGED").is_some_and(|v| v != "0");
+        let exact = victory_core::env::var_os("VICTORY_SEND_CHANGED").is_some_and(|v| v != "0");
         let stop = AtomicBool::new(false);
         // Also when an assertion fails on one of the threads.
         struct Stop<'a>(&'a AtomicBool);
@@ -13971,7 +14137,7 @@ mod refresh_tests {
         }
         copy.update(region, 4 * PAGE);
         let written = copy.take_dirty();
-        if std::env::var_os("VICTORY_SEND_CHANGED").is_some_and(|v| v != "0") {
+        if victory_core::env::var_os("VICTORY_SEND_CHANGED").is_some_and(|v| v != "0") {
             assert_eq!(again, []);
             assert_eq!(written, [(2 * PAGE + 128, 2 * PAGE + 132), (2 * PAGE + 136, 2 * PAGE + 144)]);
         } else {
@@ -13995,7 +14161,7 @@ mod refresh_tests {
         const BIG: usize = 174 << 20;
         let watched = title(3000 * EACH, false);
         // `VICTORY_BENCH_HOLES=0`: views without holes.
-        let holes = std::env::var_os("VICTORY_BENCH_HOLES").is_none_or(|v| v != "0");
+        let holes = victory_core::env::var_os("VICTORY_BENCH_HOLES").is_none_or(|v| v != "0");
         let views = if holes { with_holes(1400 * EACH / PAGE) } else { title(1400 * EACH, true) };
         let there = |at: usize| !holes || (at - views) / PAGE % 4 != 3;
         let big = title(BIG, true);

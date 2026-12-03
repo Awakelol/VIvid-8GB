@@ -229,6 +229,20 @@ pub enum T {
     CpuRelayUs,
     CpuStorageUs,
     CpuOursUs,
+    RecycledResets,
+    ResetInlineUs,
+    ResetAsideUs,
+    ResetDiscarded,
+    Sweeps,
+    SweepInlineUs,
+    SweepAsideUs,
+    RetiredDropped,
+    RetiredInlineUs,
+    RetiredAsideUs,
+    /// Indirect clamp dispatches recorded, and indirect calls that reused
+    /// an open batch or window in place of recording another dispatch.
+    ClampsRecorded,
+    ClampsSkipped,
     Count,
 }
 
@@ -253,7 +267,7 @@ fn inside_text(t: &dyn Fn(T) -> f64, fia_max: f64) -> String {
          (VICTORY_CARD_FILLS_BATCH={}) | sends that found the card empty {:.1} of {:.1}; card idle split: while we were preparing {prep:.1} / \
          while landing {land:.1} / while the title recorded {:.1} ms | frames in the air at present: mean {:.2}, max {fia_max:.0} | CPU per \
          frame by thread group: title recording {:.1}, title other {:.1}, submit {:.1}, relay/copy-back {:.1}, storage {:.1}, other {:.1} ms \
-         (user+kernel)",
+         (user+kernel) | host fence wait yields/frame 0 (blocking waits); recycled resets {:.1}, {:.2} ms inline / {:.2} ms worker, +         {:.1} discarded on enqueue; sweeps {:.2}, {:.2} ms inline / {:.2} ms worker; retired drops {:.1}, {:.2} ms inline / {:.2} ms worker",
         t(T::InClampN),
         ms(T::InClampUs),
         t(T::Preludes),
@@ -298,6 +312,16 @@ fn inside_text(t: &dyn Fn(T) -> f64, fia_max: f64) -> String {
         ms(T::CpuRelayUs),
         ms(T::CpuStorageUs),
         ms(T::CpuOursUs),
+        t(T::RecycledResets),
+        ms(T::ResetInlineUs),
+        ms(T::ResetAsideUs),
+        t(T::ResetDiscarded),
+        t(T::Sweeps),
+        ms(T::SweepInlineUs),
+        ms(T::SweepAsideUs),
+        t(T::RetiredDropped),
+        ms(T::RetiredInlineUs),
+        ms(T::RetiredAsideUs),
     )
 }
 
@@ -370,7 +394,7 @@ impl Drop for Timed {
 
 pub fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| match std::env::var_os("VICTORY_FRAME_LOG") {
+    *ON.get_or_init(|| match victory_core::env::var_os("VICTORY_FRAME_LOG") {
         Some(v) => v != "0",
         None => cfg!(feature = "diagnostics"),
     })
@@ -706,6 +730,11 @@ fn per_second() {
     let frames = s.frames.max(1) as f64;
     let per: [f64; N] = std::array::from_fn(|i| totals[i].wrapping_sub(s.totals[i]) as i64 as f64 / frames);
     tracing::info!("per frame over the last {:.1} s ({} frames): {}", s.since.elapsed().as_secs_f64(), s.frames, inside_text(&|x| per[x as usize], s.fia_max as f64));
+    tracing::info!(
+        "indirect clamps per frame: {:.1} recorded / {:.1} skipped (batch or window reuse)",
+        per[T::ClampsRecorded as usize],
+        per[T::ClampsSkipped as usize],
+    );
     *s = Second { since: std::time::Instant::now(), totals, frames: 0, fia_max: 0, fia_last: fia };
 }
 

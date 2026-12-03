@@ -91,11 +91,14 @@ thread_local! {
 }
 
 fn meter_on() -> bool {
-    std::env::var_os("VICTORY_CHUNK_METER").is_some_and(|v| v == "1")
+    victory_core::env::var_os("VICTORY_CHUNK_METER").is_some_and(|v| v == "1")
 }
 
 fn count_asked() -> Option<u32> {
-    std::env::var("VICTORY_CHUNK_COUNT").ok().and_then(|v| v.trim().parse::<u32>().ok()).map(|n| n.clamp(5, 120))
+    victory_core::env::var("VICTORY_CHUNK_COUNT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(5, 120))
 }
 
 unsafe extern "C" fn sleep_called(regs: *mut Regs) {

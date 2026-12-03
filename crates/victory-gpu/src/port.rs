@@ -29,7 +29,7 @@ const MOST: u64 = 512 << 20;
 /// section stretches in-place through a dedicated host view.
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_PORT_CONSTANTS").is_ok_and(|v| v.trim() == "1") || everywhere())
+    *ON.get_or_init(|| victory_core::env::var("VICTORY_PORT_CONSTANTS").is_ok_and(|v| v.trim() == "1") || everywhere())
 }
 
 /// `KLBF_PORT_ALL=1` (off): the port for any of the title's memory that is one stretch of a
@@ -37,7 +37,7 @@ pub(crate) fn on() -> bool {
 /// eikkapine/victory-amd (GPL-3.0), rewritten.
 fn everywhere() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KLBF_PORT_ALL").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("KLBF_PORT_ALL").is_some_and(|v| v == "1"))
 }
 
 struct Region {

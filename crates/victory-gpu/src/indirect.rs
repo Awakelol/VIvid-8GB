@@ -304,7 +304,7 @@ fn make_for(device: &ID3D12Device) -> windows::core::Result<Clamp> {
 /// dispatch packets and group numbers are the same; D3D12 does not look at
 /// indirect counts. Other cards stay at 65,535.
 fn widest(amd: bool) -> u32 {
-    let on = std::env::var_os("VICTORY_INDIRECT_WIDE").is_none_or(|v| v != "0");
+    let on = victory_core::env::var_os("VICTORY_INDIRECT_WIDE").is_none_or(|v| v != "0");
     if amd && on { 1 << 20 } else { 65_535 }
 }
 
@@ -325,7 +325,7 @@ pub(crate) fn amd(device: &ID3D12Device) -> bool {
 /// (`VICTORY_INDIRECT_REST=1`; off by default so one oversized record takes
 /// nothing and later valid draws still run).
 fn rest() -> u32 {
-    u32::from(std::env::var("VICTORY_INDIRECT_REST").is_ok_and(|v| v == "1"))
+    u32::from(victory_core::env::var("VICTORY_INDIRECT_REST").is_ok_and(|v| v == "1"))
 }
 
 /// (`KLBF_TREE_FIX=1`; off: 2^27 as before) Each host list's budget, as a power of two:
@@ -336,7 +336,7 @@ fn rest() -> u32 {
 /// garbage is a few tenths of a second of card time, under the 2 s device-removal limit.
 pub(crate) fn budget_shift() -> u32 {
     static SHIFT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *SHIFT.get_or_init(|| budget_shift_for(std::env::var_os("KLBF_TREE_FIX").as_deref()))
+    *SHIFT.get_or_init(|| budget_shift_for(victory_core::env::var_os("KLBF_TREE_FIX").as_deref()))
 }
 
 fn budget_shift_for(switch: Option<&std::ffi::OsStr>) -> u32 {
@@ -348,7 +348,7 @@ fn budget_shift_for(switch: Option<&std::ffi::OsStr>) -> u32 {
 fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp> {
     // Terrain writes (x, 0, 0) for
     // one-dimensional mesh programs, leaving beaches and shores black.
-    let one_dim = std::env::var_os("VICTORY_MESH_ONE_DIM").is_some_and(|v| v == "1");
+    let one_dim = victory_core::env::var_os("VICTORY_MESH_ONE_DIM").is_some_and(|v| v == "1");
     make_with_mesh_one_dim(device, source, one_dim)
 }
 
@@ -642,6 +642,7 @@ fn record_clamp_with(
             l.SetComputeRootUnorderedAccessView(3, dst_gpu);
             l.SetComputeRootUnorderedAccessView(4, budget);
             l.Dispatch(records.div_ceil(64), 1, 1);
+            crate::framelog::add(crate::framelog::T::ClampsRecorded, 1);
         }
         l.barriers_counted(&second[skip..]);
     }
@@ -653,7 +654,17 @@ fn batch_clamp() -> Option<&'static Clamp> {
     static CLAMP: std::sync::OnceLock<Option<Clamp>> = std::sync::OnceLock::new();
     CLAMP
         .get_or_init(|| {
-            let made = host().ok_or_else(windows::core::Error::empty).and_then(|h| make_from(&h.device, batch::SOURCE));
+            let made = host().ok_or_else(windows::core::Error::empty).and_then(|h| {
+                let source = batch::shader_source();
+                make_from(&h.device, &source).or_else(|e| {
+                    if matches!(source, std::borrow::Cow::Owned(_)) {
+                        tracing::warn!(error = %e, "fast batched argument clamp unavailable; using the original shader");
+                        make_from(&h.device, batch::SOURCE)
+                    } else {
+                        Err(e)
+                    }
+                })
+            });
             match made {
                 Ok(c) => Some(c),
                 Err(e) => {
@@ -700,6 +711,7 @@ pub(crate) fn open_batch(
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(crate::copystat::C::IndirectBounded, 1);
     batch::record(c, &list.list, (&dst, before), budget, sources, jobs);
+    crate::framelog::add(crate::framelog::T::ClampsRecorded, 1);
     // SAFETY: the list's own upload memory of that many bytes, 256-byte
     // aligned, until it is reset.
     Some((unsafe { batch::Table::new(at, base, ids) }, dst))
@@ -1086,8 +1098,11 @@ void main() {
         let Some(mut gpu) = WarpHarness::on(false) else {
             return;
         };
-        let other = std::env::var("VICTORY_BENCH_CS").ok().map(|f| std::fs::read_to_string(f).unwrap());
-        let source: &'static str = other.map_or(crate::host::CARD_COMPARE, |s| Box::leak(s.into_boxed_str()));
+        let other = victory_core::env::var("VICTORY_BENCH_CS")
+            .ok()
+            .map(|f| std::fs::read_to_string(f).unwrap());
+        let source: &'static str =
+            other.map_or(crate::host::CARD_COMPARE, |s| Box::leak(s.into_boxed_str()));
         let walked_alone = source.contains("SV_DispatchThreadID");
         let compare = compile_cs(&gpu.device, source).expect("the compare must compile");
         let now = gpu.default_uav(256 << 20);
@@ -1138,7 +1153,9 @@ void main() {
     #[test]
     #[ignore]
     fn raw_loads_past_views() {
-        let Some(mut gpu) = WarpHarness::on(std::env::var_os("VICTORY_BENCH_WARP").is_some()) else {
+        let Some(mut gpu) =
+            WarpHarness::on(victory_core::env::var_os("VICTORY_BENCH_WARP").is_some())
+        else {
             return;
         };
         const SOURCE: &str = r#"
@@ -1308,10 +1325,15 @@ void main(uint3 id : SV_DispatchThreadID, uint g : SV_GroupIndex) {
     #[test]
     #[ignore]
     fn descriptors_written_under_readers() {
-        let Some(mut gpu) = WarpHarness::on(std::env::var_os("VICTORY_BENCH_WARP").is_some()) else {
+        let Some(mut gpu) =
+            WarpHarness::on(victory_core::env::var_os("VICTORY_BENCH_WARP").is_some())
+        else {
             return;
         };
-        let seconds = std::env::var("VICTORY_BENCH_S").ok().and_then(|v| v.parse().ok()).unwrap_or(5u64);
+        let seconds = victory_core::env::var("VICTORY_BENCH_S")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5u64);
         const SOURCE: &str = r#"
 #define RS "RootConstants(num32BitConstants=1,b0), DescriptorTable(SRV(t0,numDescriptors=2,flags=DESCRIPTORS_VOLATILE)), UAV(u0)"
 cbuffer C : register(b0) { uint odd; }
@@ -1551,7 +1573,9 @@ void main(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {
     #[test]
     #[ignore]
     fn textures_read_in_another_dimension() {
-        let Some(mut gpu) = WarpHarness::on(std::env::var_os("VICTORY_BENCH_WARP").is_some()) else {
+        let Some(mut gpu) =
+            WarpHarness::on(victory_core::env::var_os("VICTORY_BENCH_WARP").is_some())
+        else {
             return;
         };
         const SOURCE: &str = r#"
@@ -1713,7 +1737,9 @@ void main(uint3 t : SV_DispatchThreadID) {
     #[test]
     #[ignore]
     fn loads_far_outside_views() {
-        let Some(mut gpu) = WarpHarness::on(std::env::var_os("VICTORY_BENCH_WARP").is_some()) else {
+        let Some(mut gpu) =
+            WarpHarness::on(victory_core::env::var_os("VICTORY_BENCH_WARP").is_some())
+        else {
             return;
         };
         const SOURCE: &str = r#"
@@ -1885,11 +1911,14 @@ void main(uint3 t : SV_DispatchThreadID) {
     #[test]
     #[ignore]
     fn new_blocks_under_readers() {
-        if let Ok(way) = std::env::var("VICTORY_BLOCK_WAY") {
+        if let Ok(way) = victory_core::env::var("VICTORY_BLOCK_WAY") {
             return new_blocks(&way);
         }
-        let times: u32 = std::env::var("VICTORY_BENCH_N").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
-        let seconds = std::env::var("VICTORY_BENCH_S").unwrap_or_else(|_| "30".into());
+        let times: u32 = victory_core::env::var("VICTORY_BENCH_N")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3);
+        let seconds = victory_core::env::var("VICTORY_BENCH_S").unwrap_or_else(|_| "30".into());
         // "never": never resident, what must lose the device. "fresh-": no
         // block goes (280 of them, 18 GB), so each has addresses no block had.
         for way in ["fresh-made", "fresh-waited", "fresh-enqueued", "made", "waited", "enqueued", "never"] {
@@ -1919,7 +1948,10 @@ void main(uint3 t : SV_DispatchThreadID) {
         };
         const SLOTS: usize = 64;
         const BLOCK: u64 = 64 << 20;
-        let seconds = std::env::var("VICTORY_BENCH_S").ok().and_then(|v| v.parse().ok()).unwrap_or(30u64);
+        let seconds = victory_core::env::var("VICTORY_BENCH_S")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30u64);
         const SOURCE: &str = r#"
 #define RS "DescriptorTable(SRV(t0,numDescriptors=64,flags=DESCRIPTORS_VOLATILE|DATA_VOLATILE)), UAV(u0)"
 Texture2D<float4> t[64] : register(t0);
@@ -2022,7 +2054,10 @@ void main(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {
         let stop = AtomicBool::new(false);
         // Blocks; microseconds making a block, the longest; waiting, the longest.
         let counts: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
-        let threads: usize = std::env::var("VICTORY_BENCH_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+        let threads: usize = victory_core::env::var("VICTORY_BENCH_THREADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
         let started = std::time::Instant::now();
         let lost = std::thread::scope(|scope| {
             for thread in 0..threads {
@@ -3336,16 +3371,29 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_DispatchThreadID) {
         let Some(mut warp) = WarpHarness::new() else {
             return;
         };
+        for (fast, source) in [(false, batch::SOURCE), (true, &batch::fast_shader_source())] {
+            check_batch_charges(&mut warp, source, fast);
+        }
+    }
+
+    fn check_batch_charges(warp: &mut WarpHarness, source: &str, fast: bool) {
         // With a refused record taking the rest (`VICTORY_INDIRECT_REST=1`, off by default), as
         // the last case's charge (the whole budget) assumes.
-        let source = batch::SOURCE.replace("REST ?", "true ?");
+        let source = source.replace("REST ?", "true ?");
         let pass = make_from(&warp.device, &source).expect("the batched clamp must compile on WARP");
         const BUDGET: u32 = 1 << 27;
         // 2^26 vertices each, as much as a draw is let run: two fill it.
-        for (times, records, filled) in [(1u32, 3u64, 2usize), (2, 1, 1), (1, 1, 1), (3, 1, 0)] {
+        for (times, records, filled) in [
+            (1u32, 3u64, 2usize),
+            (2, 1, 1),
+            (1, 1, 1),
+            (3, 1, 0),
+            (1, 65, 2),
+        ] {
             let (_src, src_ptr, src_gpu) = warp.shared_buffer(64 << 10);
             let (_budget, budget_ptr, budget_gpu) = warp.shared_buffer(256);
-            let (back, back_ptr, _) = warp.shared_buffer(1024);
+            let bytes = records * u64::from(batch::SLOT);
+            let (back, back_ptr, _) = warp.shared_buffer(bytes);
             let (_table, table_ptr, table_gpu) = warp.shared_buffer(batch::TABLE);
             let dst = warp.default_uav(64 << 10);
             batch::record(&pass, &warp.list, (&dst, D3D12_RESOURCE_STATE_COMMON), budget_gpu, [src_gpu; 4], table_gpu);
@@ -3367,7 +3415,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_DispatchThreadID) {
             // SAFETY: an open list; the records are readable as arguments.
             unsafe {
                 warp.list.barriers_counted(&[transition(&dst, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
-                warp.list.CopyBufferRegion(&back, 0, &dst, 0, 256);
+                warp.list.CopyBufferRegion(&back, 0, &dst, 0, bytes);
             }
             warp.submit_and_wait();
             // SAFETY: the list has run; mapped words.
@@ -3377,9 +3425,16 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_DispatchThreadID) {
                     (0..records as usize).map(|r| back_ptr.cast::<u32>().add(r * batch::SLOT as usize / 4).read_volatile()).collect(),
                 )
             };
-            assert_eq!(out.iter().filter(|&&v| v == 1 << 22).count(), filled, "{times} times {records}: {out:?}");
+            assert_eq!(
+                out.iter().filter(|&&v| v == 1 << 22).count(),
+                filled,
+                "{times} times {records}, fast={fast}: {out:?}"
+            );
             assert!(out.iter().all(|&v| v == 0 || v == 1 << 22));
-            assert_eq!(spent, BUDGET.min((1 << 26) * times * records as u32));
+            assert_eq!(
+                u64::from(spent),
+                u64::from(BUDGET).min((1 << 26) * u64::from(times) * records)
+            );
         }
     }
 

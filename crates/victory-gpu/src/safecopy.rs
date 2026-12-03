@@ -322,7 +322,7 @@ pub(crate) unsafe fn put_changed(dst: *mut u8, was: &[u8], now: &[u8]) -> bool {
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("VICTORY_SAFE_COPY").is_none_or(|v| v != "0");
+        let on = victory_core::env::var_os("VICTORY_SAFE_COPY").is_none_or(|v| v != "0");
         if on {
             crate::watch::install();
         }

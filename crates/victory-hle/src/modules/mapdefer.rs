@@ -118,7 +118,7 @@ fn batch_setting() -> Option<(usize, u64)> {
     }
     static SET: std::sync::OnceLock<Option<(usize, u64)>> = std::sync::OnceLock::new();
     *SET.get_or_init(|| {
-        let v = std::env::var("VICTORY_MAP_DEFER_BATCH").ok()?;
+        let v = victory_core::env::var("VICTORY_MAP_DEFER_BATCH").ok()?;
         let v = v.trim();
         if v.is_empty() || v == "0" {
             return None;
@@ -172,7 +172,7 @@ pub(crate) fn on() -> bool {
     {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let on = std::env::var_os("VICTORY_MAP_DEFER").is_some_and(|v| v == "1");
+            let on = victory_core::env::var_os("VICTORY_MAP_DEFER").is_some_and(|v| v == "1");
             tracing::info!(on, "VICTORY_MAP_DEFER: unmappings of the title's mapping calls applied on the victory-map thread");
             on
         })

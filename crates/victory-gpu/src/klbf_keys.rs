@@ -72,7 +72,7 @@ fn action_of(message: u32, wparam: usize, lparam: isize) -> Option<Action> {
 /// Whether our launcher (play.ps1, `KLBF_LAUNCHER`) started the game: it acts on exit codes 10 and 11.
 pub fn launcher() -> bool {
     static OURS: OnceLock<bool> = OnceLock::new();
-    *OURS.get_or_init(|| std::env::var_os("KLBF_LAUNCHER").is_some_and(|v| !v.is_empty()))
+    *OURS.get_or_init(|| victory_core::env::var_os("KLBF_LAUNCHER").is_some_and(|v| !v.is_empty()))
 }
 
 /// Whether `action` acts for this start: F10 / F11 only under our launcher.
@@ -127,7 +127,7 @@ pub(crate) fn with_hints(hwnd: usize, caption: String) -> String {
     if let Some(notice) = notice_now() {
         return format!("{caption}  \u{2014}  {notice}");
     }
-    if std::env::var_os("KLBF_LAUNCHER").is_none() {
+    if victory_core::env::var_os("KLBF_LAUNCHER").is_none() {
         return caption;
     }
     match measure(hwnd, &caption).and_then(|([c, h, room], sp)| spaces(c, h, sp, room)) {

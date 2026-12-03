@@ -40,7 +40,7 @@ fn half_views_on() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_HALF_VIEWS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_HALF_VIEWS").is_none_or(|v| v != "0"))
 }
 
 #[cfg(test)]
@@ -53,21 +53,21 @@ thread_local! {
 /// also on typed image and buffer stores, not only on float colour exports.
 fn nan_guard_stores() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_NAN_GUARD_STORES").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_NAN_GUARD_STORES").is_some_and(|v| v == "1"))
 }
 
 /// (D1) `VICTORY_D16_BITS` (default 1; =0 as before): d16 loads and gathers through views
 /// of integer formats keep their 16 bits where no view-kind word says ([`Lower::d16_bits`]).
 fn d16_bits_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_D16_BITS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_D16_BITS").is_none_or(|v| v != "0"))
 }
 
 /// `VICTORY_D16_VIEW_KINDS` (default 1; =0: off): the default view-kind bits for d16 accesses
 /// ([`Lower::integer_view`]).
 pub fn d16_view_kinds() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_D16_VIEW_KINDS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_D16_VIEW_KINDS").is_none_or(|v| v != "0"))
 }
 
 /// (portB) Counters of the d16 / halves accesses lowered by each mechanism, since the start.
@@ -180,7 +180,7 @@ pub fn counted_halves() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_COUNT32").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BVH_COUNT32").is_some_and(|v| v == "1"))
 }
 
 #[cfg(test)]
@@ -207,7 +207,7 @@ pub fn fault_note_once() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_FAULT_NOTE_ONCE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_FAULT_NOTE_ONCE").is_some_and(|v| v == "1"))
 }
 
 /// (Coder W) `VICTORY_BASE_REUSE=1`: a `global_*` access whose address registers are the
@@ -222,7 +222,7 @@ pub fn base_reuse() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_BASE_REUSE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_BASE_REUSE").is_some_and(|v| v == "1"))
 }
 
 /// [`lower`]; `counted`: the lanes past a dispatch's count of threads leave
@@ -758,7 +758,7 @@ pub(super) fn loops_wave(native: &NativeProgram) -> bool {
     #[allow(clippy::unnecessary_literal_unwrap)]
     let mode = test.unwrap_or_else(|| {
         static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-        *MODE.get_or_init(|| match std::env::var("VICTORY_LOOPS_WAVE").ok().as_deref().map(str::trim) {
+        *MODE.get_or_init(|| match victory_core::env::var("VICTORY_LOOPS_WAVE").ok().as_deref().map(str::trim) {
             Some("1") => 1,
             Some("2") => 2,
             _ => 0,
@@ -781,7 +781,7 @@ pub(super) fn lds_first_init() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LDS_FIRST_INIT").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LDS_FIRST_INIT").is_some_and(|v| v == "1"))
 }
 
 /// Set-ups of shared memory [`lds_first_init`] made unconditional, over every program
@@ -1181,7 +1181,7 @@ fn f16_nearest_on() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_F16_NEAREST").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_F16_NEAREST").is_some_and(|v| v == "1"))
 }
 
 #[cfg(test)]
@@ -1194,7 +1194,7 @@ thread_local! {
 /// ([`super::own_bits`]).
 fn own_bits_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_OWN_BITS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WAVE_OWN_BITS").is_none_or(|v| v != "0"))
 }
 
 /// What the translator was told of the host, for a cache's key: the widest
@@ -1281,7 +1281,7 @@ pub(super) fn paired_step() -> bool {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_STEP").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_WAVE_PAIRED_STEP").is_some_and(|v| v == "1"))
 }
 
 /// Barriers [`paired_step`] added, over every program translated in this process.
@@ -1425,7 +1425,7 @@ pub(super) fn early_depth(io: &StageIo, outputs: &[SigElement]) -> bool {
 /// `VICTORY_EARLY_DEPTH=0`: [`early_depth`] is never declared.
 fn early_depth_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_EARLY_DEPTH").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_EARLY_DEPTH").is_none_or(|v| v != "0"))
 }
 
 fn input_packs(io: &StageIo, inputs: &[SigElement]) -> Vec<(u8, Option<u8>)> {
@@ -1655,7 +1655,7 @@ impl<'a> Lower<'a> {
                     }
                 }
                 // `VICTORY_WAVE_WHY=1`: why a program keeps 64-lane waves (one line per reason)
-                if wave == 64 && std::env::var_os("VICTORY_WAVE_WHY").is_some() {
+                if wave == 64 && victory_core::env::var_os("VICTORY_WAVE_WHY").is_some() {
                     let mut why: Vec<&str> = Vec::new();
                     for i in insts() {
                         let n = i.name();
@@ -1833,7 +1833,9 @@ impl<'a> Lower<'a> {
                 // first half only the second half reads is gone before lowering.
                 // Only in the second translation of a program the first
                 // one refused for it ([`with_first_half_pairs`]).
-                if FIRST_HALF_PAIRS.get() && std::env::var_os("VICTORY_FIRST_HALF").is_none_or(|v| v != "0") {
+                if FIRST_HALF_PAIRS.get()
+                    && victory_core::env::var_os("VICTORY_FIRST_HALF").is_none_or(|v| v != "0")
+                {
                     for (_, i) in &x.io.interps {
                         if let Interp::Interpolated { first, .. } = i {
                             for s in first {
@@ -1866,7 +1868,7 @@ impl<'a> Lower<'a> {
             },
             own_bits: match &exchange {
                 Some((_, false, _)) if !LOCAL_WAVES.get() && own_bits_on() => {
-                    super::own_bits::find(p, x.st, std::env::var_os("VICTORY_WAVE_WHY").is_some())
+                    super::own_bits::find(p, x.st, victory_core::env::var_os("VICTORY_WAVE_WHY").is_some())
                 }
                 _ => Default::default(),
             },
@@ -4739,7 +4741,7 @@ impl<'a> Lower<'a> {
         // the frame gained black blocks and lost walls (runs c4/c5, 2026-11-25).
         let local_any = self.local
             && self.local_any
-            && std::env::var_os("VICTORY_SCC_LOCAL_ANY").is_some_and(|v| v == "1");
+            && victory_core::env::var_os("VICTORY_SCC_LOCAL_ANY").is_some_and(|v| v == "1");
         if !self.console_lanes
             || self.local && !local_any
             || self.exchange.is_none() && self.halves.is_some()
@@ -5208,7 +5210,7 @@ impl<'a> Lower<'a> {
             // still emitted with the lower maxima (drivers take them);
             // refuse them here if one hangs.
             // Experiment (`VICTORY_MESH_OUTPUT_STRICT=1`): they are refused.
-            if !fits(mesh) && std::env::var_os("VICTORY_MESH_OUTPUT_STRICT").is_some() {
+            if !fits(mesh) && victory_core::env::var_os("VICTORY_MESH_OUTPUT_STRICT").is_some() {
                 return Err("a mesh shader whose outputs pass the host's 32 KiB");
             }
             self.s.mesh = Some(mesh);
@@ -5327,7 +5329,7 @@ impl<'a> Lower<'a> {
     /// uses wave reads. Quad reads are on by default.
     fn helpers_read(&self, quad: bool) -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        quad && self.s.pixel && *ON.get_or_init(|| std::env::var_os("VICTORY_PS_QUAD_READS").is_none_or(|v| v != "0"))
+        quad && self.s.pixel && *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PS_QUAD_READS").is_none_or(|v| v != "0"))
     }
 
     /// `x` of the lane of this lane's quad that `lanes` names for each of
@@ -7357,7 +7359,7 @@ impl<'a> Lower<'a> {
                 }
                 return Ok(());
             }
-            if std::env::var_os("VICTORY_DESC_WHY").is_some() {
+            if victory_core::env::var_os("VICTORY_DESC_WHY").is_some() {
                 eprintln!(
                     "DESC-WHY {:#x} {} scalar={:?} lane_copied={}",
                     inst.machine.offset,
@@ -8149,7 +8151,9 @@ impl<'a> Lower<'a> {
 
     fn nan_guard(&mut self, f: V, strict: bool) -> V {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("VICTORY_NAN_GUARD").is_none_or(|v| v != "0")) {
+        if !*ON
+            .get_or_init(|| victory_core::env::var_os("VICTORY_NAN_GUARD").is_none_or(|v| v != "0"))
+        {
             return f;
         }
         // (D1) Typed stores may carry an integer's bits (a packed colour 0xFF800000 became
@@ -9914,7 +9918,7 @@ impl<'a> Lower<'a> {
                         // the console wave (the ray-tracing builder's scans read a sum of
                         // scalars this way, inside a loop whose exit is per console wave).
                         static OWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                        if *OWN.get_or_init(|| std::env::var_os("VICTORY_FIRSTLANE_OWN").is_some_and(|v| v == "1")) {
+                        if *OWN.get_or_init(|| victory_core::env::var_os("VICTORY_FIRSTLANE_OWN").is_some_and(|v| v == "1")) {
                             return int(self, mine);
                         }
                         need(self.cur_ir);
@@ -13585,7 +13589,8 @@ impl<'a> Lower<'a> {
         // half of an interpolation", foliage mesh shaders); until those are
         // lowered they keep drawing with that zero.
         static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let strict = *STRICT.get_or_init(|| std::env::var_os("VICTORY_STRICT_JOINS").is_some());
+        let strict =
+            *STRICT.get_or_init(|| victory_core::env::var_os("VICTORY_STRICT_JOINS").is_some());
         let mut work: Vec<Value> = if strict {
             self.read_phis.iter().copied().collect()
         } else {
@@ -14390,8 +14395,8 @@ mod w_tests {
     #[test]
     #[ignore = "a tool: VICTORY_W_INSPECT=<file.cdxil>[;...]"]
     fn w_inspect() {
-        let Some(list) = std::env::var_os("VICTORY_W_INSPECT") else { return };
-        let dump = std::env::var_os("VICTORY_W_DUMP");
+        let Some(list) = victory_core::env::var_os("VICTORY_W_INSPECT") else { return };
+        let dump = victory_core::env::var_os("VICTORY_W_DUMP");
         super::set_host_max_wave(32);
         for file in list.to_string_lossy().split(';').filter(|f| !f.is_empty()) {
             let bytes = std::fs::read(file).expect("the file");

@@ -78,7 +78,7 @@ pub fn mode() -> u8 {
     if m != u8::MAX {
         return m;
     }
-    let m = parse_mode(std::env::var("VICTORY_KNOWN_WRITES").ok().as_deref());
+    let m = parse_mode(victory_core::env::var("VICTORY_KNOWN_WRITES").ok().as_deref());
     // (A test's mode set meanwhile stays.)
     match MODE.compare_exchange(u8::MAX, m, Relaxed, Relaxed) {
         Ok(_) => m,
@@ -107,7 +107,7 @@ fn mode_name(m: u8) -> &'static str {
 /// them (`VICTORY_KNOWN_WRITES_GAP`, default 8): one ask instead of two.
 pub(crate) fn gap() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| std::env::var("VICTORY_KNOWN_WRITES_GAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
+    *N.get_or_init(|| victory_core::env::var("VICTORY_KNOWN_WRITES_GAP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
 }
 
 /// `VICTORY_KNOWN_WRITES=verify` or `=1`.
@@ -117,7 +117,7 @@ pub fn on() -> bool {
 
 fn probation() -> u32 {
     static N: OnceLock<u32> = OnceLock::new();
-    *N.get_or_init(|| std::env::var("VICTORY_KNOWN_WRITES_PROBATION").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(120))
+    *N.get_or_init(|| victory_core::env::var("VICTORY_KNOWN_WRITES_PROBATION").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(120))
 }
 
 /// The frame as kept in the table (0: none).
@@ -152,7 +152,7 @@ struct Chunk {
 /// and no marks: it is watched (today's tracking), counted.
 fn table_most() -> u64 {
     static N: OnceLock<u64> = OnceLock::new();
-    *N.get_or_init(|| std::env::var("VICTORY_KNOWN_WRITES_TABLE_GIB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(192))
+    *N.get_or_init(|| victory_core::env::var("VICTORY_KNOWN_WRITES_TABLE_GIB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(192))
 }
 /// Since the line: pages watched because the table is full.
 static TABLE_FULL: AtomicU64 = AtomicU64::new(0);
@@ -162,7 +162,7 @@ static TABLE_FULL: AtomicU64 = AtomicU64::new(0);
 /// (`VICTORY_KNOWN_WRITES_RETRY`, default 1800).
 fn retry() -> u32 {
     static N: OnceLock<u32> = OnceLock::new();
-    *N.get_or_init(|| std::env::var("VICTORY_KNOWN_WRITES_RETRY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1800))
+    *N.get_or_init(|| victory_core::env::var("VICTORY_KNOWN_WRITES_RETRY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1800))
 }
 
 static TABLE: [AtomicPtr<Chunk>; TOP] = [const { AtomicPtr::new(std::ptr::null_mut()) }; TOP];
@@ -361,7 +361,7 @@ static OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 static OVER_SECONDS: AtomicU64 = AtomicU64::new(0);
 fn max_ms() -> f64 {
     static N: OnceLock<f64> = OnceLock::new();
-    *N.get_or_init(|| std::env::var("VICTORY_KNOWN_WRITES_MAX_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(3.0))
+    *N.get_or_init(|| victory_core::env::var("VICTORY_KNOWN_WRITES_MAX_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(3.0))
 }
 
 /// Write windows open now (the lookup takes the lock only then).
@@ -1114,7 +1114,7 @@ fn describe(m: &Miss) -> String {
 
 /// Once, at the first line: the mode in force and the state of each gate.
 fn say_mode() {
-    let raw = std::env::var("VICTORY_KNOWN_WRITES").ok();
+    let raw = victory_core::env::var("VICTORY_KNOWN_WRITES").ok();
     let m = mode();
     if m == 0 {
         if let Some(raw) = raw.as_deref().filter(|v| !v.trim().is_empty() && v.trim() != "0") {

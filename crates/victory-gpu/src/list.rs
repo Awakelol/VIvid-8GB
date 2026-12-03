@@ -267,15 +267,18 @@ impl Detached {
     }
 }
 
-/// A host list that has run and waits to be used again, and the bytes of
-/// upload memory it keeps.
+/// A host list whose last submission has finished.
 #[cfg(windows)]
-struct Idle(crate::host::HostList, u64, u64);
+struct Completed(crate::host::HostList);
 
-// SAFETY: D3D12 objects are free-threaded, and an idle list is touched by
-// nobody until it is taken out again.
+// SAFETY: the completed list and its D3D12 objects have one owner. They
+// are touched only after being taken from the reset queue or the pool.
 #[cfg(windows)]
-unsafe impl Send for Idle {}
+unsafe impl Send for Completed {}
+
+/// A reset list, the bytes of upload memory it keeps, and when it went idle.
+#[cfg(windows)]
+struct Idle(Completed, u64, u64);
 
 /// Host lists that have run, reset and ready to record: the host side of
 /// a list a queue held, or of a part of a list cut at a wait, is taken
@@ -301,7 +304,7 @@ const IDLE_MOST: (usize, u64) = (512, 256 << 20);
 #[cfg(windows)]
 fn pools() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LIST_POOL").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_LIST_POOL").is_none_or(|v| v != "0"))
 }
 
 /// A host list that has run and was kept ([`recycle`]), the last one kept
@@ -309,7 +312,7 @@ fn pools() -> bool {
 #[cfg(windows)]
 fn idle_list() -> Option<crate::host::HostList> {
     let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-    let Idle(list, bytes, _) = idle.0.pop()?;
+    let Idle(Completed(list), bytes, _) = idle.0.pop()?;
     idle.1 -= bytes;
     Some(list)
 }
@@ -337,7 +340,7 @@ fn fresh_list() -> Option<crate::host::HostList> {
 #[cfg(windows)]
 fn lazy() -> bool {
     *LAZY.get_or_init(|| {
-        let asked = std::env::var_os("KLBF_LIST_LAZY").is_some_and(|v| v == "1");
+        let asked = victory_core::env::var_os("KLBF_LIST_LAZY").is_some_and(|v| v == "1");
         let on = asked && thin::on();
         if on {
             tracing::info!("lists of ours hold a host list only while they record (KLBF_LIST_LAZY=1)");
@@ -494,15 +497,22 @@ fn keep_idle(hosts: impl Iterator<Item = crate::host::HostList>, ran: &[usize]) 
         if !ran.contains(&i) || IDLE.lock().unwrap_or_else(|e| e.into_inner()).0.len() >= IDLE_MOST.0 {
             continue;
         }
-        // As the title's reset does: what the list kept for its commands
-        // goes, its allocators stay.
-        host.reset();
-        let bytes = host.scratch_kept();
-        let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-        if idle.0.len() < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
-            idle.0.push(Idle(host, bytes, crate::host::moment()));
-            idle.1 += bytes;
-        }
+        // The caller has already waited for these lists (or landed their
+        // flight). Move the list alone, after handling its detached holds.
+        let completed = Completed(host);
+        crate::host::reset_worker::run(move |aside| reset_idle(completed, aside));
+    }
+}
+
+#[cfg(windows)]
+fn reset_idle(Completed(host): Completed, aside: bool) {
+    crate::host::reset_worker::reset(&host, aside);
+    let bytes = host.scratch_kept();
+    let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+    if idle.0.len() < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
+        idle.0
+            .push(Idle(Completed(host), bytes, crate::host::moment()));
+        idle.1 += bytes;
     }
 }
 
@@ -516,7 +526,10 @@ fn keep_idle(hosts: impl Iterator<Item = crate::host::HostList>, ran: &[usize]) 
 fn idle_list_ms() -> u64 {
     static S: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *S.get_or_init(|| {
-        std::env::var("VICTORY_LIST_POOL_IDLE_S").ok().and_then(|v| v.trim().parse::<u64>().ok()).map_or(0, |s| s.min(3600))
+        victory_core::env::var("VICTORY_LIST_POOL_IDLE_S")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map_or(0, |s| s.min(3600))
     }) * 1000
 }
 
@@ -1399,7 +1412,7 @@ extern "system" fn copy_texture_region(
         // with other textures' bytes wherever nothing was baked, runs n01 and
         // textures-1.)
         static OVER: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-        let over = *OVER.get_or_init(|| match std::env::var("VICTORY_COPY_OVER_TITLE").as_deref() {
+        let over = *OVER.get_or_init(|| match victory_core::env::var("VICTORY_COPY_OVER_TITLE").as_deref() {
             Ok("0") => 0,
             Ok("title") => 1,
             _ => 2,
@@ -1495,7 +1508,8 @@ fn read_back(
     use windows::core::Interface;
     const FOOTPRINT: u32 = 1;
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_READ_BACK").is_none_or(|v| v != "0")) {
+    if !*ON.get_or_init(|| victory_core::env::var_os("VICTORY_READ_BACK").is_none_or(|v| v != "0"))
+    {
         return Err("switched off");
     }
     if dst.kind != FOOTPRINT || src.kind == FOOTPRINT {
@@ -2307,7 +2321,8 @@ impl ValueWait {
             return true;
         }
         static ASK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *ASK.get_or_init(|| std::env::var_os("VICTORY_WAIT_ASK").is_some_and(|v| v == "1"))
+        if *ASK
+            .get_or_init(|| victory_core::env::var_os("VICTORY_WAIT_ASK").is_some_and(|v| v == "1"))
             && !crate::texture::committed(self.address as *const u8, bytes)
         {
             return true;
@@ -2520,7 +2535,7 @@ fn value_written(this: This, address: u64, value: u64) {
             });
         }
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("VICTORY_CUT_WRITES").is_some_and(|v| v == "1"))
+        if !*ON.get_or_init(|| victory_core::env::var_os("VICTORY_CUT_WRITES").is_some_and(|v| v == "1"))
             || !crate::queue::cuts()
         {
             return;

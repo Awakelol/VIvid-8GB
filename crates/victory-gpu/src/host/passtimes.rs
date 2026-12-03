@@ -39,7 +39,7 @@ const QUERIES: u32 = 2 * MOST + CALIBRATION + 1;
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("VICTORY_PASS_TIMES").is_some_and(|v| v == "1" || v == "2");
+        let on = victory_core::env::var_os("VICTORY_PASS_TIMES").is_some_and(|v| v == "1" || v == "2");
         if on {
             tracing::info!(
                 serial = serial(),
@@ -59,14 +59,14 @@ pub(crate) fn on() -> bool {
 /// own work, alone. Slower still; what is drawn is the same.
 pub(crate) fn serial() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PASS_TIMES").is_some_and(|v| v == "2"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PASS_TIMES").is_some_and(|v| v == "2"))
 }
 
 /// `VICTORY_PASS_STEPS=1`: the layer's own steps before a draw or dispatch
 /// are timed too (`crate::draw::LayerStep`; some 200,000 a frame).
 pub(crate) fn steps() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PASS_STEPS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_PASS_STEPS").is_some_and(|v| v == "1"))
 }
 
 /// Everything before is done (with [`serial`]).

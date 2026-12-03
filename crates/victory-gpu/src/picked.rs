@@ -57,7 +57,7 @@ pub(crate) fn on() -> bool {
 /// not landed), 2 (landed too).
 fn stage() -> u8 {
     static STAGE: OnceLock<u8> = OnceLock::new();
-    *STAGE.get_or_init(|| match std::env::var("VICTORY_PICKED_WRITES").as_deref() {
+    *STAGE.get_or_init(|| match victory_core::env::var("VICTORY_PICKED_WRITES").as_deref() {
         Ok("1") => 1,
         Ok("2") => 2,
         _ => 0,
@@ -73,7 +73,9 @@ pub(crate) fn lands() -> bool {
 fn slice() -> u64 {
     static SLICE: OnceLock<u64> = OnceLock::new();
     *SLICE.get_or_init(|| {
-        let mb = std::env::var("VICTORY_PICKED_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let mb = victory_core::env::var("VICTORY_PICKED_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok());
         mb.unwrap_or(32) << 20
     })
 }

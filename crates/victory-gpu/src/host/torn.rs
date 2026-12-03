@@ -32,7 +32,7 @@ use super::*;
 /// (3-4 ms for 96 MB beside the merge, spread over the threads that land).
 pub(super) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_FETCH_CHECK").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_FETCH_CHECK").is_some_and(|v| v == "1"))
 }
 
 /// A piece: its copy's number, and the piece.
