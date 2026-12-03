@@ -27,7 +27,7 @@ Measured on main (speed set 2) on 1 Dec 2026 with a Radeon RX 7600 8 GB, Ryzen 7
 
 | Scene | fps (main) | before the speed sets |
 | --- | ---: | ---: |
-| Free-roam house, standing | 9.5 | 6.4 |
+| Free roam | 9.5 | 6.4 |
 | Prison (opening) | 12.5 | 10.5 |
 | Boat cutscenes | 12.7 | 9.3 |
 
@@ -39,13 +39,24 @@ Measured on 3 Dec 2026, same PC, current main, Series S profile with 1920×1080 
 
 | Scene | fps |
 | --- | ---: |
-| Free-roam house | 10.5 / 10.7 |
+| Free roam | 10.5 / 10.7 |
 | Boat cutscenes | 10.8 / 11.1 |
 | Town street (exterior) | 8.3 |
-| House with AMD FSR at Quality (720p render) | 11.6 |
-| House at 2560×1440 output with `VICTORY_S_OUTPUT_FIX=1` and FSR | 11.7 |
+| Free roam with AMD FSR at Quality (720p render) | 11.6 |
+| Free roam at 2560×1440 output with `VICTORY_S_OUTPUT_FIX=1` and FSR | 11.7 |
 
 Next to the Series X profile at 0.5 render scale (540p render at 1080p output) it renders more pixels and runs about 1.5 fps faster in the house. Outdoor scenes look close to the console. Interiors are darker, flatter and less warm than on the console, because the console's Series S keeps ray-traced lighting and we run ray tracing off for now. Without `VICTORY_S_OUTPUT_FIX=1`, Series S at 4K or 1440p output stops at start. The Series S profile has not been tuned yet: its look and speed are on the work list.
+
+### With frame generation
+
+AMD FSR 3.1 frame generation (`KLBF_FRAMEGEN=1`, needs the AMD-signed FidelityFX DLLs) shows an extra generated frame between real ones. Measured on 3 Dec 2026, free roam, single runs:
+
+| Profile | real fps, FG off | real fps, FG on | shown fps, FG on |
+| --- | ---: | ---: | ---: |
+| Series X, 4K output, 0.5 scale, FSR | 9.9 | 8 to 9 | 16 to 17.5 |
+| Series S, 1080p output, FSR | 12.1 | 9 to 10 | 18 to 20 |
+
+Frame generation costs about 2 real fps, so the game still responds at the real rate: it looks smoother but is not more responsive, and at this base rate it can ghost on fast motion (AMD recommends a 60 fps base). Community test scores do not allow frame generation.
 
 ## Source and builds
 
@@ -57,7 +68,7 @@ Clone this repository and run the build from the checkout.
 cargo build --profile diag --features diagnostics --locked -p victory
 ```
 
-Cargo produces `target\diag\victory.exe`. The community archive ships this build as `VIvid.exe`.
+This builds the program as `target\diag\victory.exe`. The release zip contains the same program, renamed `VIvid.exe`, so testers who use the zip do not need to build anything.
 
 ### Documentation
 
