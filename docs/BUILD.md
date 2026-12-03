@@ -19,22 +19,21 @@ cargo build --profile diag --features diagnostics --locked -p victory
 ```
 
 The [release workflow](../.github/workflows/release.yml) uses this build command. The executable is
-`target\diag\victory.exe`. See the [launch instructions](../README.md#build-and-launch) to run it.
+`target\diag\victory.exe`. See the [launch instructions](../README.md#run) to run it.
 
 ## Release packaging
 
-To package a local build with the v26.11.4 tag:
+Preview the community archive from the source checkout.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1 -Tag v26.11.4 -Victory target\diag\victory.exe -Out .\dist
+.\scripts\package-release.ps1 -Community -DryRun -Tag v26.11.4 -Victory .\target\diag\victory.exe -Out .\dist
 ```
 
-The script writes two ZIP archives in `dist`. Extract the archive without the `-win64` suffix, open its top-level folder, and double-click the `.cmd` launcher. The flat `-win64` archive is for automatic updates.
+Omit `-DryRun` with a built runner to write `dist\VIvid-RDNA-community.zip`. Packaging copies the Cargo artifact into the ZIP as `VIvid.exe`. Extract the top-level folder and follow [Testing VIvid-RDNA](TESTING.md). The explicit file list includes the runner, `scripts/play.ps1`, tester docs, project credits and license, third-party notices, the VT323 font and its license, version and checksums. Game files, derived caches, seeds, logs and team reports stay out of the archive. Both switches default off. The community bundle is a local packaging option.
 
 ## Notes
 
 - Your build will not be byte-identical to ours (paths, timestamps, toolchain details): compare how it
   behaves, not its hash.
-- The launcher still downloads the official components on the first start, each file checked by SHA-256:
-  Microsoft's DirectX 12 Agility SDK and AMD FSR (AMD FidelityFX SDK).
+- The [tester guide](TESTING.md) describes where to place Microsoft's DirectX 12 Agility SDK and the optional AMD FidelityFX DLL.
 - Supply your own copy of the title. See the [asset policy](asset-policy.md).

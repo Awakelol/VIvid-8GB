@@ -1,24 +1,29 @@
 # VIvid-RDNA
 
-VIvid-RDNA is a compatibility runner for Windows tuned for AMD RDNA graphics cards with 8 GB of VRAM. It runs an Xbox Series title from files you supply and was developed and measured on a Radeon RX 7600 and Ryzen 7 5700X. See the [asset policy](docs/asset-policy.md) for what belongs in the repository.
+VIvid-RDNA is a Windows compatibility runner for an Xbox Series title. It is tuned for AMD RDNA graphics cards with 8 GB of VRAM.
 
-## Status & milestones
+## Website and downloads
 
-| Milestone | Status |
-| --- | --- |
-| Launch and play | The runner reaches the opening prison gameplay and free roam, and runs the boat cutscenes. |
-| 8 GB tuning | The 1 Dec speed set is enabled on main and measured across all three scenes below. |
-| Rendering and streaming | Pipeline preparation reduces first-run compilation during play. Texture pop-in and visual faults remain. See [Known faults](docs/KNOWN-FAULTS.md). |
+- [Project repository](https://github.com/Awakelol/VIvid-RDNA) hosts the source and issue tracker.
+- [Releases](https://github.com/Awakelol/VIvid-RDNA/releases) lists available downloads. Extract `VIvid-RDNA-community.zip` if it is available, or build from source below.
 
-## Why VIvid
+## Run
 
-- **8 GB texture budget.** The default speed set caps the size of newly streamed 2D texture copies. The launcher also provides an optional 8 GB safe mode that throttles uploads earlier as the card's budget tightens. The [changelog](CHANGELOG.md) describes that mode, and the [pool trim report](docs/reports/REPORT-POOL-TRIM.md) documents how the trim path reclaims unused blocks.
-- **Less work per frame.** The December defaults reuse valid copy-back snapshots, specialize one-dimensional mesh dispatches, and change how constants are staged. The [copy-back report](docs/reports/REPORT-COPYBACK-TIMINGS.md) explains which snapshots can be reused safely.
-- **Pipeline preparation.** The launcher can seed a pipeline book when seed files are available and warm known pipelines ahead of play. See the [pipeline book report](docs/reports/REPORT-BOOK-SEED.md).
+Use Windows 10 or 11 x64, an AVX2 CPU, at least 16 GB of RAM, and a DirectX 12 GPU with Shader Model 6.6 and mesh shader support. Bring your own legally obtained game files. Keep them outside the runner folder.
+
+Set up the x64 DirectX 12 Agility SDK beside the packaged `VIvid.exe` or your source build as described in the tester guide. Open PowerShell in the extracted folder or in your built source checkout. Replace the placeholder with your game folder.
+
+```powershell
+.\scripts\play.ps1 -Community -Exe '<your game folder>'
+```
+
+On an 8 GB card, start with 4K output at render scale 0.5 (1080p render), or use Series S at 1080p output. On cards with 12 GB or more, start with 1440p render. Community scores use 4K output, 1440p render via FSR Quality, and frame generation off. Submit separate results for ray tracing off and on. [Tester guide](docs/TESTING.md)
+
+Known issues include black faces, texture pop-in, and frame-rate collapse near the VRAM limit. Press **F3** for FPS, frame times, VRAM and the active graphics settings. Include the newest `run-*.log` and, if present, `crashes.log` from `%LOCALAPPDATA%\victory\community\logs` when you file a report. [Known faults](docs/KNOWN-FAULTS.md)
 
 ## Benchmarks
 
-Measured on main (speed set 2) on 1 Dec 2026 with a Radeon RX 7600 8 GB, Ryzen 7 5700X, and 32 GB RAM. All runs used 4K output, render scale 0.5 (1080p render), ray tracing off, and frame generation off. Results are median fps over each run, from two runs per scene and configuration; cutscenes peak higher and stutter, so medians hide the worst frames.
+Measured on main (speed set 2) on 1 Dec 2026 with a Radeon RX 7600 8 GB, Ryzen 7 5700X, and 32 GB RAM. Runs used the Series X profile, 4K output, render scale 0.5 (1080p render), ray tracing off, and frame generation off. The table gives median FPS from two runs per scene and configuration. Cutscene stutters can be worse than the medians suggest.
 
 | Scene | fps (main) | before the speed sets |
 | --- | ---: | ---: |
@@ -28,7 +33,7 @@ Measured on main (speed set 2) on 1 Dec 2026 with a Radeon RX 7600 8 GB, Ryzen 7
 
 The goal is a steady 15 fps at a 1080p render on an 8 GB card with no crashes, then 1440p.
 
-## Build and launch
+## Source and builds
 
 Use Windows 10 or 11 x64, an AVX2 CPU, and a Direct3D 12 GPU with Shader Model 6.6 and mesh shader support. Install Git, Rust through rustup, and Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK.
 
@@ -38,47 +43,31 @@ Clone this repository and run the build from the checkout.
 cargo build --profile diag --features diagnostics --locked -p victory
 ```
 
-The build produces `target\diag\victory.exe`. See the [build guide](docs/BUILD.md) for prerequisites and packaging notes. From PowerShell, start either launcher with the path to your copy of the title.
+Cargo produces `target\diag\victory.exe`. The community archive ships this build as `VIvid.exe`.
 
-```powershell
-.\Play-Scarlett.cmd 'D:\Path\To\YourDump'
-.\play.ps1 -Game 'D:\Path\To\YourDump'
-```
+### Documentation
 
-With `play.ps1`, you can optionally prepare the shader and pipeline caches before launching. The preparation step invokes `victory warm` for known pipelines when the cache needs it.
-
-```powershell
-.\play.ps1 -Game 'D:\Path\To\YourDump' -OnlyPrecompile
-```
-
-Press **F3** in the title window to toggle the stats panel. To start with it hidden, pass `-Overlay:$false` to `play.ps1`.
-
-## Built-in diagnostics
-
-| Diagnostic | What it shows |
-| --- | --- |
-| F3 stats panel | FPS, 1% lows, frame time, runner CPU and GPU usage, VRAM, RAM, and active profile and scaling settings. |
-| `VICTORY_PASS_TIMES=1` | GPU timestamp summaries by pass in a diagnostics build. On `play.ps1`, pass `-More @{ VICTORY_PASS_TIMES = '1' }`. Collect timings in a separate run because instrumentation slows play. |
-| Logs | `play.ps1` writes `run-<date>.log` and launcher failures in the launcher's logs folder under Saved Games. The runner records crashes and host GPU failures in `crashes.log`. |
-
-## Documentation
-
+- [Build guide](docs/BUILD.md) covers prerequisites and packaging. The [example configuration](victory.example.toml) documents the runtime's paths and options.
 - [Documentation index](docs/README.md) covers the build guide, known faults, architecture, and engineering reports.
-- [Changelog](CHANGELOG.md) records changes by release.
 - [Contributing guide](CONTRIBUTING.md) and [security policy](SECURITY.md) explain where to send patches and reports.
 
-## Verification
+### Verification
 
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo xtask policy
 ```
 
-## Fonts
+## Credits and licensing
 
-The stats panel uses VT323 under the SIL Open Font License 1.1. The release archives include the font and its license. [VT323 license](assets/fonts/OFL.txt)
+VIvid-RDNA is free software under the GNU GPL version 3 or later and contains modified GPL-3.0 code. See the [project credits](CREDITS.txt) and [GPL license](LICENSE).
 
-## License
+- The texture layout code carries the AMD MIT notice and the opcode table carries the Valve MIT notice. Both ship in the [third-party notices](THIRD-PARTY-NOTICES.txt).
+- The stats panel uses VT323 under the SIL Open Font License 1.1. The release archives include the font and its license. [VT323 license](assets/fonts/OFL.txt)
+- The BCPack format constants have a separate notice in the [asset policy](docs/asset-policy.md#asset-exceptions).
 
-VIvid-RDNA is free software under the GNU GPL v3 (see LICENSE). It contains modified GPL-3.0 code.
+## Release history
+
+See [history.md](history.md) for dated milestones from `main` and the [changelog](CHANGELOG.md) for detailed release notes and switches.

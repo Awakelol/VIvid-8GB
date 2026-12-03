@@ -1,0 +1,95 @@
+VIvid-RDNA
+
+PORT CONTRIBUTORS
+
+Runtime lineage
+
+VIctory - Marvisak and contributors (loader, runtime services, D3D12 backend, and shader recompiler)
+https://github.com/Marvisak/VIctory
+
+victory-scarlett - Op-lite (Series X path and renderer work)
+https://github.com/FilipGra24/OP-lite (later mirror, to confirm)
+
+KLBF Lab - PastiiJay and contributors (direct base, Windows launcher, AMD FidelityFX integration, and benchmarking)
+https://github.com/PastiiJay/klbf-lab
+
+cool_fox - codec-d and DoubleGhosty (Scarlett launcher baseline and ambient light stand-in)
+https://github.com/DoubleGhosty/cool_fox
+
+Rendering, memory, and submission ports
+
+VIctory-NVIDIA - trustno1-coder and contributors (Wave32 lowering, movie-plane uploads, and XMA audio fixes)
+https://github.com/trustno1-coder/VIctory-NVIDIA
+
+victory-fork - fxceless and contributors (stable sampler order, scalar buffer loads, and 16-bit buffer views)
+https://github.com/fxceless/victory-fork
+
+VIctoryUnified - Keel62155 and contributors (CPU placement of vertex data)
+https://github.com/Keel62155/VIctoryUnified
+
+VIctory - DexNom (ray dispatch dimensions and joined sparse ranges)
+https://github.com/DexNom/VIctory
+
+VIctory-Belobug-AMD - Belobug and contributors (screen-pass workers and graphics heap placement)
+https://github.com/Belobug/VIctory-Belobug-AMD
+
+VIctory-7900XTX - avatarmanz (allocator behavior for the 32-bit graphics heap)
+https://github.com/avatarmanz/VIctory-7900XTX
+
+victory-scarlett-3070 - Yaekai (descriptor refresh under an 8 GB budget)
+https://github.com/Yaekai/victory-scarlett-3070
+
+victory-amd - myokex and contributors (write guards across views of the same page)
+https://github.com/myokex/victory-amd
+
+rodrion-vi - Paradoxo321 (in-place graphics heap layout for constant staging)
+https://github.com/Paradoxo321/rodrion-vi
+
+VIctory-7900XTX- - gleaf-6 (in-place graphics heap placement and AMD frame generation)
+https://github.com/gleaf-6/VIctory-7900XTX-
+
+VIctory-MrSkele-AMD - MrSkelee (FidelityFX bridge carried into the frame-generation port)
+https://github.com/MrSkelee/VIctory-MrSkele-AMD
+
+ScarlettPort - ZigZagBoi1 (BC7 rotation correction and host heap reuse)
+https://github.com/ZigZagBoi1/ScarlettPort
+
+Victory-Nvidia-optimized - CHECK6960 (shorter pipeline waits)
+https://github.com/CHECK6960/Victory-Nvidia-optimized
+
+hle-d3d12-amd - LibsMQG (lazy command lists and temporary allocation trimming)
+https://github.com/LibsMQG/hle-d3d12-amd
+
+RAZDA4A-XEN - crossducking and nathanbzrr (raw buffer view fix, 8 GB safe mode, and emergency reclaim)
+https://github.com/crossducking/RAZDA4A-XEN
+
+FoxHound - readmet3xt-lab (submission splitting, early write-watch queries, and deferred descriptor writes)
+https://github.com/readmet3xt-lab/foxhound
+
+VIcky - Xeltax (preservation of GPU-copied texture levels against late uploads)
+https://github.com/Xeltax/VIcky
+
+victory-amd - eikkapine (streaming switches and terrain mesh dispatch behavior)
+https://github.com/eikkapine/victory-amd
+
+ReVIctory - ReTerryDavis (one-dimensional terrain mesh dispatch)
+https://github.com/ReTerryDavis/ReVIctory
+
+SlaktarnVI - Slaktarn700 (carried the terrain mesh dispatch fix into the port)
+https://github.com/Slaktarn700/SlaktarnVI
+
+VIctory-8GB - upstream contributors (committed textures and buffer priority on full cards)
+Project URL and maintainer spelling omitted under the repository naming policy.
+
+Input and rendering fixes
+
+AnyXboxX - LooperSalty (keyboard and mouse mapping ideas used in native controls)
+https://github.com/LooperSalty/AnyXboxX (to confirm)
+
+RYUKI-7900XT - YukiRyuu (foliage lighting fix)
+https://github.com/YukiRyuu/RYUKI-7900XT
+
+VIctory loader contribution - zocram4cc and Yz (opt-in intro movie skipping)
+https://github.com/Marvisak/VIctory/pull/77
+
+Thank you to the port contributors. See LICENSE and the third-party notices in README.md under Credits and licensing.

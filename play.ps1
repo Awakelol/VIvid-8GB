@@ -1,7 +1,7 @@
 # Starts the title in Profile X using the switches from `scripts\play-scarlett.ps1`
 # (with separate cache and save folders).
 #
-#   .\play.ps1 -Game 'D:\Games\MyDump'
+#   .\play.ps1 -Game '<your game folder>'
 #
 # Started with no settings switch, a setup window asks how to play (profile, upscaler and preset, output,
 # frame generation; saved profiles) on the first start, and the choice is reused on later starts without it.
@@ -204,7 +204,7 @@ $root = $PSScriptRoot
 $remembered = Join-Path $root 'game-folder.txt'
 
 if (-not $Game -and (Test-Path -LiteralPath $remembered)) { $Game = (Get-Content -LiteralPath $remembered -TotalCount 1) }
-if (-not $Game) { throw "Say where your dump is: .\play.ps1 -Game 'D:\Games\MyDump'" }
+if (-not $Game) { throw "Supply your game folder: .\play.ps1 -Game '<your game folder>'" }
 $Game = $Game.Trim().Trim('"')
 if ((Test-Path -LiteralPath $Game -PathType Leaf) -and $Game.EndsWith('.exe')) { $Game = Split-Path -Parent $Game }
 $exe = Join-Path $Game 'game_scarlett_master.exe'
@@ -319,7 +319,7 @@ $set = [ordered]@{
     VICTORY_PLANE_NOW = '1'
 
     # A texture the title fills by a GPU copy keeps the copy when our late upload lands.
-    # Cal's printed shirt speckled without it, clean with it; '0' turns it off
+    # A printed shirt speckled without it, clean with it; '0' turns it off
     VICTORY_COPY_DEST_KEEP = '1'
 
     # (VIvid 29/11) Card memory: give empty texture blocks / idle copies back when over the Windows budget, and no new block

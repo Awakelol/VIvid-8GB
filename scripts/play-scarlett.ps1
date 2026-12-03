@@ -1,6 +1,6 @@
 # Starts the title in Series X mode with this branch's current settings.
 #
-#   .\scripts\play-scarlett.ps1 -Game 'D:\Games\MyDump'
+#   .\scripts\play-scarlett.ps1 -Game '<your game folder>'
 #
 # -Game        your own dump: the folder with game_scarlett_master.exe (or that file itself).
 #              Remembered in game-folder.txt next to the repository's README, so later starts need no -Game.
@@ -48,7 +48,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $remembered = Join-Path $root 'game-folder.txt'
 
 if (-not $Game -and (Test-Path -LiteralPath $remembered)) { $Game = (Get-Content -LiteralPath $remembered -TotalCount 1) }
-if (-not $Game) { throw "Say where your dump is: .\scripts\play-scarlett.ps1 -Game 'D:\Games\MyDump'" }
+if (-not $Game) { throw "Supply your game folder: .\scripts\play-scarlett.ps1 -Game '<your game folder>'" }
 $Game = $Game.Trim().Trim('"')
 if ((Test-Path -LiteralPath $Game -PathType Leaf) -and $Game.EndsWith('.exe')) { $Game = Split-Path -Parent $Game }
 $exe = Join-Path $Game 'game_scarlett_master.exe'

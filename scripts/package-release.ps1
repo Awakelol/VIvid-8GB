@@ -12,11 +12,69 @@ param(
     [Parameter(Mandatory)][string]$Victory,
     [Parameter(Mandatory)][string]$Out,
     # Where play.ps1, launcher-menu.ps1, LICENSE and the icon come from (default: this repository)
-    [string]$Source
+    [string]$Source,
+    [switch]$Community,
+    [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 leaves $PSScriptRoot empty in param defaults (BUILD.md runs it with powershell -File)
 if (-not $Source) { $Source = Split-Path -Parent $PSScriptRoot }
+
+# The community archive is a manual install with a dedicated allowlist.
+# -Community and -DryRun are both off by default.
+if ($Community) {
+    $name = 'VIvid-RDNA-community'
+    $zip = Join-Path $Out "$name.zip"
+    $files = [ordered]@{ 'VIvid.exe' = $Victory }
+    foreach ($relative in @('scripts/play.ps1', 'README.md', 'LICENSE', 'CREDITS.txt', 'THIRD-PARTY-NOTICES.txt',
+            'docs/TESTING.md', 'docs/KNOWN-FAULTS.md', 'assets/fonts/VT323-Regular.ttf', 'assets/fonts/OFL.txt')) {
+        $files[$relative] = Join-Path $Source $relative
+    }
+    foreach ($relative in $files.Keys) {
+        if (-not (Test-Path -LiteralPath $files[$relative] -PathType Leaf)) {
+            if ($DryRun -and $relative -eq 'VIvid.exe') {
+                Write-Warning 'Runner was not supplied at the given path. A real package requires a built victory.exe.'
+                continue
+            }
+            throw "Missing package input for $relative."
+        }
+    }
+    if ($DryRun) {
+        Write-Output "Archive: $name.zip ($Tag)"
+        foreach ($relative in @($files.Keys) + @('VERSION', 'SHA256SUMS.txt')) {
+            Write-Output "$name/$relative"
+        }
+        return
+    }
+
+    $outDir = (New-Item -ItemType Directory -Force -Path $Out).FullName
+    $scratch = New-Item -ItemType Directory -Path (Join-Path $outDir ".community-$([guid]::NewGuid().ToString('N'))")
+    try {
+        $stage = (New-Item -ItemType Directory -Path (Join-Path $scratch.FullName $name)).FullName
+        foreach ($relative in $files.Keys) {
+            $dest = Join-Path $stage $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+            Copy-Item -LiteralPath $files[$relative] -Destination $dest
+        }
+        Set-Content -LiteralPath (Join-Path $stage 'VERSION') -Value $Tag -Encoding ascii
+        $sums = foreach ($relative in @($files.Keys) + 'VERSION' | Sort-Object) {
+            $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage $relative)
+            '{0} *{1}' -f $hash.Hash.ToLowerInvariant(), $relative
+        }
+        [IO.File]::WriteAllText((Join-Path $stage 'SHA256SUMS.txt'), ($sums -join "`n") + "`n")
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $tempZip = Join-Path $scratch.FullName "$name.zip"
+        [IO.Compression.ZipFile]::CreateFromDirectory($stage, $tempZip, [IO.Compression.CompressionLevel]::Optimal, $true)
+        [IO.File]::Move($tempZip, (Join-Path $outDir "$name.zip"))
+    } finally {
+        $resolved = (Resolve-Path -LiteralPath $scratch.FullName).ProviderPath
+        if ($resolved -eq $scratch.FullName -and (Split-Path -Parent $resolved) -eq $outDir) {
+            Remove-Item -LiteralPath $resolved -Recurse -Force
+        }
+    }
+    return $zip
+}
+if ($DryRun) { throw '-DryRun requires -Community.' }
 
 # (27/11) The same name for every release: the extracted folder keeps it across updates (the version is
 # in VERSION, the release tag and the window)
