@@ -2,6 +2,12 @@
 
 Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
 
+## v0.2.2 (5 Dec 2026)
+
+### Documentation
+- README: the version line is now just the current version and a link to this changelog.
+- README: a note for NVIDIA and Intel card owners (untested so far) and an open invitation to send test reports.
+
 ## v0.2.1 (5 Dec 2026)
 
 ### Documentation and tidy

@@ -11,6 +11,8 @@ You bring your own legally obtained copy of the game; nothing from the game is i
 - A DirectX 12 graphics card with Shader Model 6.6 and mesh shaders, and 8 GB of video memory or more
 - Your own copy of the game, kept outside the VIvid folder
 
+**NVIDIA and Intel cards:** VIvid has so far been tested only on an AMD Radeon RX 7600. Other DirectX 12 cards that meet the requirements should work, and AMD FSR runs on them too, but nothing is guaranteed yet. Testers are very welcome: if you try another card, please [open an issue](https://github.com/Awakelol/VIvid-RDNA/issues) with your PC, the version (shown on the F3 panel), the profile, your frame rate and what you saw. Every report helps.
+
 ## Quick start
 
 1. Download the latest release, or [build from source](#build-from-source).
@@ -66,7 +68,7 @@ This produces `target\release\victory.exe`. The [build guide](docs/BUILD.md) cov
 
 ## Versions
 
-Versions are 0.MINOR.PATCH: new features or changed defaults raise MINOR, fixes raise PATCH. Current: **0.2.1**. The [changelog](CHANGELOG.md) lists what changed and why, with measurements.
+Current version: **0.2.2**. The [changelog](CHANGELOG.md) lists what changed in each release.
 
 ## Credits and license
 
