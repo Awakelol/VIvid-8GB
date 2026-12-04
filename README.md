@@ -68,7 +68,7 @@ This produces `target\release\victory.exe`. The [build guide](docs/BUILD.md) cov
 
 ## Versions
 
-Current version: **0.2.2**. The [changelog](CHANGELOG.md) lists what changed in each release.
+Current version: **0.2.3**. The [changelog](CHANGELOG.md) lists what changed in each release.
 
 ## Credits and license
 

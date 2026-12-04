@@ -2,6 +2,11 @@
 
 Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
 
+## v0.2.3 (5 Dec 2026)
+
+### Repository
+- Internal and outdated files are no longer part of the public repository: the instructions for AI coding agents, the team's internal findings log, the old milestone list, two start scripts tuned for other people's PCs, the old developer start script, and the ray-tracing, frame-replay and historical-reference notes. Measurements are summarised in this changelog.
+
 ## v0.2.2 (5 Dec 2026)
 
 ### Documentation

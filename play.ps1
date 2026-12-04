@@ -1,4 +1,4 @@
-# Starts the title in Profile X using the switches from `scripts\play-scarlett.ps1`
+# Starts the title in Profile X
 # (with separate cache and save folders).
 #
 #   .\play.ps1 -Game '<your game folder>'
