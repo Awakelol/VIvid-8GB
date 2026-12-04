@@ -2,6 +2,13 @@
 
 Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
 
+## v0.2.1 (5 Dec 2026)
+
+### Documentation and tidy
+- README rewritten for players and testers: requirements, quick start, the two profiles, one performance table, known issues and how to report them. Technical measurements stay in this changelog.
+- Known faults updated to version 0.2.0.
+- Removed files that were outdated or confusing for testers: the old product page, the parked launcher's page, a developer start shortcut, and a second findings page whose name differed only in capitals (a Windows checkout could not hold both). The agent instructions moved to `docs/AGENTS.md`; the contributor checks moved to the build guide.
+
 ## v0.2.0 (4 Dec 2026)
 
 ### Speed

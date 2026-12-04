@@ -37,3 +37,14 @@ Omit `-DryRun` with a built runner to write `dist\VIvid-RDNA-community.zip`. Pac
   behaves, not its hash.
 - The [tester guide](TESTING.md) describes where to place Microsoft's DirectX 12 Agility SDK and the optional AMD FidelityFX DLL.
 - Supply your own copy of the title. See the [asset policy](asset-policy.md).
+
+## Checks
+
+Contributors run these before sending a change:
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo xtask policy
+```
