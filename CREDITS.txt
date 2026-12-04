@@ -83,6 +83,8 @@ Project URL and maintainer spelling omitted under the repository naming policy.
 
 Input and rendering fixes
 
+a GPL-3.0 fork of the same upstream
+
 AnyXboxX - LooperSalty (keyboard and mouse mapping ideas used in native controls)
 https://github.com/LooperSalty/AnyXboxX (to confirm)
 

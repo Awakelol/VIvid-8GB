@@ -84,3 +84,25 @@ pub fn record(list: *const c_void, f: impl FnOnce(&mut Pass)) -> bool {
         state.replay(host);
     })
 }
+
+/// Whether title list `list` writes its calls down (`VICTORY_THIN=1`): it has
+/// no host list while the title records it, and [`record`] refuses it.
+pub fn written_down(list: *const c_void) -> bool {
+    crate::list::is_thin(list.cast_mut().cast())
+}
+
+/// [`record`] for a list whose calls are written down
+/// (`VICTORY_THIN_EXTERNAL=1`): `f` is done where the list is translated, at
+/// this place among its calls, on the host list it goes to. `f` must not read
+/// what the title may change after this call returns (copy it now). `false`
+/// if the switch is off or `list` is not such a list.
+pub fn record_later(list: *const c_void, f: impl FnOnce(&mut Pass) + Send + 'static) -> bool {
+    crate::list::thin::defer_external(
+        list.cast_mut().cast(),
+        Box::new(move |back: This| {
+            if !record(back.cast(), f) {
+                tracing::warn!("a PC library's work written down found no host list where it was translated: left out");
+            }
+        }),
+    )
+}

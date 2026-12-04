@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::*;
 
-use super::{Layout, TextSize, size};
+use super::{Layout, SCALE_UNIT, Scale, TextSize};
 use crate::klbf_bench;
 
 const FACE: &[u16] = &[
@@ -18,6 +18,11 @@ const FACE: &[u16] = &[
     0,
 ];
 const VT323: &[u8] = include_bytes!("../../../../../assets/fonts/VT323-Regular.ttf");
+
+pub(super) fn em(size: TextSize, scale: Scale) -> u32 {
+    let denominator = 5 * SCALE_UNIT;
+    (16 * size.fifths() * scale.0 + denominator / 2) / denominator
+}
 
 pub(super) fn loaded() -> bool {
     static LOADED: OnceLock<bool> = OnceLock::new();
@@ -40,8 +45,8 @@ pub(super) fn register(bytes: &[u8]) -> bool {
 }
 
 /// Draw white glyphs into a DIB, then pack their coverage with each run's colour.
-pub(super) fn gdi(layout: &Layout, scale: u32, picture: &mut [u32]) -> bool {
-    let (width, height) = size(scale);
+pub(super) fn gdi(layout: &Layout, scale: Scale, picture: &mut [u32]) -> bool {
+    let (width, height) = (scale.pixels(layout.stride), scale.pixels(layout.height));
     let len = (width * height) as usize;
     assert_eq!(picture.len(), len);
     // SAFETY: this call owns the DC, fonts and DIB. Read the DIB only
@@ -51,11 +56,10 @@ pub(super) fn gdi(layout: &Layout, scale: u32, picture: &mut [u32]) -> bool {
         if dc.is_null() {
             return false;
         }
-        let em = |size: TextSize| (16 * size.fifths() * scale + 2) / 5;
         let fonts = [TextSize::Normal, TextSize::Fps].map(|size| {
             CreateFontW(
-                -(em(size) as i32),
-                (size.advance() * scale) as i32,
+                -(em(size, scale) as i32),
+                scale.pixels(size.advance()) as i32,
                 0,
                 0,
                 FW_NORMAL as i32,
@@ -103,7 +107,7 @@ pub(super) fn gdi(layout: &Layout, scale: u32, picture: &mut [u32]) -> bool {
                 if SelectObject(dc, font).is_null() {
                     return false;
                 }
-                let [left, top, right, bottom] = text.area.map(|p| (p * scale) as i32);
+                let [left, top, right, bottom] = text.area.map(|p| scale.pixels(p) as i32);
                 let rect = RECT {
                     left,
                     top,
@@ -112,12 +116,19 @@ pub(super) fn gdi(layout: &Layout, scale: u32, picture: &mut [u32]) -> bool {
                 };
                 // VT323's caps and descenders extend 560 and 160 units from
                 // the baseline in its 1000-unit em. Centre that ink in the row.
-                let baseline = (top + bottom + (em(text.size) * 400 / 1000) as i32) / 2;
+                let baseline = (top + bottom + (em(text.size, scale) * 400 / 1000) as i32) / 2;
                 let encoded: Vec<u16> = text.value.encode_utf16().collect();
                 let mut advances = Vec::with_capacity(encoded.len());
+                let mut position = text.area[0];
+                let mut start = left;
                 for c in text.value.chars() {
                     advances.extend(std::iter::repeat_n(0, c.len_utf16() - 1));
-                    advances.push((text.size.advance() * scale) as i32);
+                    // Round each cell boundary so fractional advances do
+                    // not accumulate a gap between runs.
+                    position += text.size.advance();
+                    let end = scale.pixels(position) as i32;
+                    advances.push(end - start);
+                    start = end;
                 }
                 ExtTextOutW(
                     dc,
@@ -135,10 +146,12 @@ pub(super) fn gdi(layout: &Layout, scale: u32, picture: &mut [u32]) -> bool {
         if drawn && flushed {
             let pixels = std::slice::from_raw_parts(bits.cast::<u32>(), len);
             for text in &layout.text {
-                let [left, top, right, bottom] = text.area.map(|p| p * scale);
+                let [left, top, right, bottom] = text.area.map(|p| scale.pixels(p));
                 for y in top..bottom {
                     let range = (y * width + left) as usize..(y * width + right) as usize;
-                    for (dst, &src) in picture[range.clone()].iter_mut().zip(&pixels[range]) {
+                    let shift = super::italic_shift(text.italic, bottom, y) as usize;
+                    let target = (range.start + shift)..(range.end + shift);
+                    for (dst, &src) in picture[target].iter_mut().zip(&pixels[range]) {
                         let coverage = (src >> 8) & 255;
                         if coverage != 0 {
                             *dst = (coverage << 24) | text.colour;
@@ -212,6 +225,8 @@ pub(super) const fn glyph(c: u8) -> [u8; 7] {
         b'd' => [0b00001, 0b00001, 0b01101, 0b10011, 0b10001, 0b10011, 0b01101],
         b'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
         b'.' => [0, 0, 0, 0, 0, 0b01100, 0b01100],
+        b'\'' => [0b00100, 0b00100, 0b01000, 0, 0, 0, 0],
+        b':' => [0, 0b00100, 0b00100, 0, 0b00100, 0b00100, 0],
         b'(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
         b')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
         b'/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],

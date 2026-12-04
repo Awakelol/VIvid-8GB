@@ -94,6 +94,21 @@ pub fn apply(console: Option<Console>) {
     });
 }
 
+#[cfg(windows)]
+pub fn menu_profiles() -> [victory_core::settings::Values; 2] {
+    [Console::SeriesS, Console::SeriesX].map(|console| {
+        let mut values = victory_core::settings::Values::new();
+        configure(
+            Some(console),
+            |_| None,
+            |key, value| {
+                values.insert(key.to_owned(), value.to_owned());
+            },
+        );
+        values
+    })
+}
+
 fn configure(
     console: Option<Console>,
     get: impl Fn(&str) -> Option<OsString>,
@@ -123,7 +138,13 @@ fn configure(
                 set("VICTORY_CARD_ROOM_FOR_TARGETS_MB", "1536");
                 ("3840x2160", "0.5")
             }
-            Console::SeriesS => ("1920x1080", "1.0"),
+            Console::SeriesS => {
+                // Measured 4 Dec (Series S + FSR Quality): walking the house 14.2 vs 10.1 fps, the boat 16.0 vs 13.5,
+                // the world drawn, no rise in crashes. Thin lists need the upscaler's dispatch recorded with them.
+                set("VICTORY_THIN", "1");
+                set("VICTORY_THIN_EXTERNAL", "1");
+                ("1920x1080", "1.0")
+            }
         };
         if get("KLBF_X_OUTPUT").is_none() {
             set("VICTORY_OUTPUT", output);
@@ -174,6 +195,9 @@ mod tests {
         assert_eq!(s["VICTORY_OUTPUT"], "1920x1080");
         assert_eq!(s["VICTORY_RENDER_SCALE"], "1.0");
         assert!(!s.contains_key("VICTORY_CARD_ROOM_FOR_TARGETS_MB"));
+        assert_eq!(s["VICTORY_THIN"], "1");
+        assert_eq!(s["VICTORY_THIN_EXTERNAL"], "1");
+        assert!(!x.contains_key("VICTORY_THIN"));
         for profile in [x, s] {
             for key in ["VICTORY_FSR_DLL", "KLBF_X_FSR", "KLBF_X_FSR_QUALITY"] {
                 assert!(!profile.contains_key(key));

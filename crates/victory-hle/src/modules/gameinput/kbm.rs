@@ -493,6 +493,16 @@ pub mod host {
         }
     }
 
+    /// Release camera control and discard mouse input queued before the menu opened.
+    pub fn release_for_menu() {
+        release();
+        DX.store(0, Relaxed);
+        DY.store(0, Relaxed);
+        for delta in &WHEEL {
+            delta.store(0, Relaxed);
+        }
+    }
+
     /// Keeps the cursor inside the window's picture.
     fn clip(hwnd: HWND) {
         // SAFETY: plain queries on our own window.

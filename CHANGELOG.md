@@ -2,6 +2,19 @@
 
 Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
 
+## v0.2.0 (4 Dec 2026)
+
+### Speed
+- Thin lists draw the world with the title's upscaler on: the upscale dispatch is recorded with the list and run where it is
+  translated (`VICTORY_THIN_EXTERNAL=1`). Optional and off: `VICTORY_THIN_UPLOAD_ORDER=1`, `VICTORY_THIN_HEAP_ORDER=1` order a
+  frame's texture and heap-buffer passes ahead of the submissions that read them.
+- Series S profile: thin lists on by default (house walk 14.2 vs 10.1 fps, boat 16.0 vs 13.5 on an RX 7600 + Ryzen 7 5700X).
+
+### Interface
+- In-game settings menu (`VICTORY_SETTINGS=1`, F1): nine pages, presets from Ultra Performance to Ultra, help for every row,
+  save and close, save and restart; only changed values are saved.
+- The stats panel scales with the output height by default (`VICTORY_PANEL_SCALE=0` for the old fixed size).
+
 ## v26.11.5 (28 Nov 2026)
 
 ### Build and runtime options

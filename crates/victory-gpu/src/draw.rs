@@ -4006,33 +4006,53 @@ impl State {
         // shortcut: what the title writes into such buffers between lists
         // of one frame is seen a frame late.
         let frame = crate::frame::current();
+        // (`VICTORY_THIN_UPLOAD_ORDER`, `VICTORY_THIN_HEAP_ORDER`) Begun
+        // before the frame's pass is marked as done, so a submission whose
+        // lists were translated after that waits for it: what the pass
+        // records goes in a list of its own, which runs ahead of the next
+        // submission's lists (`crate::texture::hoist`).
+        let ordered = if host.buffer_frame.load(Ordering::Relaxed) != frame { crate::texture::hoist::begin() } else { None };
         if host.buffer_frame.swap(frame, Ordering::Relaxed) == frame {
             return Some(gpu);
         }
         let started = std::time::Instant::now();
         let mut stage = crate::timeline::span("the heap pass: begun, or done here");
+        let pass_list = ordered.as_ref().and_then(crate::texture::hoist::Pass::list);
+        let buffers_list = pass_list.filter(|_| crate::host::heap_order::on()).unwrap_or(list);
+        let textures_list = pass_list.filter(|_| crate::texture::hoist::on()).unwrap_or(list);
+        let counted = !std::ptr::eq(buffers_list, list);
         if crate::host::aside::on() {
             let at = std::ptr::from_ref(heap) as usize;
-            list.refreshes_coming(move || {
-                crate::descriptor::with_heap(at, |heap| {
+            buffers_list.refreshes_coming(move || {
+                let found = crate::descriptor::with_heap(at, |heap| {
                     // The list retains the original stride buffer. A newly
                     // allocated heap at the same CPU address has another one.
                     heap.host().filter(|h| h.strides_gpu() == Some(gpu)).map(|h| heap_buffer_pass(heap, h, frame))
                 })
-                    .flatten()
-                    .unwrap_or_default()
+                .flatten()
+                .unwrap_or_default();
+                if counted {
+                    crate::texture::hoist::refreshed(found.len());
+                }
+                found
             });
         } else {
-            for (shadow, from, to) in heap_buffer_pass(heap, host, frame) {
+            let found = heap_buffer_pass(heap, host, frame);
+            if counted {
+                crate::texture::hoist::refreshed(found.len());
+            }
+            for (shadow, from, to) in found {
                 #[cfg(feature = "diagnostics")]
                 crate::host::refresh_kind(5);
-                shadow.refresh(list, from, to - from);
+                shadow.refresh(buffers_list, from, to - from);
             }
         }
         #[cfg(feature = "diagnostics")]
         let refreshed = std::time::Instant::now();
         stage.next("the heap pass: textures");
-        let _ = self.heap_textures(list, heap, host, None);
+        let _ = self.heap_textures(textures_list, heap, host, None);
+        // (The pass list waits for the next submission.)
+        drop(ordered);
         stage.end();
         #[cfg(feature = "diagnostics")]
         HEAP_SPLIT[2].fetch_add(refreshed.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -4355,7 +4375,12 @@ impl State {
         };
         EARLY_TEXTURE_PASSES[0].fetch_add(1, Ordering::Relaxed);
         PASS_BUDGET.set(Some((budget.0, budget.1, false)));
-        let _ = self.heap_textures(list, heap, host, None);
+        // (`VICTORY_THIN_UPLOAD_ORDER`) Into a pass list, as the heap pass's
+        // textures ([`State::heap_buffers`]).
+        let ordered = crate::texture::hoist::on().then(crate::texture::hoist::begin).flatten();
+        let pass_list = ordered.as_ref().and_then(crate::texture::hoist::Pass::list).unwrap_or(list);
+        let _ = self.heap_textures(pass_list, heap, host, None);
+        drop(ordered);
         PASS_BUDGET.set(None);
     }
 
@@ -4995,6 +5020,9 @@ impl State {
                 #[cfg(feature = "diagnostics")]
                 TEX_PASS[10].fetch_add(1, Ordering::Relaxed);
                 tex_timed(6, || readable(list, sampled.kind, view, 0));
+                if sync.is_none() && crate::texture::hoist::on() {
+                    crate::texture::hoist::uploaded();
+                }
                 crate::texture::cause::NEXT.set(crate::texture::cause::OTHER);
                 crate::texture::PICKING.set(None);
             }

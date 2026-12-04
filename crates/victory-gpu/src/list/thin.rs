@@ -52,6 +52,56 @@ pub(crate) fn on() -> bool {
     })
 }
 
+/// Whether work of a PC library the title calls with a list (the FidelityFX
+/// upscale, `crate::external`) is written down too and done by the thread that
+/// translates the list, at its place in it (`VICTORY_THIN_EXTERNAL=1`, off by
+/// default; only with `VICTORY_THIN=1`).
+///
+/// Why: a thin list has no host list while the title records it, so
+/// `crate::external::record` found none and the call was refused (said once,
+/// then once per frame by the library's module). The title's upscale is the
+/// pass that writes the world into the target that is shown: without it the
+/// world stayed black on every frame, and the user interface drawn on that
+/// target after it was all there was.
+pub(crate) fn external_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let asked = victory_core::env::var_os("VICTORY_THIN_EXTERNAL").is_some_and(|v| v == "1");
+        let on = asked && on();
+        if on {
+            tracing::info!("thin lists: a PC library's work on a list is written down and done where the list is translated (VICTORY_THIN_EXTERNAL=1)");
+        } else if asked {
+            tracing::warn!("VICTORY_THIN_EXTERNAL=1 needs VICTORY_THIN=1: nothing changes");
+        }
+        on
+    })
+}
+
+/// Work done on a list of ours where it stands in the stream.
+type External = Box<dyn FnOnce(This) + Send>;
+
+/// With [`external_on`]: `work` is written down in title list `this`'s stream
+/// and done on the list it is translated into, at its place. `false` if
+/// `this` is not a list whose calls are written down, or is not recording.
+pub(crate) fn defer_external(this: This, work: External) -> bool {
+    if !external_on() || !super::is_thin(this) {
+        return false;
+    }
+    let front = front(this);
+    if front.closed || front.recording.is_none() {
+        return false;
+    }
+    EXTERNALS[0].fetch_add(1, Relaxed);
+    front.put(EXTERNAL, &[Box::into_raw(Box::new(work)) as u64]);
+    true
+}
+
+/// Since the last line: library work written down, done, and dropped with a
+/// recording let go of; recordings whose translation ended in a later frame
+/// than they were begun in, and the most frames later.
+static EXTERNALS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static LATE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
 /// Whether it is asked for.
 pub(crate) fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -181,6 +231,8 @@ fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// yet, and the list of ours it goes to.
 pub(crate) struct Recording {
     kind: u32,
+    /// The frame (`crate::frame::current`) it was begun in.
+    frame: u64,
     inner: Mutex<Inner>,
     /// Translated to its end.
     done: AtomicBool,
@@ -205,6 +257,7 @@ impl Recording {
     fn new(kind: u32) -> Self {
         Recording {
             kind,
+            frame: crate::frame::current(),
             inner: Mutex::default(),
             done: AtomicBool::new(false),
             moved: Condvar::new(),
@@ -257,6 +310,11 @@ impl Recording {
                 drop(inner);
                 give_back(kept);
                 STATS[2].fetch_add(1, Relaxed);
+                let later = crate::frame::current().saturating_sub(self.frame);
+                if later > 0 {
+                    LATE[0].fetch_add(1, Relaxed);
+                    LATE[1].fetch_max(later, Relaxed);
+                }
                 crate::queue::line_moved();
             }
         }
@@ -364,6 +422,16 @@ pub(crate) fn line(frames: f64) {
         s[2],
         CHUNKS.swap(0, Relaxed) as f64 / frames,
         s[3]
+    );
+    // What the title's frame counter says when a list's translation ends,
+    // against when it was begun: the heap passes and texture budgets run by
+    // the frame they find at translation.
+    let [late, most] = LATE.each_ref().map(|s| s.swap(0, Relaxed));
+    let [written, done, dropped] = EXTERNALS.each_ref().map(|s| s.swap(0, Relaxed));
+    tracing::info!(
+        "thin lists: {late} recordings ended translation in a later frame than they began (at most {most} frames later); \
+         library work on lists (VICTORY_THIN_EXTERNAL={}): {written} written down, {done} done at their place, {dropped} dropped with a recording let go of",
+        u8::from(external_on())
     );
 }
 
@@ -477,6 +545,7 @@ const TARGETS: u64 = after(13);
 const CLEAR_RTV: u64 = after(14);
 const CLEAR_DSV: u64 = after(15);
 const COPY_TEXTURE: u64 = after(16);
+const EXTERNAL: u64 = after(17);
 
 /// The bytes of `count` things at `items` (none if null).
 fn bytes_of<'a, T>(items: *const T, count: usize) -> &'a [u8] {
@@ -707,6 +776,17 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
             held(uploads).push(block);
             continue;
         }
+        if op == EXTERNAL {
+            // SAFETY: made by `defer_external`, named once.
+            let work = *unsafe { Box::from_raw(w[0] as *mut External) };
+            if skip {
+                EXTERNALS[2].fetch_add(1, Relaxed);
+            } else {
+                EXTERNALS[1].fetch_add(1, Relaxed);
+                work(list);
+            }
+            continue;
+        }
         if skip && op != CLOSE && op != RESET {
             continue;
         }
@@ -905,6 +985,49 @@ mod tests {
         // SAFETY: as above.
         assert_eq!(unsafe { *at::<[u32; 3]>(&w[1..], 2, 3) }, [7, 8, 9]);
         assert!(at::<u32>(&w[1..], 2, 0).is_null());
+    }
+
+    /// Library work written down is done once, where it stands among the
+    /// calls, on the list translated into; a recording let go of drops it
+    /// undone.
+    #[test]
+    fn library_work_is_done_at_its_place() {
+        use std::sync::atomic::AtomicUsize;
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut f = Front::default();
+        f.recording = Some(Arc::new(Recording::new(0)));
+        let work = |n: usize, order: &Arc<Mutex<Vec<(usize, usize)>>>| -> External {
+            let order = order.clone();
+            Box::new(move |list: This| held(&order).push((n, list as usize)))
+        };
+        f.put(EXTERNAL, &[Box::into_raw(Box::new(work(1, &order))) as u64]);
+        f.put(BARRIER_GROUPS, &[0]);
+        f.put(EXTERNAL, &[Box::into_raw(Box::new(work(2, &order))) as u64]);
+        let stream = std::mem::take(&mut f.words);
+        let list = 0x40usize as This;
+        let (calls, closed) = translate(list, &stream, || false);
+        assert_eq!((calls, closed), (3, false));
+        assert_eq!(*held(&order), vec![(1, 0x40), (2, 0x40)]);
+
+        let dropped = Arc::new(AtomicUsize::new(0));
+        struct Count(Arc<AtomicUsize>);
+        impl Drop for Count {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Relaxed);
+            }
+        }
+        let count = Count(dropped.clone());
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran2 = ran.clone();
+        let w: External = Box::new(move |_| {
+            let _keep = &count;
+            ran2.store(true, Relaxed);
+        });
+        f.put(EXTERNAL, &[Box::into_raw(Box::new(w)) as u64]);
+        let stream = std::mem::take(&mut f.words);
+        translate(list, &stream, || true);
+        assert!(!ran.load(Relaxed));
+        assert_eq!(dropped.load(Relaxed), 1);
     }
 
     /// A view's record is the one at the call, also if its slot is written

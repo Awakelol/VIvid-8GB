@@ -5313,6 +5313,7 @@ fn late_line(frames: f64) {
 
 pub(crate) mod aside;
 pub(crate) mod awake;
+pub(crate) mod heap_order;
 mod card_steps;
 pub(crate) mod indirects;
 mod panel;
@@ -12546,10 +12547,11 @@ impl Meter {
             // While pipelines are being made: "· compiling N shaders" (the frame line's counter).
             // (30 Nov, user) While our in-game panel is on screen it shows the figures: the title keeps only
             // the name (and the shader counter), never a second set. With the panel off (F3) the figures return here.
-            let text = if panel::showing() {
-                crate::shell::compiling("VIvid".to_owned(), " | ", crate::pipeline::making())
-            } else {
+            let caption = crate::settings_menu::visuals().caption().unwrap_or_else(|| !panel::showing());
+            let text = if caption {
                 crate::klbf_bench::caption(fps, low1, draws, crate::pipeline::making())
+            } else {
+                crate::shell::compiling("VIvid".to_owned(), " | ", crate::pipeline::making())
             };
             // The keys at the caption's right, before the window's buttons.
             let text = crate::klbf_keys::with_hints(hwnd.0 as usize, text);

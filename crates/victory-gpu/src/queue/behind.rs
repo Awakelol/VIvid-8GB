@@ -548,8 +548,9 @@ impl Work for Job {
         match self {
             // (A folded one is unfolded, never done.)
             Job::Wait(..) | Job::Value(..) | Job::Lists(..) => {}
-            Job::Run(queue, lists, order) => {
+            Job::Run(queue, mut lists, mut order) => {
                 let _ = queue;
+                claim(&mut lists, &mut order, &mut []);
                 #[cfg(feature = "diagnostics")]
                 crate::capture::op(queue, || format!("RUN submission of {} lists (its thread's)", order.len()));
                 match crate::host::host() {
@@ -558,8 +559,9 @@ impl Work for Job {
                 }
                 QUEUED.fetch_sub(1, Relaxed);
             }
-            Job::Joined(queue, lists, order, parts, signals) => {
+            Job::Joined(queue, mut lists, mut order, mut parts, signals) => {
                 let _ = queue;
+                claim(&mut lists, &mut order, &mut parts);
                 #[cfg(feature = "diagnostics")]
                 crate::capture::op(queue, || {
                     format!("RUN {} parts of submissions in one, {} lists (its thread's)", 1 + parts.len(), order.len())
@@ -600,6 +602,16 @@ impl Work for Job {
 }
 
 static LANE: Lane<Job> = Lane::new();
+
+/// (`VICTORY_THIN_UPLOAD_ORDER`, `VICTORY_THIN_HEAP_ORDER`) The lists of the
+/// heap passes queued so far, and of those under way when this submission
+/// goes (`crate::texture::hoist::take` waits for them), run ahead of its own
+/// lists. Nothing without the switches.
+fn claim(lists: &mut Vec<crate::list::Detached>, order: &mut Vec<usize>, parts: &mut [usize]) {
+    let claimed = crate::texture::hoist::take();
+    crate::texture::hoist::run_first(lists.len(), claimed.len(), order, parts);
+    lists.extend(claimed);
+}
 
 /// Submissions and presents in the line that have not been given to the host
 /// yet.

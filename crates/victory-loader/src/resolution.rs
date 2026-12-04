@@ -265,6 +265,8 @@ pub const PICKER: Site = Site {
 
 /// The picker's FidelityFX answer.
 pub const FIDELITYFX: u32 = 7;
+#[cfg(windows)]
+const BUILT_IN: u32 = 6;
 
 /// `mov eax, kind ; ret`.
 pub fn picker_code(kind: u32) -> Vec<u8> {
@@ -410,6 +412,15 @@ pub unsafe fn apply_asked(base: usize, size: usize, series_s: bool) -> anyhow::R
             tracing::warn!(?found, "KLBF_X_FSR: not patched, the title's bytes are not the ones expected (another build?)");
             println!("resolution: KLBF_X_FSR not applied (scale site {:?}, picker site {:?})", found[0], found[1]);
         }
+    } else if series_s
+        && victory_core::settings::enabled()
+        && (victory_core::env::var_os(victory_core::settings::FSR).is_some()
+            || victory_core::env::var_os(victory_core::settings::S_OUTPUT_FIX)
+                .is_some_and(|v| v == "1"))
+    {
+        // The profile normally selects FidelityFX itself. Use the built-in scaler
+        // when the menu requests Off or when its PC FidelityFX mode is unavailable.
+        asked.push((&PICKER, picker_code(BUILT_IN), "built-in upscaler".into()));
     }
     for (index, (site, code, value)) in asked.into_iter().enumerate() {
         // SAFETY: the caller's promise.

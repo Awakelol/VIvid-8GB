@@ -20,6 +20,8 @@ use windows_sys::core::{PCSTR, PCWSTR, s, w};
 
 use crate::{HleModule, hle_export};
 
+mod settings_restart;
+
 /// A suspend routine (`quiesced`) or a constrained-change routine
 /// (`constrained`): both take a flag and the title's context.
 type Routine = extern "system" fn(flag: u8, context: *mut c_void);
@@ -605,6 +607,53 @@ extern "system" fn window_proc(
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
         return 0;
     }
+    use victory_gpu::settings_menu::{self, Message};
+    let menu_was_open = settings_menu::open();
+    match settings_menu::on_message(hwnd, message, wparam, lparam) {
+        Message::Pass => {}
+        Message::Handled => {
+            if !menu_was_open && settings_menu::open() {
+                super::gameinput::release_mouse_for_menu();
+            }
+            return isize::from(matches!(message, wm::WM_XBUTTONDOWN | wm::WM_XBUTTONUP | wm::WM_XBUTTONDBLCLK));
+        }
+        Message::CloseGame => {
+            end_title("settings saved", Box::new(|| {}));
+            return 0;
+        }
+        Message::OpenSettings => {
+            open_menu_file(victory_core::settings::path().ok().map(|path| path.as_path()));
+            return 0;
+        }
+        Message::OpenControls => {
+            open_menu_file(super::gameinput::controls_path().as_deref());
+            return 0;
+        }
+        Message::RestartGame(task) => {
+            match settings_restart::spawn(task) {
+                Ok(pid) => {
+                    tracing::info!("restart: started pid {pid}");
+                    end_title("settings saved, restarting", Box::new(|| {}));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "restart: could not start replacement");
+                    settings_menu::restart_failed();
+                }
+            }
+            return 0;
+        }
+    }
+    if settings_menu::open() {
+        if message == wm::WM_INPUT {
+            // SAFETY: the system releases the raw-input message in the default handler.
+            return unsafe { wm::DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        if message == wm::WM_SETCURSOR && lparam & 0xffff == wm::HTCLIENT as isize {
+            // SAFETY: the system arrow is a shared cursor and needs no cleanup.
+            unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+            return 1;
+        }
+    }
     // Alt+Enter toggles borderless fullscreen (the Enter that follows as a character is eaten,
     // or Windows beeps).
     if (message == wm::WM_SYSKEYDOWN && wparam == 0x0D && lparam & (1 << 29) != 0 && !victory_gpu::klbf_bench::active())
@@ -692,6 +741,31 @@ fn constrain_then_suspend(constrain: &[Registration], suspend: &[Registration]) 
 /// Set in the environment of a relaunched `victory`: an inherited handle
 /// of the process it replaces.
 const RELAUNCHED_FROM: &str = "VICTORY_RELAUNCHED_FROM";
+/// Called before settings or profile defaults modify the environment.
+pub fn prepare_settings_launch() -> std::io::Result<victory_core::settings::Maintenance> {
+    settings_restart::prepare()
+}
+
+fn open_menu_file(path: Option<&std::path::Path>) {
+    let Some(path) = path else {
+        victory_gpu::settings_menu::show_status("Could not find the folder.".into());
+        return;
+    };
+    let opened = path.parent().is_some_and(|parent| {
+        let Some(windows) = std::env::var_os("SystemRoot") else {
+            return false;
+        };
+        let explorer = std::path::PathBuf::from(windows).join("explorer.exe");
+        victory_core::ensure_outside_repo(parent).is_ok()
+            && std::fs::create_dir_all(parent).is_ok()
+            && std::process::Command::new(explorer)
+                .arg(parent)
+                .spawn()
+                .is_ok()
+    });
+    let prefix = if opened { "" } else { "Could not open folder. " };
+    victory_gpu::settings_menu::show_status(format!("{prefix}{}", path.display()));
+}
 
 /// Starts `victory` again with `args` (after the title has suspended); the
 /// new process waits until this one has ended.

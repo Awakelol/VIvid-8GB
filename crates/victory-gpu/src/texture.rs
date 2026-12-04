@@ -21,6 +21,7 @@ use crate::drawmeter::CountBarriers as _;
 pub(crate) mod ahead;
 pub(crate) mod cause;
 pub(crate) mod delta;
+pub(crate) mod hoist;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

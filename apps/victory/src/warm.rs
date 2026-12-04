@@ -26,6 +26,46 @@ fn folder() -> Result<PathBuf> {
     Ok(cfg.cache_subdir("shaders")?.with_file_name("pipelines"))
 }
 
+/// Clear only published translations. Pipeline records, settings and saves
+/// are outside this content-addressed store and remain available.
+pub fn clear_translations() -> Result<()> {
+    let config = victory_core::Config::load()?;
+    let root = config.cache_subdir("shaders")?.canonicalize()?;
+    let cache = config.cache_dir.canonicalize()?;
+    anyhow::ensure!(
+        root.parent() == Some(cache.as_path()),
+        "unexpected shader cache location"
+    );
+    let hex_name = |name: &std::ffi::OsStr, len| {
+        name.to_str()
+            .is_some_and(|name| name.len() == len && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    };
+    let mut cleared = 0;
+    for shard in std::fs::read_dir(&root)? {
+        let shard = shard?;
+        if !shard.file_type()?.is_dir() || !hex_name(&shard.file_name(), 2) {
+            continue;
+        }
+        let shard_path = shard.path().canonicalize()?;
+        anyhow::ensure!(
+            shard_path.parent() == Some(root.as_path()),
+            "unexpected shader cache shard"
+        );
+        for entry in std::fs::read_dir(&shard_path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() && hex_name(&entry.file_name(), 62) {
+                match std::fs::remove_file(entry.path()) {
+                    Ok(()) => cleared += 1,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+    }
+    println!("Cleared {cleared} translated shader cache entries.");
+    Ok(())
+}
+
 pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, these: Option<String>) -> Result<()> {
     let dir = folder()?;
     if let Some(these) = these {

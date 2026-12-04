@@ -30,6 +30,8 @@ pub mod klbf_bench; // Benchmark BM-v1
 #[cfg(windows)]
 pub mod klbf_keys; // In-game keys and menu: F8 screenshot, F10 settings, F11 restart
 #[cfg(windows)]
+pub mod settings_menu;
+#[cfg(windows)]
 mod pixels; // Benchmark card pixels
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;

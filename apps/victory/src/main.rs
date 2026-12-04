@@ -140,9 +140,9 @@ enum Command {
         /// Actually start the title. Without it, stop after binding.
         #[arg(long)]
         execute: bool,
-        /// The console model the title sees (device type, memory).
-        #[arg(long, value_enum, default_value_t = Console::SeriesX)]
-        console: Console,
+        /// The console model the title sees (device type, memory). Defaults to Series X without saved settings.
+        #[arg(long, value_enum)]
+        console: Option<Console>,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).
         #[arg(last = true)]
@@ -170,18 +170,75 @@ enum Console {
 
 fn main() -> Result<()> {
     // Keep help and parse errors deferred until the diagnostics audio child has checked its env.
-    let cli = Cli::try_parse();
-    let console = match cli.as_ref().map(|cli| &cli.command) {
-        Ok(Command::Run {
-            console,
-            execute: true,
-            ..
-        }) => Some(*console),
-        _ => None,
-    };
+    let mut cli = Cli::try_parse();
+    let mut launch_console = None;
+    #[cfg(windows)]
+    let mut maintenance = victory_core::settings::Maintenance::None;
+    if let Ok(Cli {
+        command:
+            Command::Run {
+                console,
+                execute: true,
+                ..
+            },
+        ..
+    }) = &mut cli
+    {
+        #[cfg(windows)]
+        if victory_core::settings::enabled() {
+            maintenance = victory_hle::modules::lifecycle::prepare_settings_launch()?;
+            let mut file_console = None;
+            match victory_core::settings::launch_values(
+                console.is_some(),
+                klbf_defaults::menu_profiles(),
+            ) {
+                Ok(values) => {
+                    file_console = values
+                        .get(victory_core::settings::CONSOLE)
+                        .and_then(|value| Console::from_str(value, true).ok());
+                    for (key, value) in values {
+                        // SAFETY: startup has not initialized the runtime or started threads.
+                        unsafe { std::env::set_var(key, value) };
+                    }
+                }
+                Err(error) => eprintln!("Could not load settings: {error}"),
+            }
+            *console = file_console.or(*console).or_else(|| {
+                victory_core::settings::current(victory_core::settings::CONSOLE)
+                    .and_then(|value| Console::from_str(&value, true).ok())
+            });
+            let output_fix = victory_core::settings::S_OUTPUT_FIX;
+            if matches!(console, Some(Console::SeriesS))
+                && victory_core::env::var_os(output_fix).is_none()
+                && victory_core::settings::current(victory_core::settings::OUTPUT)
+                    .as_deref()
+                    .and_then(victory_loader::resolution::parse_output)
+                    .is_some_and(|(_, height)| height >= 1440)
+            {
+                // SAFETY: startup is single-threaded. The effective output may come from
+                // the caller, so size the Series S pool for that output as well.
+                unsafe { std::env::set_var(output_fix, "1") };
+            }
+        }
+        launch_console = Some(console.unwrap_or(Console::SeriesX));
+    }
     // Before logging or runtime initialization can read settings or start threads.
-    klbf_defaults::apply(console);
+    klbf_defaults::apply(launch_console);
     victory_core::logging::init("info");
+    #[cfg(windows)]
+    match maintenance {
+        victory_core::settings::Maintenance::None => {}
+        victory_core::settings::Maintenance::WarmPipelines => {
+            if let Err(error) = warm::run(None, None, false, false, None) {
+                eprintln!("Could not preload known pipelines: {error}");
+            }
+        }
+        victory_core::settings::Maintenance::ClearShaders => {
+            if let Err(error) = warm::clear_translations() {
+                eprintln!("Could not clear translated shaders: {error}");
+            }
+        }
+    }
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
@@ -250,7 +307,13 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
-            run::run(&exe, unimplemented, strict, execute, console)
+            run::run(
+                &exe,
+                unimplemented,
+                strict,
+                execute,
+                console.unwrap_or(Console::SeriesX),
+            )
         }
         #[cfg(all(windows, feature = "diagnostics"))]
         Command::Replay(options) => replay::run(options),

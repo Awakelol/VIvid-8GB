@@ -46,6 +46,41 @@ struct FilePaths {
 impl Config {
     /// Loads configuration from the environment and the config file.
     pub fn load() -> Result<Self> {
+        let (source, parsed) = Self::read_file()?;
+        let env = crate::env::var_os;
+        let own_data = env("VICTORY_DATA_DIR").is_some_and(|v| !v.is_empty())
+            || parsed.paths.data_dir.is_some();
+        let cfg = Self::resolve(parsed.paths, source, env)?;
+        // (27/11) Our own data folder, first start: the older folders' saves come with it (any launcher).
+        if !own_data && let Some(local) = env("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            let local = PathBuf::from(local);
+            if let Some(n) = copy_old_saves(
+                &cfg.data_dir,
+                &[
+                    local.join("victory").join("data"),
+                    local.join("klbf-lab").join("data"),
+                ],
+            ) {
+                tracing::info!(files = n, to = %cfg.data_dir.display(), "KLBF Lab: the older folder's saves copied (the older folder is left as it was)");
+            }
+        }
+        Ok(cfg)
+    }
+
+    pub(crate) fn settings_path() -> Result<PathBuf> {
+        let env = crate::env::var_os;
+        let cache = match env("VICTORY_CACHE_DIR").filter(|v| !v.is_empty()) {
+            Some(dir) => PathBuf::from(dir),
+            None => Self::read_file()?
+                .1
+                .paths
+                .cache_dir
+                .map_or_else(|| default_dir("cache", env), Ok)?,
+        };
+        Ok(std::path::absolute(cache)?.join("settings.txt"))
+    }
+
+    fn read_file() -> Result<(Option<PathBuf>, FileConfig)> {
         let explicit = explicit_config_path(crate::env::var_os);
         let path = explicit
             .clone()
@@ -62,27 +97,14 @@ impl Config {
         } else {
             None
         };
-        let (source, parsed) = match file {
+        Ok(match file {
             Some((path, text)) => {
                 let parsed: FileConfig =
                     toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
                 (Some(path), parsed)
             }
             None => (None, FileConfig::default()),
-        };
-        let env = crate::env::var_os;
-        let own_data = env("VICTORY_DATA_DIR").is_some_and(|v| !v.is_empty()) || parsed.paths.data_dir.is_some();
-        let cfg = Self::resolve(parsed.paths, source, env)?;
-        // (27/11) Our own data folder, first start: the older folders' saves come with it (any launcher).
-        if !own_data
-            && let Some(local) = env("LOCALAPPDATA").filter(|v| !v.is_empty())
-        {
-            let local = PathBuf::from(local);
-            if let Some(n) = copy_old_saves(&cfg.data_dir, &[local.join("victory").join("data"), local.join("klbf-lab").join("data")]) {
-                tracing::info!(files = n, to = %cfg.data_dir.display(), "KLBF Lab: the older folder's saves copied (the older folder is left as it was)");
-            }
-        }
-        Ok(cfg)
+        })
     }
 
     fn resolve(

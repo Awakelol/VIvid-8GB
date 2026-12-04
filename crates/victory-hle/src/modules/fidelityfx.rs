@@ -65,6 +65,11 @@ pub fn check_at_start() {
         // SAFETY: at the run's start, before other threads read the environment.
         unsafe {
             for v in [VARIABLE, "KLBF_X_FSR", "KLBF_FRAMEGEN"] {
+                if v == victory_core::settings::FSR && victory_core::settings::enabled() {
+                    // Keep the menu's requested mode. Without the DLL the resolution code
+                    // falls back to the built-in scaler, even on the smaller profile.
+                    continue;
+                }
                 std::env::remove_var(v);
                 if let Some(alias) = victory_core::env::alias_name(v) {
                     std::env::remove_var(alias);
@@ -477,40 +482,14 @@ extern "system" fn ffxDispatch(context: *mut *mut c_void, desc: *mut u8) -> u32 
     let mut code = ERROR;
     let mut patches = Patches::default();
     let recorded = external::record(list as *const c_void, |pass| {
-        // SAFETY: the words of a dispatch description the title passed,
-        // aligned as the C structures are.
-        unsafe {
-            patches.set(desc.add(COMMAND_LIST).cast(), pass.command_list() as usize);
-            for &(at, write) in resources {
-                let slot = desc.add(at).cast::<usize>();
-                let title = slot.read_unaligned();
-                if title == 0 {
-                    continue;
-                }
-                let declared = desc.add(at + RESOURCE_STATE).cast::<u32>().read_unaligned();
-                match pass.texture(title as *const c_void, d3d12_state(declared), write) {
-                    Some(host) => patches.set(slot, host as usize),
-                    None => {
-                        tracing::warn!(slot = at, resource = title, "FidelityFX dispatch: not a texture of the title");
-                        code = ERROR_PARAMETER;
-                        return;
-                    }
-                }
-            }
-            code = (api.dispatch)(context, desc);
-            if code == OK && ty == DISPATCH_UPSCALE {
-                // Its render and upscaled sizes (`ffxDispatchDescUpscale`'s words 4..8
-                // from +360), for the bench card and the window's caption.
-                let word = |i: usize| desc.add(360 + 4 * i).cast::<u32>().read_unaligned();
-                victory_gpu::klbf_bench::note_upscale([word(4), word(5)], [word(6), word(7)]);
-            }
-            if code == OK && ty == DISPATCH_UPSCALE && victory_gpu::framegen::on() {
-                prepare_framegen(pass.command_list(), desc);
-            }
-        }
+        // SAFETY: the dispatch description the title passed.
+        code = unsafe { dispatch_on(api, context, desc, ty, resources, pass, &mut patches) };
     });
     drop(patches);
     if !recorded {
+        if let Some(code) = dispatch_later(api, context, desc, ty, list) {
+            return code;
+        }
         tracing::warn!("FidelityFX dispatch: the command list is not one of the title's");
         return ERROR_PARAMETER;
     }
@@ -518,6 +497,105 @@ extern "system" fn ffxDispatch(context: *mut *mut c_void, desc: *mut u8) -> u32 
         tracing::warn!(code, "ffxDispatch on the host DLL");
     }
     code
+}
+
+/// The dispatch on `pass`'s host list: the description's command list and
+/// textures become the host's (put back when `patches` is dropped).
+///
+/// # Safety
+/// `desc` is a dispatch description of type `ty`, its words aligned as the C
+/// structures are; `resources` are its texture slots.
+unsafe fn dispatch_on(
+    api: &Api,
+    context: *mut *mut c_void,
+    desc: *mut u8,
+    ty: u64,
+    resources: &[(usize, bool)],
+    pass: &mut external::Pass,
+    patches: &mut Patches,
+) -> u32 {
+    // SAFETY: as the caller says.
+    unsafe {
+        patches.set(desc.add(COMMAND_LIST).cast(), pass.command_list() as usize);
+        for &(at, write) in resources {
+            let slot = desc.add(at).cast::<usize>();
+            let title = slot.read_unaligned();
+            if title == 0 {
+                continue;
+            }
+            let declared = desc.add(at + RESOURCE_STATE).cast::<u32>().read_unaligned();
+            match pass.texture(title as *const c_void, d3d12_state(declared), write) {
+                Some(host) => patches.set(slot, host as usize),
+                None => {
+                    tracing::warn!(slot = at, resource = title, "FidelityFX dispatch: not a texture of the title");
+                    return ERROR_PARAMETER;
+                }
+            }
+        }
+        let code = (api.dispatch)(context, desc);
+        if code == OK && ty == DISPATCH_UPSCALE {
+            // Its render and upscaled sizes (`ffxDispatchDescUpscale`'s words 4..8
+            // from +360), for the bench card and the window's caption.
+            let word = |i: usize| desc.add(360 + 4 * i).cast::<u32>().read_unaligned();
+            victory_gpu::klbf_bench::note_upscale([word(4), word(5)], [word(6), word(7)]);
+        }
+        if code == OK && ty == DISPATCH_UPSCALE && victory_gpu::framegen::on() {
+            prepare_framegen(pass.command_list(), desc);
+        }
+        code
+    }
+}
+
+/// The bytes of a dispatch description of type `ty` (`ffx_upscale.h`, SDK
+/// 2.4): `ffxDispatchDescUpscale` ends with its flags at +428,
+/// `ffxDispatchDescUpscaleGenerateReactiveMask` with its flags at +188.
+fn description_bytes(ty: u64) -> Option<usize> {
+    match ty {
+        DISPATCH_UPSCALE => Some(432),
+        DISPATCH_GENERATE_REACTIVE_MASK => Some(192),
+        _ => None,
+    }
+}
+
+/// (`VICTORY_THIN_EXTERNAL=1`, with `VICTORY_THIN=1`) The title's list writes
+/// its calls down and has no host list now: the dispatch is written down with
+/// it, with copies of the description and of the context's handle, and made
+/// on the host list the list is translated into, at its place among its
+/// calls. `OK` if so; `None` if it cannot be (switch off, not such a list, a
+/// description with more chained to it).
+fn dispatch_later(api: &'static Api, context: *mut *mut c_void, desc: *mut u8, ty: u64, list: usize) -> Option<u32> {
+    let len = description_bytes(ty)?;
+    if context.is_null() || !external::written_down(list as *const c_void) {
+        return None;
+    }
+    let resources: &'static [(usize, bool)] = if ty == DISPATCH_UPSCALE { &UPSCALE } else { &REACTIVE_MASK };
+    // SAFETY: a description's header: its type, then the next one chained.
+    let next = unsafe { desc.add(8).cast::<usize>().read_unaligned() };
+    if next != 0 {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| tracing::warn!(ty, "FidelityFX dispatch on a thin list with more descriptions chained: not written down"));
+        return None;
+    }
+    // Copied now: the title's description (on its stack) and its context
+    // variable may change once the call returns.
+    let mut copy = vec![0u64; len.div_ceil(8)];
+    // SAFETY: a dispatch description of type `ty` is `len` bytes.
+    unsafe { std::ptr::copy_nonoverlapping(desc, copy.as_mut_ptr().cast::<u8>(), len) };
+    // SAFETY: the title's context variable, given non-null.
+    let handle = unsafe { context.read() } as usize;
+    let deferred = external::record_later(list as *const c_void, move |pass| {
+        let mut copy = copy;
+        let mut handle = handle as *mut c_void;
+        let mut patches = Patches::default();
+        // SAFETY: a copy of the description, aligned; the handle of the
+        // title's context, which lives until the title destroys it.
+        let code = unsafe { dispatch_on(api, &mut handle, copy.as_mut_ptr().cast(), ty, resources, pass, &mut patches) };
+        drop(patches);
+        if code != OK {
+            tracing::warn!(code, "ffxDispatch on the host DLL (written down on a thin list)");
+        }
+    });
+    deferred.then_some(OK)
 }
 
 /// (`KLBF_FRAMEGEN=1`) The frame generation prepare, on the upscale's host list right
@@ -627,6 +705,19 @@ mod tests {
         desc[24..].copy_from_slice(&(&raw mut count as usize).to_le_bytes());
         assert_eq!(ffxQuery(std::ptr::null_mut(), desc.as_mut_ptr()), OK);
         assert_eq!(count, 32);
+    }
+
+    /// The copy a thin list keeps holds every word a dispatch reads: the
+    /// resources, the words from +360 (sizes, camera at +412..+428) and the
+    /// reset flag at +408; and nothing is copied for other types.
+    #[test]
+    fn a_written_down_description_holds_what_the_dispatch_reads() {
+        let upscale = description_bytes(DISPATCH_UPSCALE).unwrap();
+        assert!(UPSCALE.iter().all(|&(at, _)| at + RESOURCE_SIZE <= 360));
+        assert!(360 + 4 * 17 <= upscale && 409 <= upscale);
+        let mask = description_bytes(DISPATCH_GENERATE_REACTIVE_MASK).unwrap();
+        assert!(REACTIVE_MASK.iter().all(|&(at, _)| at + RESOURCE_SIZE <= mask));
+        assert_eq!(description_bytes(QUERY_JITTER_PHASE_COUNT), None);
     }
 
     #[test]

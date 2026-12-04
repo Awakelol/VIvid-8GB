@@ -30,6 +30,16 @@ pub fn kbm_message(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isize
     kbm::host::on_message(hwnd, message, wparam, lparam)
 }
 
+#[cfg(windows)]
+pub fn release_mouse_for_menu() {
+    kbm::host::release_for_menu();
+}
+
+#[cfg(windows)]
+pub(super) fn controls_path() -> Option<std::path::PathBuf> {
+    kbm::host::path()
+}
+
 /// The documented errors.
 pub const DEVICE_DISCONNECTED: HRESULT = 0x838A_0001_u32 as i32;
 pub const DEVICE_NOT_FOUND: HRESULT = 0x838A_0002_u32 as i32;
@@ -1714,12 +1724,12 @@ mod host {
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
+            self.held.clear();
             // Input is locked during the benchmark.
-            if victory_gpu::klbf_bench::input_locked() {
+            if victory_gpu::klbf_bench::input_locked() || victory_gpu::settings_menu::open() {
                 return Vec::new();
             }
             let mut down = scripted();
-            self.held.clear();
             if focused() {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
@@ -1728,7 +1738,13 @@ mod host {
                     // SAFETY: plain queries.
                     .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
                     .collect();
-                self.held = held.iter().map(|&vk| KeyState { virtual_key: vk, ..Default::default() }).collect();
+                self.held = held
+                    .iter()
+                    .map(|&vk| KeyState {
+                        virtual_key: vk,
+                        ..Default::default()
+                    })
+                    .collect();
                 down.extend(held);
             }
             // Outside the focus check: the keys feed the keyboard device and,
@@ -1740,6 +1756,12 @@ mod host {
                 if auto & button != 0 && !down.contains(&vk) {
                     down.push(vk);
                 }
+            }
+            if victory_core::settings::enabled() {
+                self.held.retain(|key| {
+                    !victory_gpu::settings_menu::captures_key(usize::from(key.virtual_key))
+                });
+                down.retain(|&vk| !victory_gpu::settings_menu::captures_key(usize::from(vk)));
             }
             down.into_iter()
                 .map(|vk| KeyState {
@@ -1760,15 +1782,35 @@ mod host {
             if !super::kbm::host::KEYMAP.enabled {
                 return None;
             }
+            if victory_gpu::settings_menu::open() {
+                self.mouse = super::kbm::host::Mouse::default();
+                return Some(PadState::default());
+            }
             if victory_gpu::klbf_bench::input_locked() {
                 return Some(PadState::default());
             }
             let mut injected = scripted();
             let auto = super::auto_buttons();
-            injected.extend(super::FALLBACK_BUTTONS.iter().filter(|(_, b)| auto & b != 0).map(|(vk, _)| *vk));
-            let injected: Vec<KeyState> =
-                injected.into_iter().map(|vk| KeyState { virtual_key: vk, ..Default::default() }).collect();
-            Some(merged(fallback(&injected), self.mouse.pad(&self.held, focused())))
+            injected.extend(
+                super::FALLBACK_BUTTONS
+                    .iter()
+                    .filter(|(_, b)| auto & b != 0)
+                    .map(|(vk, _)| *vk),
+            );
+            if victory_core::settings::enabled() {
+                injected.retain(|&vk| !victory_gpu::settings_menu::captures_key(usize::from(vk)));
+            }
+            let injected: Vec<KeyState> = injected
+                .into_iter()
+                .map(|vk| KeyState {
+                    virtual_key: vk,
+                    ..Default::default()
+                })
+                .collect();
+            Some(merged(
+                fallback(&injected),
+                self.mouse.pad(&self.held, focused()),
+            ))
         }
 
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {

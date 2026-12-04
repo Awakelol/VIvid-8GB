@@ -324,6 +324,14 @@ fn fresh_list() -> Option<crate::host::HostList> {
     idle_list().or_else(|| crate::host::host().and_then(|h| h.new_list().ok()))
 }
 
+/// A host list of ours for a heap pass to record into, open, as a
+/// submission's list (`crate::texture::hoist`): it goes to the card ahead of
+/// the lists of the submission that claims it, and back to the pool after.
+#[cfg(windows)]
+pub(crate) fn pass_list() -> Option<Detached> {
+    Some(Detached { host: fresh_list()?, _uploads: Vec::new(), _state: crate::draw::State::default() })
+}
+
 /// Whether the lists of ours that [`thin`] translates the title's calls into
 /// hold a host list only while they record (`KLBF_LIST_LAZY=1`, with
 /// `VICTORY_THIN=1`; off by default). Without it a submission leaves such a
@@ -2718,6 +2726,18 @@ pub(crate) fn is_list(this: This) -> bool {
         || table == NEWER_LIST_FUNCTIONS.0.as_ptr()
         || table == THIN_FUNCTIONS.0.as_ptr()
         || table == NEWER_THIN_FUNCTIONS.0.as_ptr()
+}
+
+/// Whether `this` is a title list whose calls are written down
+/// (`VICTORY_THIN=1`, [`thin`]).
+#[cfg(windows)]
+pub(crate) fn is_thin(this: This) -> bool {
+    if this.is_null() {
+        return false;
+    }
+    // SAFETY: a title object's first word is its table; only read.
+    let table = unsafe { *this.cast::<*const *const ()>() };
+    table == THIN_FUNCTIONS.0.as_ptr() || table == NEWER_THIN_FUNCTIONS.0.as_ptr()
 }
 
 /// Runs `f` on a title list's host list and draw state; `false` if `this` is not one

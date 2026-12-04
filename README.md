@@ -1,6 +1,6 @@
 # VIvid-RDNA
 
-VIvid-RDNA is a Windows compatibility runner for an Xbox Series title. It is tuned for AMD RDNA graphics cards with 8 GB of VRAM.
+VIvid-RDNA is a Windows compatibility runner for an Xbox Series title, built to run on graphics cards with 8 GB of VRAM. It is developed and measured on an AMD RDNA 3 card; its newest speed-ups are CPU-side and not specific to AMD.
 
 ## Website and downloads
 
@@ -19,11 +19,15 @@ Set up the x64 DirectX 12 Agility SDK beside the packaged `VIvid.exe` or your so
 
 To use a community launcher, add this repository as a custom runner. `cargo build --release` builds `target\release\victory.exe`. Pick Series X or Series S in the launcher and the runner applies its measured defaults automatically. Follow the tester guide to place the Agility SDK in `D3D12` next to the built executable. [Tester guide](docs/TESTING.md#start-a-run)
 
-Series X defaults to 3840 by 2160 output at 0.5 render scale, the eye fix, and 1536 MiB of VRAM headroom for render targets. Series S defaults to 1920 by 1080 output and a runner render scale of 1.0. Existing environment settings take precedence. Configure the PC FSR DLL explicitly to use it. Set `KLBF_DEFAULTS=0` to disable the built-in launcher defaults.
+What each profile aims to achieve: **Series X** fits the full picture into low-VRAM cards without giving up quality; **Series S** puts performance first, with as much quality as that allows.
+
+Series X defaults to 3840 by 2160 output at 0.5 render scale, the eye fix, and 1536 MiB of VRAM headroom for render targets. Series S defaults to 1920 by 1080 output, a runner render scale of 1.0, and thin lists (`VICTORY_THIN=1` with `VICTORY_THIN_EXTERNAL=1`; set `VICTORY_THIN=0` to turn them off). Existing environment settings take precedence. Configure the PC FSR DLL explicitly to use it. Set `KLBF_DEFAULTS=0` to disable the built-in launcher defaults.
+
+Set `VICTORY_SETTINGS=1` before launching to enable the in-game settings menu, which defaults off. Press **F1** to open it. A fresh start without an explicit console uses Balanced. Saved settings apply on the next start, with explicit environment settings taking precedence. Set `VICTORY_SETTINGS_OVERRIDE_CLI=1` to let a saved console take precedence over `--console`. Changes that apply at the next start are shown in orange italics; only values you change are saved. [Tester guide](docs/TESTING.md)
 
 On an 8 GB card, start with 4K output at render scale 0.5 (1080p render), or use Series S at 1080p output. On cards with 12 GB or more, start with 1440p render. Community scores use 4K output, 1440p render via FSR Quality, and frame generation off. Submit separate results for ray tracing off and on. [Tester guide](docs/TESTING.md)
 
-Known issues include black faces, texture pop-in, and frame-rate collapse near the VRAM limit. Press **F3** for FPS, frame times, VRAM and the active graphics settings. Include the newest `run-*.log` and, if present, `crashes.log` from `%LOCALAPPDATA%\victory\community\logs` when you file a report. [Known faults](docs/KNOWN-FAULTS.md)
+Known issues include black faces, texture pop-in, and frame-rate collapse near the VRAM limit. Press **F3** for FPS, frame times, VRAM and the active graphics settings; the panel scales with the output (set `VICTORY_PANEL_SCALE=0` for the old fixed size). Include the newest `run-*.log` and, if present, `crashes.log` from `%LOCALAPPDATA%\victory\community\logs` when you file a report. [Known faults](docs/KNOWN-FAULTS.md)
 
 ## Benchmarks
 
@@ -35,19 +39,22 @@ Measured on main (speed set 2) on 1 Dec 2026 with a Radeon RX 7600 8 GB, Ryzen 7
 | Prison (opening) | 12.5 | 10.5 |
 | Boat cutscenes | 12.7 | 9.3 |
 
-### Series S profile (works, not yet optimized)
+### Series S profile with thin lists (4 Dec 2026)
 
-Measured on 3 Dec 2026, same PC, current main, Series S profile with 1920×1080 output (the title renders 1280×720, as on the console), ray tracing and frame generation off. Median fps of single runs:
+Same PC, Series S profile, 1920×1080 output (the title renders 1280×720, as on the console) with AMD FSR at Quality, ray tracing and frame generation off. "Off" is the same build with `VICTORY_THIN=0`. Median fps; the house walk is a scripted walk through the free-roam house after loading.
 
-| Scene | fps |
-| --- | ---: |
-| Free roam | 10.5 / 10.7 |
-| Boat cutscenes | 10.8 / 11.1 |
-| Town street (exterior) | 8.3 |
-| Free roam with AMD FSR at Quality (720p render) | 11.6 |
-| Free roam at 2560×1440 output with `VICTORY_S_OUTPUT_FIX=1` and FSR | 11.7 |
+| Scene | thin lists (default) | thin lists off |
+| --- | ---: | ---: |
+| House walk (3 runs each) | 14.2 (13.6 to 15.7) | 10.1 |
+| Boat cutscenes | 16.0 (15.4 to 16.6) | 13.5 |
+| Prison (opening) | 16.0 | |
 
-Next to the Series X profile at 0.5 render scale (540p render at 1080p output) it renders more pixels and runs about 1.5 fps faster in the house. Outdoor scenes look close to the console. Interiors are darker, flatter and less warm than on the console, because the console's Series S keeps ray-traced lighting and we run ray tracing off for now. Without `VICTORY_S_OUTPUT_FIX=1`, Series S at 4K or 1440p output stops at start. The Series S profile has not been tuned yet: its look and speed are on the work list.
+What we found:
+
+- On this PC the frame is limited by the CPU, not the graphics card: raising the Series S render resolution costs no fps. Without thin lists the title's own recording threads wait on our translation of every command (45,000 to 60,000 calls a frame); thin lists let the title only write its commands down and our threads translate them beside it.
+- The title's own upscale step must be recorded with the thin lists (`VICTORY_THIN_EXTERNAL=1`); without it the upscale was refused every frame and only the HUD reached the screen.
+- No rise in crashes in our bench runs. Known: hitches can be longer with thin lists while driving, and late textures can show as pink or green objects at highway speed; both are being worked on.
+- With thin lists the Series X profile (4K output, 0.5 scale) gained 29 % walking outside and 9 % on the boat in our runs; it stays off by default there until more runs confirm it.
 
 ### With frame generation
 
@@ -96,6 +103,10 @@ VIvid-RDNA is free software under the GNU GPL version 3 or later and contains mo
 - The texture layout code carries the AMD MIT notice and the opcode table carries the Valve MIT notice. Both ship in the [third-party notices](THIRD-PARTY-NOTICES.txt).
 - The stats panel uses VT323 under the SIL Open Font License 1.1. The release archives include the font and its license. [VT323 license](assets/fonts/OFL.txt)
 - The BCPack format constants have a separate notice in the [asset policy](docs/asset-policy.md#asset-exceptions).
+
+## Versions
+
+Versions are 0.MINOR.PATCH: a release that adds a feature or changes a default raises MINOR (0.2.0, 0.3.0); a release that only fixes or tidies raises PATCH (0.2.1). This release is **0.2.0**; the earlier community test build was 0.1.0.
 
 ## Release history
 

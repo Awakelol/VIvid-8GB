@@ -30,6 +30,8 @@ Existing community launchers that start a runner executable can point at `VIvid.
 .\scripts\play.ps1 -Community -Exe $game -SeriesS
 ```
 
+Auto is the default stats panel scale, including when the settings menu is disabled. It keeps the 2160p appearance, uses two thirds of those pixel dimensions at 1440p and half at 1080p, and keeps the smallest legible VT323 size below 720p. Set `VICTORY_PANEL_SCALE=0` through `-More` to use the original whole-step sizing.
+
 ## Community benchmark
 
 Use Series X, set output to 3840×2160, and use AMD FSR Quality for a 2560×1440 render. Use the AMD-signed PC upscaler from the FidelityFX SDK and substitute the full path to its DLL file. Run once with ray tracing off and once with it on. Keep frame generation off in both runs.
