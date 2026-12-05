@@ -16,6 +16,26 @@ try {
         if (-not $AssemblyName) { throw 'compiler blocked (test)' }
         foreach ($n in $AssemblyName) { $null = [Reflection.Assembly]::LoadWithPartialName($n) }
     }
+    $profileBefore = $env:USERPROFILE
+    $homeBefore = $env:KLBF_HOME
+    try {
+        $env:USERPROFILE = Join-Path $t 'profile'
+        $env:KLBF_HOME = $null
+        $saved = Join-Path $env:USERPROFILE 'Saved Games'
+        $legacy = Join-Path $saved 'KLBF Lab'
+        $vivid = Join-Path $saved 'VIvid'
+        Check 'no Saved Games home: VIvid selected' ((Get-KlbfHome) -eq $vivid)
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $legacy 'data')
+        Set-Content -LiteralPath (Join-Path $legacy 'data\save.txt') -Value 'existing save'
+        Check 'old Saved Games home used in place' ((Get-KlbfHome -ReportLegacy) -eq $legacy -and -not (Test-Path -LiteralPath $vivid))
+        $notices = @(Select-String -LiteralPath (Join-Path $legacy 'logs\launcher.log') -Pattern 'using the existing Saved Games folder' -SimpleMatch)
+        Check 'old Saved Games home logged once' ($notices.Count -eq 1)
+        $null = New-Item -ItemType Directory -Path $vivid
+        Check 'both homes: VIvid wins and the legacy save stays in place' ((Get-KlbfHome) -eq $vivid -and (Get-Content -LiteralPath (Join-Path $legacy 'data\save.txt')) -eq 'existing save' -and -not (Test-Path -LiteralPath (Join-Path $vivid 'data')))
+    } finally {
+        $env:USERPROFILE = $profileBefore
+        $env:KLBF_HOME = $homeBefore
+    }
     $scr = @(Get-KlbfScreens)
     Check 'no compiler: screens still listed' ($scr.Count -ge 1 -and @($scr[0].work).Count -eq 4 -and $scr[0].bounds -match '^\d+x\d+$')
     $xy = Get-KlbfCentre $null @(400, 300)
@@ -53,10 +73,10 @@ try {
     (Get-Item -LiteralPath (Join-Path $logs 'crashes.log')).LastWriteTime = (Get-Date).AddMinutes(5)
     Check 'newest log found' ((Get-KlbfLatestLog '' $logs) -eq (Join-Path $logs 'crashes.log'))
     Check 'no log: none' ((Get-KlbfLatestLog (Join-Path $t 'none') (Join-Path $t 'none')) -eq '')
-    $env:KLBF_HOME = Join-Path $env:USERPROFILE 'Saved Games\KLBF Lab'
+    $env:KLBF_HOME = Join-Path $env:USERPROFILE 'Saved Games\VIvid'
     $hw = @{ gpu = 'AMD Radeon RX 9070 XT'; vramGB = 16; ramGB = 32; screen = '2560x1440' }
     $report = Get-KlbfBugReport (Get-KlbfDefaults) $hw '' '' 'Win 11'
-    Check 'report names the logs folder' ($report -match [regex]::Escape('Logs folder: %USERPROFILE%\Saved Games\KLBF Lab\logs'))
+    Check 'report names the logs folder' ($report -match [regex]::Escape('Logs folder: %USERPROFILE%\Saved Games\VIvid\logs'))
     Check 'report hides the profile' (-not $report.Contains($env:USERPROFILE))
 
     # The preparation: the pipelines after the translation whenever a book exists, whatever else
@@ -105,10 +125,21 @@ try {
     $play = Get-KlbfSwitches (Get-KlbfDefaults); $bench = Get-KlbfBenchSwitches (Get-KlbfDefaults) 'someone'
     Check 'the bench translates as Play does (same settings but -Bench)' ((@($bench.Keys | Where-Object { $_ -notin 'Bench', 'BenchPlayer' }) -join ',') -eq (@($play.Keys) -join ','))
 
+    $results = Join-Path $t 'bench-results'
+    $null = New-Item -ItemType Directory -Path $results
+    $oldCard = Join-Path $results 'KLBF-Bench-BM-v1-old.png'
+    $newCard = Join-Path $results 'VIvid-Bench-BM-v1-new.png'
+    Set-Content -LiteralPath $oldCard -Value 'old card'
+    $runner = Join-Path $t 'victory.exe'
+    Check 'older bench cards can still be found' ((Get-KlbfLastBench $runner).png -eq $oldCard)
+    Set-Content -LiteralPath $newCard -Value 'new card'
+    (Get-Item -LiteralPath $oldCard).LastWriteTime = (Get-Date).AddDays(-1)
+    Check 'the newest VIvid bench card can be found' ((Get-KlbfLastBench $runner).png -eq $newCard)
+
     # (27/11) A failed start is never silent: play.ps1 stopped early (no game folder) writes launcher-error.txt
     # with what helps, says it and exits 3
     # In a folder with spaces and accented letters, as testers have
-    $empty = Join-Path $t "Jeux $([char]0xE4)$([char]0xE9) PC\KLBF Lab"; New-Item -ItemType Directory -Path $empty | Out-Null
+    $empty = Join-Path $t "Jeux $([char]0xE4)$([char]0xE9) PC\VIvid"; New-Item -ItemType Directory -Path $empty | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'play.ps1'), (Join-Path $repo 'launcher-menu.ps1') -Destination $empty
     $env:KLBF_NO_DIALOG = '1'; $env:KLBF_OLD_HOMES = Join-Path $t 'no-older-home'; $env:KLBF_HOME = Join-Path $t 'failhome'; $env:KLBF_LAUNCHER_DIR = Join-Path $t 'faillauncher'
     $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $empty 'play.ps1') -NoMenu -NoPrecompile 2>&1
@@ -118,7 +149,7 @@ try {
     Check 'failed start: exit code 3' ($rc -eq 3)
     Check 'failed start: launcher-error.txt written' (Test-Path -LiteralPath $errFile)
     $errText = if (Test-Path -LiteralPath $errFile) { Get-Content -LiteralPath $errFile -Raw } else { '' }
-    Check 'failed start: the error, PowerShell, policy, language mode, internet mark' ($errText -match 'Say where your dump is' -and $errText -match 'PowerShell: 5\.1' -and $errText -match 'Execution policy: ' -and $errText -match 'Language mode: FullLanguage' -and $errText -match 'internet mark: none')
+    Check 'failed start: the error, PowerShell, policy, language mode, internet mark' ($errText -match 'Supply your game folder' -and $errText -match 'PowerShell: 5\.1' -and $errText -match 'Execution policy: ' -and $errText -match 'Language mode: FullLanguage' -and $errText -match 'internet mark: none')
     Check 'failed start: no user profile path' (-not $errText.Contains($env:USERPROFILE))
     Check 'the starter quotes its folder (spaces, accented letters)' ((Get-KlbfStarterText) -match '-File "%~dp0play\.ps1" -Victory "%~dp0victory\.exe"')
 
@@ -126,7 +157,7 @@ try {
     $env:KLBF_LAUNCHER_DIR = Join-Path $t 'launcher'
     $mark = Join-Path $env:KLBF_LAUNCHER_DIR 'shortcut-asked.txt'
     $build = Join-Path $t 'build'; New-Item -ItemType Directory -Path $build | Out-Null
-    $lnk = Join-Path $t 'KLBF Lab.lnk'
+    $lnk = Join-Path $t 'VIvid.lnk'
     $yes = { param($q) $script:asked++; $true }
     $bad = Get-KlbfShortcutSpec (Join-Path $t 'no such folder')
     $script:asked = 0
@@ -134,7 +165,7 @@ try {
     Check 'failure said' ($r -like 'Desktop shortcut not created: *')
     Check 'failure not remembered as yes' (-not (Test-Path -LiteralPath $mark))
     $r = Invoke-KlbfShortcutOffer (Get-KlbfShortcutSpec $build) $yes $lnk
-    Check 'asked again after a failure, then made' ($r -eq 'Desktop shortcut created.' -and $script:asked -eq 2 -and (Test-Path -LiteralPath $lnk) -and (Test-Path -LiteralPath (Join-Path $build 'KLBF Lab.cmd')))
+    Check 'asked again after a failure, then made' ($r -eq 'Desktop shortcut created.' -and $script:asked -eq 2 -and (Test-Path -LiteralPath $lnk) -and (Test-Path -LiteralPath (Join-Path $build 'VIvid.cmd')))
     Check 'yes remembered once made' ((Get-Content -LiteralPath $mark -TotalCount 1) -eq 'yes')
     Check 'never asked twice' ((Invoke-KlbfShortcutOffer (Get-KlbfShortcutSpec $build) $yes $lnk) -eq '' -and $script:asked -eq 2)
     Remove-Item -LiteralPath $mark, $lnk

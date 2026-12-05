@@ -16,6 +16,8 @@ anyhow.workspace = true
 victory-formats.workspace = true
 victory-pipeline.workspace = true
 victory-shader.workspace = true
+# ab_glyph (MIT/Apache-2.0): outlines of the bundled panel fonts, drawn with smooth edges.
+ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }
 # mimalloc (MIT) as the global allocator (`mimalloc` feature): through the counting wrapper in
 # diagnostics builds, directly otherwise.
 mimalloc = { version = "0.1.52", default-features = false, optional = true }

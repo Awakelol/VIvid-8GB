@@ -73,23 +73,24 @@ const PAGES: &[(&str, &[Row])] = &[
     (
         "PICTURE",
         &[
-            Page,
             Preset,
+            Page,
             Console,
             Output,
             Scale,
             Upscaler,
             FrameRate,
             Setting(&opt::RAYS),
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "LIGHTING",
         &[
+            Preset,
             Page,
             Setting(&opt::AMBIENT),
             Setting(&opt::AMBIENT_FALLBACK),
@@ -99,15 +100,16 @@ const PAGES: &[(&str, &[Row])] = &[
             Setting(&opt::AMBIENT_SATURATION),
             Setting(&opt::AMBIENT_AIR),
             Setting(&opt::EYE_FIX),
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "MEMORY",
         &[
+            Preset,
             Page,
             Setting(&opt::SKIP_BACK),
             Setting(&opt::EXACT_BACK),
@@ -117,42 +119,45 @@ const PAGES: &[(&str, &[Row])] = &[
             Setting(&opt::TEXTURE_NO_WAIT),
             Setting(&opt::TEX_CAP),
             Setting(&opt::TARGET_ROOM),
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "FRAME GENERATION",
         &[
+            Preset,
             Page,
             Framegen,
             Generator,
             PauseGeneration,
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "DISPLAY AND INFO",
         &[
+            Preset,
             Page,
             Setting(&opt::LIMIT_HINT),
             Setting(&opt::CAPTION_FPS),
             Setting(&opt::PANEL_CORNER),
             Setting(&opt::BORDERLESS),
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "STATS PANEL",
         &[
+            Preset,
             Page,
             Panel,
             PanelSize,
@@ -162,42 +167,45 @@ const PAGES: &[(&str, &[Row])] = &[
             Setting(&opt::PANEL_MEMORY),
             Setting(&opt::PANEL_PROFILE),
             Setting(&opt::PANEL_GRAPH),
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "CONTROLS",
         &[
+            Preset,
             Page,
             ControlMap,
             Setting(&opt::ONE_PAD),
             Setting(&opt::RUMBLE),
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "TOOLS",
         &[
+            Preset,
             Page,
             SettingsLocation,
             Reset,
-            Save,
-            SaveAndClose,
-            Close,
             WarmShaders,
             ClearShaders,
+            Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
     (
         "ADVANCED (FOR TESTS)",
         &[
+            Preset,
             Page,
             Setting(&opt::THIN),
             Setting(&opt::INPLACE),
@@ -247,10 +255,10 @@ const PAGES: &[(&str, &[Row])] = &[
             Setting(&opt::PIPELINE_BOOK),
             Setting(&opt::RELAY),
             Setting(&opt::CARD_AWAKE),
-            Save,
-            SaveAndClose,
             Close,
+            Save,
             SaveAndRestart,
+            SaveAndClose,
         ],
     ),
 ];
@@ -296,7 +304,7 @@ impl Row {
             FrameRate => "FRAME RATE",
             Framegen => "FRAME GENERATION",
             Lod => "DRAW DISTANCE",
-            Panel => "PANEL",
+            Panel => "PANEL MODE",
             PanelSize => "PANEL SIZE",
             Join => "JOIN PARTS",
             Guards => "FAST GUARDS",
@@ -333,7 +341,7 @@ impl Row {
             Scale => SCALE,
             Framegen => FRAMEGEN,
             Lod => LOD,
-            Panel => PANEL,
+            Panel => PANEL_MODE,
             PanelSize => PANEL_SCALE,
             Join => JOIN,
             Guards => GUARDS,
@@ -359,7 +367,7 @@ impl Row {
             Framegen if !menu.fsr => "Frame generation needs VICTORY_FSR_DLL.",
             Framegen => "Add generated frames. PC FSR must also be active.",
             Lod => "Lower this to reduce the distance for detailed objects.",
-            Panel => "Show or hide the performance stats panel.",
+            Panel => "Choose the stats panel mode. F3 cycles modes in the game.",
             PanelSize => "Auto follows output height. Fixed uses whole-number steps.",
             Join => "On joins up to eight submission parts. Off uses one.",
             Guards => "Toggle the fast paths for memory guards.",
@@ -475,6 +483,7 @@ fn defaults(profiles: &[Values; 2], preset: Option<usize>, console: &str) -> Val
         (FRAMEGEN, "0"),
         (LOD, "1.0"),
         (PANEL, "1"),
+        (PANEL_MODE, "standard"),
         (PANEL_SCALE, "1"),
         (JOIN, "1"),
         (GUARDS, "0"),
@@ -592,26 +601,63 @@ impl Menu {
         let launch = settings::menu_launch().cloned().unwrap_or_default();
         let mut menu = Self::from_launch(values, fsr, launch);
         menu.restart = RESTART_AVAILABLE.load(Relaxed);
-        menu.sync_panel();
+        menu.set(PANEL_MODE, configured_panel_mode().key());
+        menu.set(PANEL_SCALE, bit(proportional()));
         menu.initial = menu.values.clone();
+        menu.sync_panel();
         menu
     }
 
     fn sync_panel(&mut self) {
-        self.set(PANEL, bit(showing()));
+        self.change_panel_mode(panel_mode());
         self.set(PANEL_SCALE, bit(proportional()));
     }
 
-    pub(crate) fn rows(&self) -> &'static [Row] {
-        let rows = PAGES[self.page].1;
-        let end = if self.restart {
-            rows.len()
-        } else {
-            rows.iter()
-                .position(|row| row.needs_restart())
-                .unwrap_or(rows.len())
-        };
-        &rows[..end]
+    fn change_panel_mode(&mut self, mode: PanelMode) {
+        if self.get(PANEL_MODE) != mode.key() {
+            self.edit(PANEL_MODE, mode.key());
+            self.edit(PANEL, "");
+        }
+    }
+
+    /// The rows of the current page. Rows that restart the game are left out when a restart is
+    /// not possible.
+    pub(crate) fn rows(&self) -> Vec<Row> {
+        PAGES[self.page]
+            .1
+            .iter()
+            .copied()
+            .filter(|row| self.restart || !row.needs_restart())
+            .collect()
+    }
+
+    pub(crate) fn page_index(&self) -> usize {
+        self.page
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_page(&mut self, page: usize) {
+        self.page = page % PAGES.len();
+        self.cursor = 0;
+    }
+
+    pub(crate) fn page_count() -> usize {
+        PAGES.len()
+    }
+
+    pub(crate) fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    /// Left and Right on a button move to the other button in its line.
+    fn button_partner(row: Row) -> Option<Row> {
+        match row {
+            Close => Some(Save),
+            Save => Some(Close),
+            SaveAndRestart => Some(SaveAndClose),
+            SaveAndClose => Some(SaveAndRestart),
+            _ => None,
+        }
     }
 
     pub(crate) fn visible_rows(&mut self, capacity: usize) -> std::ops::Range<usize> {
@@ -765,7 +811,8 @@ impl Menu {
             FrameRate => self
                 .frame_rate()
                 .map_or("CUSTOM", |index| FRAME_RATES[index]),
-            Framegen | Panel => {
+            Panel => PanelMode::from_key(value).unwrap_or_default().label(),
+            Framegen => {
                 if value == "1" {
                     "ON"
                 } else {
@@ -823,6 +870,11 @@ impl Menu {
                 self.edit(FPS_CAP, next.checked_sub(2).map_or("", |i| CAPS[i]));
                 self.preset = None;
             }
+            Panel => self.change_panel_mode(
+                PanelMode::from_key(self.get(PANEL_MODE))
+                    .unwrap_or_default()
+                    .step(step),
+            ),
             Generator => (),
             row if row.action() => (),
             _ => {
@@ -837,7 +889,7 @@ impl Menu {
                         let off = if row == Join { "1" } else { "0" };
                         ["", off, on][cycle(self.advanced(row, value), 3, step)]
                     }
-                    Framegen | Panel | PanelSize => bit(value != "1"),
+                    Framegen | PanelSize => bit(value != "1"),
                     Setting(option) => {
                         let current = if value.is_empty() {
                             option.default
@@ -870,6 +922,12 @@ impl Menu {
         match key {
             Key::Up => self.cursor = cycle(self.cursor, self.rows().len(), -1),
             Key::Down => self.cursor = cycle(self.cursor, self.rows().len(), 1),
+            Key::Left | Key::Right if Self::button_partner(self.selected()).is_some() => {
+                let partner = Self::button_partner(self.selected());
+                if let Some(index) = self.rows().iter().position(|&row| Some(row) == partner) {
+                    self.cursor = index;
+                }
+            }
             Key::Left => self.move_value(self.selected(), -1),
             Key::Right => self.move_value(self.selected(), 1),
             Key::Enter => {
@@ -893,7 +951,8 @@ impl Menu {
                         self.launch.saved = None;
                         self.edited.clear();
                         self.set(FRAME_INTERVAL, "0");
-                        self.set(PANEL, "1");
+                        self.set(PANEL, "");
+                        self.set(PANEL_MODE, PanelMode::Standard.key());
                         self.set(PANEL_SCALE, "1");
                         self.base_preset = Some(settings::BALANCED);
                         self.preset = self.base_preset;
@@ -990,13 +1049,42 @@ fn step_scale(value: &str, step: isize) -> &'static str {
     target.unwrap_or(if step > 0 { "1.0" } else { "0.5" })
 }
 
-pub(crate) fn panel_shown() -> &'static AtomicBool {
-    static SHOWN: OnceLock<AtomicBool> = OnceLock::new();
-    SHOWN.get_or_init(|| AtomicBool::new(victory_core::env::var_os(PANEL).is_none_or(|v| v != "0")))
+pub(crate) fn panel_modes_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        settings::enabled() || settings::current(PANEL_MODE).is_some() || panel_r3_enabled()
+    })
 }
 
-fn showing() -> bool {
-    panel_shown().load(Relaxed)
+pub(crate) fn panel_r3_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    // On by default; `VICTORY_PANEL_R3=0` brings back the previous panel and menu.
+    *ENABLED.get_or_init(|| {
+        victory_core::env::var_os("VICTORY_PANEL_R3").is_none_or(|value| value != "0")
+    })
+}
+
+fn configured_panel_mode() -> PanelMode {
+    PanelMode::resolve(
+        settings::current(PANEL).as_deref(),
+        settings::current(PANEL_MODE).as_deref(),
+    )
+}
+
+fn live_panel_mode() -> &'static AtomicU32 {
+    static MODE: OnceLock<AtomicU32> = OnceLock::new();
+    MODE.get_or_init(|| AtomicU32::new(configured_panel_mode() as u32))
+}
+
+pub(crate) fn panel_mode() -> PanelMode {
+    PanelMode::ALL[live_panel_mode().load(Relaxed) as usize]
+}
+
+pub(crate) fn cycle_panel_mode() {
+    let _ = live_panel_mode().fetch_update(Relaxed, Relaxed, |current| {
+        let mode = PanelMode::ALL[current as usize];
+        Some(mode.f3(panel_modes_enabled()) as u32)
+    });
 }
 
 fn panel_size() -> &'static AtomicBool {
@@ -1157,43 +1245,51 @@ pub(crate) fn with_open_menu<T>(read: impl FnOnce(&mut Menu) -> T) -> Option<T> 
     open().then(|| read(&mut state()))
 }
 
-/// Row edges and the visible menu width, in pixels of the presented buffer.
+/// Clickable areas of the menu (row index, x range, y range), in pixels of the presented buffer.
 pub(crate) struct PointerRows {
     buffer: (u32, u32),
-    width: u32,
-    rows: Vec<(usize, std::ops::Range<u32>)>,
+    /// Row index, x and y ranges, and the step a left click makes (-1 on a "back" arrow).
+    rows: Vec<(usize, std::ops::Range<u32>, std::ops::Range<u32>, isize)>,
 }
 
 impl PointerRows {
+    /// Rows that span the menu's whole width.
     pub(crate) fn publish(
         menu: &mut Menu,
         buffer: (u32, u32),
         width: u32,
         rows: impl Iterator<Item = (usize, std::ops::Range<u32>)>,
     ) {
+        Self::publish_areas(menu, buffer, rows.map(|(index, y)| (index, 0..width, y, 1)));
+    }
+
+    pub(crate) fn publish_areas(
+        menu: &mut Menu,
+        buffer: (u32, u32),
+        areas: impl Iterator<Item = (usize, std::ops::Range<u32>, std::ops::Range<u32>, isize)>,
+    ) {
         let pointer = menu.pointer.get_or_insert_with(|| Self {
             buffer,
-            width,
             rows: Vec::new(),
         });
         pointer.buffer = buffer;
-        pointer.width = width;
         pointer.rows.clear();
-        pointer.rows.extend(rows);
+        pointer.rows.extend(areas);
     }
 
-    fn row_at(&self, client: (u32, u32), point: (i32, i32)) -> Option<usize> {
+    fn row_at(&self, client: (u32, u32), point: (i32, i32)) -> Option<(usize, isize)> {
         let to_buffer = |position: i32, span: u32, buffer: u32| {
             let position = u32::try_from(position).ok()?;
             (position < span).then(|| u64::from(position) * u64::from(buffer) / u64::from(span))
         };
         let x = to_buffer(point.0, client.0, self.buffer.0)?;
         let y = to_buffer(point.1, client.1, self.buffer.1)?;
-        if x >= u64::from(self.width) {
-            return None;
-        }
-        self.rows.iter().find_map(|(index, range)| {
-            (u64::from(range.start) <= y && y < u64::from(range.end)).then_some(*index)
+        self.rows.iter().find_map(|(index, xs, ys, step)| {
+            (u64::from(xs.start) <= x
+                && x < u64::from(xs.end)
+                && u64::from(ys.start) <= y
+                && y < u64::from(ys.end))
+            .then_some((*index, *step))
         })
     }
 }
@@ -1288,7 +1384,8 @@ pub fn on_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Mes
 
 fn handle_key(mut menu: MutexGuard<'static, Menu>, key: Key) -> Message {
     let action = menu.keypress(key);
-    panel_shown().store(menu.get(PANEL) != "0", Relaxed);
+    let mode = PanelMode::from_key(menu.get(PANEL_MODE)).unwrap_or_default();
+    live_panel_mode().store(mode as u32, Relaxed);
     panel_size().store(menu.get(PANEL_SCALE) == "1", Relaxed);
     visual_state().store(
         Visuals::read(|key| menu.values.get(key).cloned()).0,
@@ -1388,25 +1485,42 @@ fn pointer_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Op
             let client = (rect.right as u32, rect.bottom as u32);
             let point = (i32::from(lparam as i16), i32::from((lparam >> 16) as i16));
             let mut menu = state();
-            if let Some(row) = menu
+            let hit = menu
                 .pointer
                 .as_ref()
-                .and_then(|rows| rows.row_at(client, point))
-            {
+                .and_then(|rows| rows.row_at(client, point));
+            if message != wm::WM_MOUSEMOVE {
+                let (buffer, areas) = menu
+                    .pointer
+                    .as_ref()
+                    .map_or(((0, 0), 0), |rows| (rows.buffer, rows.rows.len()));
+                tracing::info!(
+                    ?client,
+                    ?point,
+                    ?buffer,
+                    areas,
+                    ?hit,
+                    "settings menu: click"
+                );
+            }
+            if let Some((row, step)) = hit {
                 if menu.cursor != row {
                     menu.cursor = row;
                     menu.clear_confirmed = false;
                     menu.revision += 1;
                 }
-                let action = matches!(
-                    menu.selected(),
-                    Close | Save | SaveAndClose | SaveAndRestart
-                );
+                let action = menu.selected().action();
                 match message {
                     wm::WM_LBUTTONDOWN => {
                         return Some(handle_key(
                             menu,
-                            if action { Key::Enter } else { Key::Right },
+                            if action {
+                                Key::Enter
+                            } else if step < 0 {
+                                Key::Left
+                            } else {
+                                Key::Right
+                            },
                         ));
                     }
                     wm::WM_RBUTTONDOWN if !action => return Some(handle_key(menu, Key::Left)),
@@ -1548,12 +1662,15 @@ mod tests {
     #[test]
     fn scroll_keeps_the_selection_visible_and_live_groups_save_independently() {
         let mut menu = Menu::from_values(settings::balanced(), true);
+        assert_eq!(menu.selected(), Preset);
+        menu.keypress(Key::Down);
         menu.keypress(Key::Left);
         let last = menu.rows().len() - 1;
         menu.keypress(Key::Up);
+        menu.keypress(Key::Up);
         assert_eq!(menu.visible_rows(5), last - 4..last + 1);
         menu.keypress(Key::Down);
-        assert_eq!(menu.selected(), Page);
+        assert_eq!(menu.selected(), Preset);
         let group = Setting(&opt::PANEL_GRAPH);
         assert_eq!(menu.value(group), "SHOWN");
         assert_eq!(group.timing(), "LIVE");
@@ -1575,7 +1692,7 @@ mod tests {
         });
         PointerRows::publish(&mut menu, (1920, 1080), 600, positions);
         let rows = menu.pointer.as_ref().unwrap();
-        let hit = |point| rows.row_at((960, 540), point);
+        let hit = |point| rows.row_at((960, 540), point).map(|(row, _)| row);
         assert_eq!(hit((0, 25)), Some(0));
         assert_eq!(hit((299, 37)), Some(1));
         assert_eq!(hit((300, 37)), None);
@@ -1590,10 +1707,19 @@ mod tests {
     fn navigation_wraps_and_actions_require_enter() {
         let mut menu = Menu::from_values(settings::balanced(), true);
         menu.keypress(Key::Up);
+        assert_eq!(menu.selected(), SaveAndClose);
+        // Save and restart is left out when a restart is not possible, so Left stays put.
+        menu.keypress(Key::Left);
+        assert_eq!(menu.selected(), SaveAndClose);
+        menu.keypress(Key::Up);
+        assert_eq!(menu.selected(), Save);
+        menu.keypress(Key::Left);
         assert_eq!(menu.selected(), Close);
         assert_eq!(menu.keypress(Key::Right), None);
+        assert_eq!(menu.selected(), Save);
+        menu.keypress(Key::Right);
         assert_eq!(menu.keypress(Key::Enter), Some(Action::Close));
-        menu.keypress(Key::Down);
+        menu.cursor = 1;
         menu.keypress(Key::Left);
         assert_eq!(menu.value(Page), "ADVANCED (FOR TESTS)");
         menu.keypress(Key::Down);
@@ -1671,6 +1797,27 @@ mod tests {
             settings::expand_saved(&menu.saved_values()),
             settings::balanced()
         );
+    }
+
+    #[test]
+    fn panel_mode_row_replaces_a_saved_legacy_off_switch() {
+        let values = Values::from([(PANEL.into(), "0".into()), (PANEL_MODE.into(), "off".into())]);
+        let launch = settings::MenuLaunch {
+            saved: Some(Values::from([(PANEL.into(), "0".into())])),
+            ..Default::default()
+        };
+        let mut menu = Menu::from_launch(values, false, launch);
+        assert_eq!(menu.value(Panel), "OFF");
+        assert_eq!(menu.saved_values().get(PANEL).map(String::as_str), Some("0"));
+        menu.move_value(Panel, 1);
+        assert_eq!(menu.value(Panel), "MINI");
+        assert!(!menu.pending(Panel));
+        let saved = menu.saved_values();
+        assert!(!saved.contains_key(PANEL));
+        assert_eq!(saved.get(PANEL_MODE).map(String::as_str), Some("mini"));
+        menu.move_value(Panel, 1);
+        assert_eq!(menu.value(Panel), "STANDARD");
+        assert!(!menu.saved_values().contains_key(PANEL_MODE));
     }
 
     #[test]

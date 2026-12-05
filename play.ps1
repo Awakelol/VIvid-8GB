@@ -14,9 +14,9 @@
 #              Remembered in game-folder.txt next to the repository's README, so later starts need no -Game.
 # -Build       diag (default: the build all measurements are of) or release
 # -Victory     another victory.exe than target\<Build>\victory.exe
-# -Cache       shader and pipeline caches (default: Saved Games\KLBF Lab\cache). A shipped pipeline
+# -Cache       shader and pipeline caches (default: Saved Games\VIvid\cache). A shipped pipeline
 #              book lets the launcher prepare known pipelines on the first start.
-# -Data        saves (default: Saved Games\KLBF Lab\data)
+# -Data        saves (default: Saved Games\VIvid\data)
 # -Overlay     VIvid stats in the game picture: on by default since 1/12, -Overlay:$false hides it (F3 toggles)
 # -RayTracing  the title's own ray tracing (VICTORY_BVH_BUILDER=1): better light, much slower. Off by default.
 # -Fsr        Profile S with AMD FSR 4 (the title's own upscaler, sent to the PC's FSR DLL in -FfxDir).
@@ -102,8 +102,8 @@ param(
     [switch]$Overlay
 )
 $ErrorActionPreference = 'Stop'
-# (27/11) Started hidden (KLBF Lab.cmd, the shortcut), a failure showed nothing: any error that stops
-# this script is written to Saved Games\KLBF Lab\logs\launcher-error.txt with what helps to understand it
+# (27/11) Started hidden (VIvid.cmd, the shortcut), a failure showed nothing: any error that stops
+# this script is written to Saved Games\VIvid\logs\launcher-error.txt with what helps to understand it
 # (PowerShell's version, execution policy, language mode, files still carrying the internet mark), and shown
 # in a message box in front of everything. Self-contained: it works even if launcher-menu.ps1 does not load.
 # Exit code 3: said already. KLBF_NO_DIALOG=1: no box (tests).
@@ -111,12 +111,20 @@ trap {
     $err = $_
     $file = ''
     try {
-        $home_ = if ($env:KLBF_HOME) { $env:KLBF_HOME } else { Join-Path $env:USERPROFILE 'Saved Games\KLBF Lab' }
+        $home_ = if (Get-Command Get-KlbfHome -ErrorAction SilentlyContinue) {
+            Get-KlbfHome
+        } elseif ($env:KLBF_HOME) {
+            $env:KLBF_HOME
+        } else {
+            $new = Join-Path $env:USERPROFILE 'Saved Games\VIvid'
+            $legacy = Join-Path $env:USERPROFILE 'Saved Games\KLBF Lab'
+            if (-not (Test-Path -LiteralPath $new -PathType Container) -and (Test-Path -LiteralPath $legacy -PathType Container)) { $legacy } else { $new }
+        }
         $dir = Join-Path $home_ 'logs'
         $marked = @(Get-ChildItem -LiteralPath $PSScriptRoot -File -ErrorAction SilentlyContinue | Where-Object { Get-Item -LiteralPath $_.FullName -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue } | ForEach-Object { $_.Name })
         $policy = try { "$(Get-ExecutionPolicy) (this process: $(Get-ExecutionPolicy -Scope Process))" } catch { 'unknown' }
         $text = @(
-            "KLBF Lab could not start ($(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))"
+            "VIvid could not start ($(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))"
             "Error: $err"
             "Where: $($err.InvocationInfo.ScriptName):$($err.InvocationInfo.ScriptLineNumber)"
             "PowerShell: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
@@ -131,28 +139,29 @@ trap {
         $file = Join-Path $dir 'launcher-error.txt'
         Set-Content -LiteralPath $file -Value $text -Encoding utf8
     } catch {}
-    $msg = "KLBF Lab could not start:`r`n`r`n$err`r`n`r`n" + $(if ($file) { "Details: $($file.Replace($env:USERPROFILE, '%USERPROFILE%'))`r`n(attach it to a bug report)" } else { '' })
+    $msg = "VIvid could not start:`r`n`r`n$err`r`n`r`n" + $(if ($file) { "Details: $($file.Replace($env:USERPROFILE, '%USERPROFILE%'))`r`n(attach it to a bug report)" } else { '' })
     Write-Host $msg
     if ($env:KLBF_NO_DIALOG -ne '1') {
         $shown = $false
         try {
             Add-Type -AssemblyName System.Windows.Forms
             # DefaultDesktopOnly: in front of every window, even from a hidden process
-            $null = [System.Windows.Forms.MessageBox]::Show($msg, 'KLBF Lab', 'OK', 'Error', 'Button1', 'DefaultDesktopOnly'); $shown = $true
+            $null = [System.Windows.Forms.MessageBox]::Show($msg, 'VIvid', 'OK', 'Error', 'Button1', 'DefaultDesktopOnly'); $shown = $true
         } catch {}
         # Constrained language (AppLocker, WDAC) allows no WinForms: Windows' own popup (16 error, 4096 on top)
-        if (-not $shown) { try { $null = (New-Object -ComObject WScript.Shell).Popup($msg, 0, 'KLBF Lab', 4112) } catch {} }
+        if (-not $shown) { try { $null = (New-Object -ComObject WScript.Shell).Popup($msg, 0, 'VIvid', 4112) } catch {} }
     }
     exit 3
 }
 . (Join-Path $PSScriptRoot 'launcher-menu.ps1')
+$savedHome = Get-KlbfHome -ReportLegacy:(-not $PrintEnv)
 if (-not $env:KLBF_LAUNCHER_DIR) { $null = Set-KlbfAppId }
 # (27/11) This folder's files without the internet mark of an extracted zip (silent)
 Unblock-KlbfFolder $PSScriptRoot
 # (27/11) First start with the Saved Games home: the older AppData folder's saves, settings, backups and
 # cache are COPIED into it once (the older folder is left as it was).
-if (-not $PrintEnv -and -not (Test-Path -LiteralPath (Get-KlbfHome))) {
-    try { $moved = Move-KlbfOldData; if ($moved) { Write-Host $moved } } catch { Write-Warning "Older KLBF Lab folder not copied: $_" }
+if (-not $PrintEnv -and -not (Test-Path -LiteralPath $savedHome)) {
+    try { $moved = Move-KlbfOldData; if ($moved) { Write-Host $moved } } catch { Write-Warning "Older AppData folder not copied: $_" }
 }
 # The setup window's choice (launcher-menu.ps1), only when no settings switch is given.
 $menuAction = ''
@@ -186,10 +195,10 @@ if (-not $explicit) {
         # (27/11) Once, after the first setup: a desktop shortcut for this build
         if ($menuAction -eq 'play') {
             # (27/11) What came of it is said and logged (a failure is asked again at the next start)
-            $made = try { Invoke-KlbfShortcutOffer (Get-KlbfShortcutSpec $PSScriptRoot $Victory) { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'KLBF Lab', 'YesNo', 'Question') -eq 'Yes' } } catch { "Desktop shortcut not created: $_" }
+            $made = try { Invoke-KlbfShortcutOffer (Get-KlbfShortcutSpec $PSScriptRoot $Victory) { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'VIvid', 'YesNo', 'Question') -eq 'Yes' } } catch { "Desktop shortcut not created: $_" }
             if ($made) {
                 Write-Host $made; Add-KlbfLauncherLog $made
-                try { $null = [System.Windows.Forms.MessageBox]::Show($made, 'KLBF Lab', 'OK', $(if ($made -like '*not created*') { 'Warning' } else { 'Information' })) } catch {}
+                try { $null = [System.Windows.Forms.MessageBox]::Show($made, 'VIvid', 'OK', $(if ($made -like '*not created*') { 'Warning' } else { 'Information' })) } catch {}
             }
         }
     }
@@ -221,7 +230,7 @@ if (-not (Test-Path -LiteralPath $Victory -PathType Leaf)) {
 $buildDir = Split-Path -Parent $Victory
 if (-not (Install-KlbfComponent agility $buildDir -CheckOnly)) {
     Write-Host 'Fetching the DirectX 12 Agility SDK 1.620.2 (Microsoft NuGet, once)...'
-    if (-not (Install-KlbfComponent agility $buildDir)) { throw 'The DirectX 12 Agility SDK could not be downloaded (offline, or the file did not match). Connect to the internet and start KLBF Lab again.' }
+    if (-not (Install-KlbfComponent agility $buildDir)) { throw 'The DirectX 12 Agility SDK could not be downloaded (offline, or the file did not match). Connect to the internet and start VIvid again.' }
 }
 # (27/11) AMD FSR: ffx\ beside the exe, fetched once from AMD's GitHub (hash-checked). Offline or a mismatch:
 # FSR and frame generation off, the built-in upscaler used, and said.
@@ -231,9 +240,9 @@ if (-not $FfxDir) {
     if (-not (Install-KlbfComponent ffx $buildDir -CheckOnly) -and (Test-Path -LiteralPath (Join-Path $old 'amd_fidelityfx_upscaler_dx12.dll'))) { $FfxDir = $old }
     elseif (($FsrX -or $Fsr -or $FrameGen) -and -not (Install-KlbfComponent ffx $buildDir)) {
         $FsrX = $Fsr = $FrameGen = [switch]$false
-        $msg = 'AMD FSR could not be downloaded (offline, or the file did not match): this game runs with the built-in upscaler. Start KLBF Lab again online to get FSR.'
+        $msg = 'AMD FSR could not be downloaded (offline, or the file did not match): this game runs with the built-in upscaler. Start VIvid again online to get FSR.'
         Write-Warning $msg
-        try { Add-Type -AssemblyName System.Windows.Forms; $null = [System.Windows.Forms.MessageBox]::Show($msg, 'KLBF Lab', 'OK', 'Information') } catch {}
+        try { Add-Type -AssemblyName System.Windows.Forms; $null = [System.Windows.Forms.MessageBox]::Show($msg, 'VIvid', 'OK', 'Information') } catch {}
     }
 }
 if (-not $Cache) { $Cache = Get-KlbfCacheDir '' }
@@ -252,7 +261,7 @@ if ($menuAction -eq 'bench' -and $picked.benchSave) {
     $benchLabel = Get-KlbfSaveLabel $picked.benchSave
     $benchId = try { Get-KlbfSaveId $picked.benchSave } catch { '' }
     $Data = New-KlbfBenchData $Data $picked.benchSave
-    Write-Host "KLBF Lab Bench: save $benchLabel, alone in a copy of your data ($Data)"
+    Write-Host "VIvid Bench: save $benchLabel, alone in a copy of your data ($Data)"
 }
 
 # Settings left in this window by an earlier start go: only what is below counts.
@@ -261,6 +270,7 @@ Get-ChildItem Env: | Where-Object { $_.Name -in 'KLBF_X_FSR', 'KLBF_X_FSR_QUALIT
 
 $set = [ordered]@{
     VICTORY_GAME_DIR  = $Game
+    KLBF_HOME = $savedHome
     VICTORY_CACHE_DIR = $Cache
     VICTORY_DATA_DIR  = $Data
     # (27/11) The exe keeps its menu bar, F10 / F11 and leaves its built-in settings to this set
@@ -368,19 +378,19 @@ if ($Bench) {
     $set.KLBF_BENCH = 'bm-v1'; $set.KLBF_BENCH_PLAYER = $BenchPlayer; $set.KLBF_BENCH_LENGTH = @{ '5' = 'short'; '15' = 'medium'; '30' = 'long'; '60' = 'marathon' }[$BenchLength]; if (-not $set.KLBF_BENCH_LENGTH) { $set.KLBF_BENCH_LENGTH = $BenchLength.ToLower() }
     if (-not $SkipMovies) { $set.VICTORY_SKIP_MOVIES = 'end' }
     $set.VICTORY_AUTO_INPUT = 'rep(A,2,d>=15),rep(A,1,d<10),w3,d>=20,w1,rep(A,1,d>=35),w1.5,Down,w7,Down,w0.6,A,w2,A,w1.5,A,d>=1000'
-    Write-Host 'KLBF Lab Bench BM-v1: Continue is pressed for you, then touch nothing until the card shows. Your card is saved in bench-results beside victory.exe;'
-    Write-Host 'post it with the form: https://github.com/PastiiJay/klbf-lab/issues/new?template=bench-bm-v1.yml'
+    Write-Host 'VIvid Bench BM-v1: Continue is pressed for you, then touch nothing until the card shows. Your card is saved in bench-results beside victory.exe;'
+    Write-Host "post it at $script:KlbfRepo/issues/new"
 }
 if ($benchLabel) { $set.KLBF_BENCH_SAVE = $benchLabel }
 if ($benchId) { $set.KLBF_BENCH_SAVE_ID = $benchId }
 # (v26.11.4) The player's optional note of where the run takes place, on the card and in the JSON
 if ($menuAction -eq 'bench' -and $picked.benchWhere) { $set.KLBF_BENCH_WHERE = ([string]$picked.benchWhere).Trim() }
-# (27/11) F8's screenshots: the folder chosen in Settings, else Pictures\KLBF Lab
+# (27/11) F8's screenshots: the folder chosen in Settings, else Pictures\VIvid
 $saved = Read-KlbfSettings (Join-Path (Get-KlbfLauncherDir) 'settings.json')
 $set.KLBF_SHOTS_DIR = Get-KlbfShotsDir $saved
 # (27/11) Started by our launcher: the game says F8 / F10 / F11 in its caption (F10 and F11 come back here)
 $set.KLBF_LAUNCHER = '1'
-# (27/11) The game's crash log beside the run logs (Saved Games\KLBF Lab\logs), where "Report a bug" points
+# (27/11) The game's crash log beside the run logs (Saved Games\VIvid\logs), where "Report a bug" points
 $set.KLBF_LOG_DIR = Get-KlbfLogDir
 # (27/11) The Display chosen in Settings: the game window opens centred on that monitor (else the main one)
 if ($saved -and $saved.display -ge 0) { $set.KLBF_WINDOW_MONITOR = [string]$saved.display }
@@ -459,29 +469,29 @@ if ($OnlyPrecompile) { exit 0 }
 # window never gives, starts it anyway).
 $have = if (Test-Path -LiteralPath $mark) { Get-Content -LiteralPath $mark -TotalCount 1 } else { '' }
 if ($have -ne $stamp -and -not $SkipShaderCheck) {
-    throw "The game's shaders are not prepared for this build: the game was not started. Start KLBF Lab again and let the preparation finish$(if (-not (Test-Path -LiteralPath $rpf -PathType Leaf)) { " (no shaders.rpf in the game folder)" })."
+    throw "The game's shaders are not prepared for this build: the game was not started. Start VIvid again and let the preparation finish$(if (-not (Test-Path -LiteralPath $rpf -PathType Leaf)) { " (no shaders.rpf in the game folder)" })."
 }
 # (27/11) The bench starts only on a ready cache: the shaders translated for this build, and the effects made by
 # about ten minutes of play (otherwise they compile during the run and the figures are not comparable).
 if ($Bench) {
     $have = if (Test-Path -LiteralPath $mark) { Get-Content -LiteralPath $mark -TotalCount 1 } else { '' }
     if ($have -ne $stamp) {
-        throw 'KLBF Lab Bench: the game''s shaders are not translated for this build yet. Start once without -Bench (the launcher translates them, a few minutes), then run the bench.'
+        throw 'VIvid Bench: the game''s shaders are not translated for this build yet. Start once without -Bench (the launcher translates them, a few minutes), then run the bench.'
     }
     $early = Join-Path $Cache 'pipelines\early-pipelines.txt'
     $made = if (Test-Path -LiteralPath $early) { @(Get-Content -LiteralPath $early).Count } else { 0 }
     if ($made -lt 1000) {
-        throw "KLBF Lab Bench: only $made effects are built so far. Play about 10 minutes first (same build, without -Bench) so they are made before the bench; it does not start until then."
+        throw "VIvid Bench: only $made effects are built so far. Play about 10 minutes first (same build, without -Bench) so they are made before the bench; it does not start until then."
     }
-    Write-Host "KLBF Lab Bench: cache ready ($made effects built, shaders translated)."
+    Write-Host "VIvid Bench: cache ready ($made effects built, shaders translated)."
 }
 
-# (27/11) Every save backed up before the game starts (KLBF-Lab\save-backups, the last 10 kept)
+# (27/11) Every save backed up before the game starts (in the home folder's save-backups, the last 10 kept)
 if (-not $benchLabel) { try {
     $savedZip = Backup-KlbfSaves (Get-KlbfSavesRoot $Data)
     if ($savedZip) { Write-Host "Saves backed up: $savedZip" }
 } catch { Write-Warning "Saves not backed up: $_" } }
-Write-Host ("KLBF Lab, Profile {0}, {1} build, ray tracing {2}, memory hooks {3}" -f $(if ($Fsr) { 'S' } else { 'X' }), $Build, $(if ($RayTracing) { 'on' } else { 'off' }), $(if ($Hooks -and -not $NoHooks) { 'on' } else { 'off' }))
+Write-Host ("VIvid, Profile {0}, {1} build, ray tracing {2}, memory hooks {3}" -f $(if ($Fsr) { 'S' } else { 'X' }), $Build, $(if ($RayTracing) { 'on' } else { 'off' }), $(if ($Hooks -and -not $NoHooks) { 'on' } else { 'off' }))
 if ($FsrX) { Write-Host "AMD FSR (Profile X): $FsrQuality, output $(if ($Output) { $Output } else { 'the title''s' })" }
 if ($FrameGen) { Write-Host 'AMD frame generation: on (two frames shown per real one; more latency at a low base frame rate)' }
 Write-Host "Cache: $Cache"
@@ -490,7 +500,7 @@ Write-Host "Saves: $Data"
 # (VICTORY_FSR_DLL, in -FfxDir).
 # (27/11) The game window takes the keyboard at once (F8, F10, F11, Alt+F4 without a click first)
 $null = Grant-KlbfForeground
-# (27/11) Everything the game says, also in Saved Games\KLBF Lab\logs\run-<date>.log (the last 10 kept): started
+# (27/11) Everything the game says, also in Saved Games\VIvid\logs\run-<date>.log (the last 10 kept): started
 # from the shortcut, no console shows it.
 $runArgs = @('run', $exe, '--execute')
 if ($Fsr) {

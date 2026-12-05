@@ -184,7 +184,7 @@ pub extern "system" fn XMemVirtualAlloc(
             // its graphics reservation (low 4 GiB, flags 7) is refused, and that log is all a
             // launcher user sends.
             victory_loader::note_title_output(&format!(
-                "KLBF Lab: XMemVirtualAlloc refused {size:#x} bytes (kind {kind:#x}, flags {flags:#x}): {error}"
+                "VIvid: XMemVirtualAlloc refused {size:#x} bytes (kind {kind:#x}, flags {flags:#x}): {error}"
             ));
         }
     }
@@ -3645,7 +3645,7 @@ fn commit_limit_message(
     info: Option<&PERFORMANCE_INFORMATION>,
 ) -> String {
     let mut message = format!(
-        "KLBF Lab: Windows commit limit reached while committing {len} bytes of {what}: {error}.\n"
+        "VIvid: Windows commit limit reached while committing {len} bytes of {what}: {error}.\n"
     );
     if let Some(info) = info {
         use std::fmt::Write;

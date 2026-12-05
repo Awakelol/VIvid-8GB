@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "ab_glyph"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "owned_ttf_parser",
+]
+
+[[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -330,6 +346,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccd077a3f06e5fc42b04bb59f70d5fe0cdb2c119eef0e240af7e287180ee23ba"
 
 [[package]]
+name = "owned_ttf_parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
+dependencies = [
+ "ttf-parser",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -629,6 +654,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -648,7 +679,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "victory"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -666,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "victory-core"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -679,11 +710,11 @@ dependencies = [
 
 [[package]]
 name = "victory-formats"
-version = "0.2.3"
+version = "0.3.0"
 
 [[package]]
 name = "victory-game"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "memchr",
  "zlib-rs",
@@ -691,8 +722,9 @@ dependencies = [
 
 [[package]]
 name = "victory-gpu"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "blake3",
  "mimalloc",
@@ -710,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "victory-hle"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "opus-pure",
  "tempfile",
@@ -728,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "victory-loader"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -742,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "victory-pe"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "object",
  "thiserror",
@@ -750,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "victory-pipeline"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -761,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "victory-shader"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "thiserror",
  "victory-core",
@@ -916,7 +948,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "xtask"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",

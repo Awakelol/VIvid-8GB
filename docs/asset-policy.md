@@ -34,8 +34,9 @@ by the project owner's decision (2026-11-23), entered as an exception in
 repository's licence does not cover them. Nothing else of this kind is
 accepted.
 
-`assets/fonts/VT323-Regular.ttf` is the panel font, distributed under the
-SIL Open Font License 1.1. Its license ships beside it in `OFL.txt`.
+The panel fonts in `assets/fonts/` are distributed under the SIL Open
+Font License 1.1. VT323 uses `OFL.txt`, Inter uses `OFL-Inter.txt`,
+and JetBrains Mono uses `OFL-JetBrainsMono.txt`.
 
 ## Where data lives
 

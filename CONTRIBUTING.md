@@ -1,4 +1,4 @@
-# Contributing to VIvid-RDNA
+# Contributing to VIvid-8GB
 
 Patches are welcome for AMD RDNA rendering, 8 GB memory behavior, frame pacing, diagnostics, and documentation. Submit focused changes under GPL-3.0 or later and preserve required license and copyright notices when adapting existing work. Use original code or license-compatible contributions and follow the [asset policy](docs/asset-policy.md).
 

@@ -98,7 +98,11 @@ pub fn on_message(message: u32, wparam: usize, lparam: isize) -> bool {
         None if action == Action::FrameGen => return crate::framegen::toggle(),
         None => SHOT.store(true, Ordering::Relaxed),
         Some(code) => {
-            tracing::info!(code, "KLBF Lab: {} asked, the game closes for the launcher", action.label());
+            tracing::info!(
+                code,
+                "VIvid: {} asked, the game closes for the launcher",
+                action.label()
+            );
             match EXIT.get() {
                 Some(f) => f(code),
                 None => std::process::exit(code),
@@ -160,8 +164,8 @@ fn outcome(result: &Result<String, String>) -> String {
 pub(crate) fn report(result: Result<String, String>) {
     match &result {
         // The file's name only in the log (it is posted).
-        Ok(name) => tracing::info!("KLBF Lab: screenshot saved ({name})"),
-        Err(why) => tracing::warn!("KLBF Lab: screenshot failed: {why}"),
+        Ok(name) => tracing::info!("VIvid: screenshot saved ({name})"),
+        Err(why) => tracing::warn!("VIvid: screenshot failed: {why}"),
     }
     *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = Some((outcome(&result), Instant::now()));
 }
@@ -283,7 +287,7 @@ pub(crate) fn draw_flash(host: &crate::host::Host, list: &ID3D12GraphicsCommandL
             Err(e) => {
                 static SAID: AtomicBool = AtomicBool::new(false);
                 if !SAID.swap(true, Ordering::Relaxed) {
-                    tracing::warn!(error = %e, "KLBF Lab: screenshot flash not drawn");
+                    tracing::warn!(error = %e, "VIvid: screenshot flash not drawn");
                 }
                 return;
             }
@@ -499,7 +503,7 @@ mod tests {
     /// (27/11) F8 always says how it went, and the flash fades out after its first frame.
     #[test]
     fn a_screenshot_says_how_it_went() {
-        assert_eq!(outcome(&Ok("KLBF-Lab-x.png".into())), "Screenshot saved");
+        assert_eq!(outcome(&Ok("VIvid-x.png".into())), "Screenshot saved");
         assert_eq!(outcome(&Err("disk full".into())), "Screenshot failed: disk full");
         report(Err("disk full".into()));
         assert_eq!(notice_now().as_deref(), Some("Screenshot failed: disk full"));

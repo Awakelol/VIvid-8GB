@@ -22,7 +22,7 @@ use super::{
 
 /// The file made at the first start (and when it has no `keys`), read at each start.
 pub const DEFAULT_JSON: &str = r#"{
-  "help": "KLBF Lab keyboard and mouse. Letters and digits are key positions on a QWERTY keyboard (W A S D = Z Q S D on AZERTY). Click in the game to take the mouse for the camera; F9 lets it go. Targets: A B X Y LeftBumper RightBumper LeftTrigger RightTrigger LeftStickPress RightStickPress DpadUp DpadDown DpadLeft DpadRight Menu View LeftStickUp LeftStickDown LeftStickLeft LeftStickRight RightStickUp RightStickDown RightStickLeft RightStickRight. Inputs: A-Z 0-9 Space Enter Esc Tab Backspace LShift RShift LCtrl RCtrl LAlt CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown F1-F7 F12 Numpad0-Numpad9 MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown. Delete this file to get the defaults back.",
+  "help": "VIvid keyboard and mouse. Letters and digits are key positions on a QWERTY keyboard (W A S D = Z Q S D on AZERTY). Click in the game to take the mouse for the camera; F9 lets it go. Targets: A B X Y LeftBumper RightBumper LeftTrigger RightTrigger LeftStickPress RightStickPress DpadUp DpadDown DpadLeft DpadRight Menu View LeftStickUp LeftStickDown LeftStickLeft LeftStickRight RightStickUp RightStickDown RightStickLeft RightStickRight. Inputs: A-Z 0-9 Space Enter Esc Tab Backspace LShift RShift LCtrl RCtrl LAlt CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown F1-F7 F12 Numpad0-Numpad9 MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown. Delete this file to get the defaults back.",
   "enabled": true,
   "mouse_sensitivity": 1.0,
   "invert_y": false,
@@ -412,16 +412,9 @@ pub mod host {
 
     use super::{Keymap, Look, PadState, WHEEL_DOWN, WHEEL_UP};
 
-    /// The launcher data folder (`KLBF_HOME`, else `%USERPROFILE%\Saved Games\KLBF Lab`).
+    /// The controls file in the same home as the launcher settings.
     pub fn path() -> Option<PathBuf> {
-        let home = victory_core::env::var_os("KLBF_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                let user = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty())?;
-                Some(PathBuf::from(user).join("Saved Games").join("KLBF Lab"))
-            })?;
-        Some(home.join("controls.json"))
+        Some(victory_core::config::saved_games_home()?.join("controls.json"))
     }
 
     fn vk_of_scan(scan: u32) -> u8 {
@@ -443,14 +436,14 @@ pub mod host {
             out = out.replace("\"mouse_sensitivity\": 1.0", &format!("\"mouse_sensitivity\": {:?}", keymap.sensitivity));
             let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
             if let Err(e) = std::fs::write(&path, out) {
-                tracing::warn!(%e, "KLBF Lab: controls.json not written");
+                tracing::warn!(%e, "VIvid: controls.json not written");
             }
         }
         tracing::info!(
             enabled = keymap.enabled,
             sensitivity = keymap.sensitivity,
             binds = keymap.binds.len(),
-            "KLBF Lab keyboard and mouse"
+            "VIvid keyboard and mouse"
         );
         keymap
     });
@@ -474,14 +467,14 @@ pub mod host {
             let device = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: 0, hwndTarget: hwnd };
             // SAFETY: one valid device.
             if unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
-                tracing::warn!("KLBF Lab: no raw mouse input");
+                tracing::warn!("VIvid: no raw mouse input");
             }
         }
         TAKEN.store(hwnd as isize, Relaxed);
         clip(hwnd);
         DX.store(0, Relaxed);
         DY.store(0, Relaxed);
-        tracing::info!("KLBF Lab: mouse taken for the camera (F9 lets it go)");
+        tracing::info!("VIvid: mouse taken for the camera (F9 lets it go)");
     }
 
     /// Lets the cursor go; nothing when it was not taken.
@@ -489,7 +482,7 @@ pub mod host {
         if TAKEN.swap(0, Relaxed) != 0 {
             // SAFETY: a null rectangle frees the cursor.
             unsafe { wm::ClipCursor(std::ptr::null()) };
-            tracing::info!("KLBF Lab: mouse let go");
+            tracing::info!("VIvid: mouse let go");
         }
     }
 

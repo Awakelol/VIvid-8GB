@@ -1,4 +1,4 @@
-﻿//! Two presented planes as one image: the console's display puts the second
+//! Two presented planes as one image: the console's display puts the second
 //! (the interface) over the first (the scene), each scaled to the screen.
 //! The title presents so on Series S.
 
@@ -14,10 +14,11 @@ use windows::core::{PCSTR, s};
 use crate::host::Host;
 
 const SOURCE: &str = r#"
-#define RS "DescriptorTable(SRV(t0, numDescriptors=2), visibility=SHADER_VISIBILITY_PIXEL), StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP)"
+#define RS "DescriptorTable(SRV(t0, numDescriptors=2), visibility=SHADER_VISIBILITY_PIXEL), StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP), RootConstants(num32BitConstants=1, b0, visibility=SHADER_VISIBILITY_PIXEL)"
 Texture2D<float4> scene : register(t0);
 Texture2D<float4> over : register(t1);
 SamplerState smooth_ : register(s0);
+cbuffer C : register(b0) { uint hasOverlay; };
 struct V { float4 at : SV_Position; float2 uv : TEXCOORD0; };
 [RootSignature(RS)]
 V vs(uint id : SV_VertexID) {
@@ -29,6 +30,7 @@ V vs(uint id : SV_VertexID) {
 [RootSignature(RS)]
 float4 ps(V v) : SV_Target {
     float4 s = scene.SampleLevel(smooth_, v.uv, 0);
+    if (!hasOverlay) return s;
     float4 o = over.SampleLevel(smooth_, v.uv, 0);
     return float4(saturate(o.rgb + s.rgb * (1 - saturate(o.a))), 1);
 }
@@ -144,7 +146,10 @@ impl Composer {
         host: &Host,
         slot: usize,
         list: &ID3D12GraphicsCommandList,
-        planes: [(&ID3D12Resource, DXGI_FORMAT); 2],
+        planes: (
+            (&ID3D12Resource, DXGI_FORMAT),
+            Option<(&ID3D12Resource, DXGI_FORMAT)>,
+        ),
         back: &ID3D12Resource,
         (width, height): (u32, u32),
     ) -> windows::core::Result<()> {
@@ -168,7 +173,8 @@ impl Composer {
                 views.GetCPUDescriptorHandleForHeapStart(),
                 views.GetGPUDescriptorHandleForHeapStart(),
             );
-            for (i, plane) in planes.iter().enumerate() {
+            let (scene, overlay) = planes;
+            for (i, plane) in [scene, overlay.unwrap_or(scene)].into_iter().enumerate() {
                 let at = D3D12_CPU_DESCRIPTOR_HANDLE {
                     ptr: cpu.ptr + (i * self.step as usize),
                 };
@@ -192,6 +198,7 @@ impl Composer {
             list.SetGraphicsRootSignature(&self.root);
             list.SetPipelineState(&self.pso);
             list.SetGraphicsRootDescriptorTable(0, gpu);
+            list.SetGraphicsRoot32BitConstant(1, u32::from(overlay.is_some()), 0);
             list.IASetPrimitiveTopology(
                 windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
             );
@@ -313,7 +320,7 @@ mod tests {
                     host,
                     0,
                     cmds,
-                    [(&base, format), (&overlay, format)],
+                    ((&base, format), Some((&overlay, format))),
                     &output,
                     (3, 1),
                 )

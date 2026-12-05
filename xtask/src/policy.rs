@@ -15,7 +15,7 @@ const MAX_FILE_SIZE: usize = 640 * 1024;
 const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
-    "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
+    "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh", "py",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -39,8 +39,13 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("crates/victory-gpu/src/klbf_card.png", "KLBF Lab's own bench card art, drawn by us"),
     (
         "assets/fonts/VT323-Regular.ttf",
-        "the panel font, redistributed under SIL OFL 1.1 with its license in assets/fonts/OFL.txt",
+        "the legacy panel font under SIL OFL 1.1 (assets/fonts/OFL.txt)",
     ),
+    ("assets/fonts/Inter-Regular.ttf", "Inter under SIL OFL 1.1 (assets/fonts/OFL-Inter.txt)"),
+    ("assets/fonts/Inter-Medium.ttf", "Inter under SIL OFL 1.1 (assets/fonts/OFL-Inter.txt)"),
+    ("assets/fonts/Inter-SemiBold.ttf", "Inter under SIL OFL 1.1 (assets/fonts/OFL-Inter.txt)"),
+    ("assets/fonts/JetBrainsMono-Regular.ttf", "JetBrains Mono under SIL OFL 1.1 (assets/fonts/OFL-JetBrainsMono.txt)"),
+    ("assets/fonts/JetBrainsMono-Bold.ttf", "JetBrains Mono under SIL OFL 1.1 (assets/fonts/OFL-JetBrainsMono.txt)"),
 ];
 
 /// Signatures of formats that must never be committed.

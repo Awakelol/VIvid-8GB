@@ -5,6 +5,7 @@
 //! See `victory.example.toml` at the repository root.
 
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -61,7 +62,7 @@ impl Config {
                     local.join("klbf-lab").join("data"),
                 ],
             ) {
-                tracing::info!(files = n, to = %cfg.data_dir.display(), "KLBF Lab: the older folder's saves copied (the older folder is left as it was)");
+                tracing::info!(files = n, to = %cfg.data_dir.display(), "VIvid: the older AppData folder's saves copied");
             }
         }
         Ok(cfg)
@@ -168,20 +169,41 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// `%USERPROFILE%/Saved Games/KLBF Lab/<name>`, as the launcher's (elsewhere the XDG or
-/// home cache's `victory`). Not AppData: a process started from a packaged (MSIX) app sees its own private
-/// copy of AppData, and the saves of the same player split in two folders (27/11).
-/// `KLBF_HOME/<name>` first, as play.ps1's `Get-KlbfHome`. ponytail: `USERPROFILE\Saved Games`, not the
-/// known folder (a moved Saved Games differs from play.ps1's); read FOLDERID_SavedGames if one shows up.
-fn default_dir(name: &str, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<PathBuf> {
+/// The home shared by saves, cache and launcher files. The launcher forwards its
+/// Saved Games known-folder selection through `KLBF_HOME` when starting the runner.
+pub fn saved_games_home() -> Option<PathBuf> {
+    saved_games_home_with(crate::env::var_os)
+}
+
+fn saved_games_home_with(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
     if let Some(home) = env("KLBF_HOME").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(home).join(name));
+        return Some(PathBuf::from(home));
     }
-    // The user's folder: the process's own when `env` (a test's) has none.
+    let profile = env("USERPROFILE")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())?;
+    let saved = PathBuf::from(profile).join("Saved Games");
+    let home = saved.join("VIvid");
+    let legacy = saved.join("KLBF Lab");
+    if !home.is_dir() && legacy.is_dir() {
+        // Settings are read before tracing is initialized.
+        static LEGACY_NOTICE: Once = Once::new();
+        LEGACY_NOTICE.call_once(|| {
+            eprintln!(
+                "VIvid: using the existing Saved Games folder at {}",
+                legacy.display()
+            );
+        });
+        return Some(legacy);
+    }
+    Some(home)
+}
+
+fn default_dir(name: &str, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<PathBuf> {
+    if let Some(home) = saved_games_home_with(&env) {
+        return Ok(home.join(name));
+    }
     let user = |k: &str| env(k).or_else(|| std::env::var_os(k));
-    if let Some(home) = user("USERPROFILE").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(home).join("Saved Games").join("KLBF Lab").join(name));
-    }
     let base = user("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| user("HOME").map(|h| PathBuf::from(h).join(".cache")))
@@ -234,7 +256,7 @@ fn copy_old_saves(to: &Path, from: &[PathBuf]) -> Option<usize> {
     }
     let mut n = 0;
     if let Err(e) = copy(best, to, &mut n) {
-        tracing::warn!(error = %e, from = %best.display(), "KLBF Lab: the older folder's saves not all copied");
+        tracing::warn!(error = %e, from = %best.display(), "VIvid: the older AppData folder's saves not all copied");
     }
     Some(n)
 }
@@ -245,21 +267,75 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
-    fn klbf_home_then_saved_games() {
+    fn klbf_home_overrides_saved_games() {
         let env = |k: &str| match k {
             "KLBF_HOME" => Some(OsString::from("K")),
             "USERPROFILE" => Some(OsString::from("U")),
             _ => None,
         };
         assert_eq!(default_dir("data", env).unwrap(), Path::new("K").join("data"));
-        let env = |k: &str| (k == "USERPROFILE").then(|| OsString::from("U"));
-        assert_eq!(default_dir("cache", env).unwrap(), Path::new("U/Saved Games/KLBF Lab/cache"));
         let env = |k: &str| match k {
             "VICTORY_DATA_DIR" => Some(OsString::from("mine")),
             "KLBF_HOME" => Some(OsString::from("K")),
             _ => None,
         };
         assert_eq!(Config::resolve(FilePaths::default(), None, env).unwrap().data_dir, PathBuf::from("mine"));
+    }
+
+    fn check_saved_games_home(new_exists: bool, old_exists: bool) {
+        let profile = tempfile::tempdir().unwrap();
+        let saved = profile.path().join("Saved Games");
+        let new = saved.join("VIvid");
+        let old = saved.join("KLBF Lab");
+        if new_exists {
+            std::fs::create_dir_all(&new).unwrap();
+        }
+        if old_exists {
+            let saves = old.join("data/title/saves");
+            std::fs::create_dir_all(&saves).unwrap();
+            std::fs::write(saves.join("slot"), "existing save").unwrap();
+        }
+
+        let env = |key: &str| (key == "USERPROFILE").then(|| profile.path().as_os_str().to_owned());
+        let config = Config::resolve(FilePaths::default(), None, env).unwrap();
+        let expected = if !new_exists && old_exists {
+            &old
+        } else {
+            &new
+        };
+        assert_eq!(config.data_dir, expected.join("data"));
+        assert_eq!(config.cache_dir, expected.join("cache"));
+        assert!(config.data_subdir("title").unwrap().is_dir());
+        assert!(config.cache_subdir("shaders").unwrap().is_dir());
+        assert_eq!(new.is_dir(), new_exists || !old_exists);
+        assert_eq!(old.is_dir(), old_exists);
+        if old_exists {
+            assert_eq!(
+                std::fs::read_to_string(old.join("data/title/saves/slot")).unwrap(),
+                "existing save"
+            );
+            assert!(!new.join("data/title/saves/slot").exists());
+        }
+    }
+
+    #[test]
+    fn saved_games_new_only() {
+        check_saved_games_home(true, false);
+    }
+
+    #[test]
+    fn saved_games_old_only() {
+        check_saved_games_home(false, true);
+    }
+
+    #[test]
+    fn saved_games_both_prefers_vivid() {
+        check_saved_games_home(true, true);
+    }
+
+    #[test]
+    fn saved_games_neither_creates_vivid_on_use() {
+        check_saved_games_home(false, false);
     }
 
     #[test]

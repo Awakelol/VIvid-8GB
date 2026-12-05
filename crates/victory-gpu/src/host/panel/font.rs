@@ -46,7 +46,7 @@ pub(super) fn register(bytes: &[u8]) -> bool {
 
 /// Draw white glyphs into a DIB, then pack their coverage with each run's colour.
 pub(super) fn gdi(layout: &Layout, scale: Scale, picture: &mut [u32]) -> bool {
-    let (width, height) = (scale.pixels(layout.stride), scale.pixels(layout.height));
+    let (width, height) = layout.bitmap_size(scale);
     let len = (width * height) as usize;
     assert_eq!(picture.len(), len);
     // SAFETY: this call owns the DC, fonts and DIB. Read the DIB only
@@ -69,7 +69,11 @@ pub(super) fn gdi(layout: &Layout, scale: Scale, picture: &mut [u32]) -> bool {
                 DEFAULT_CHARSET as u32,
                 OUT_TT_ONLY_PRECIS as u32,
                 CLIP_DEFAULT_PRECIS as u32,
-                ANTIALIASED_QUALITY as u32,
+                if layout.pixel_sharp {
+                    NONANTIALIASED_QUALITY as u32
+                } else {
+                    ANTIALIASED_QUALITY as u32
+                },
                 0,
                 FACE.as_ptr(),
             )
@@ -240,4 +244,19 @@ pub(super) const fn glyph(c: u8) -> [u8; 7] {
         _ if c.is_ascii_lowercase() => glyph(c.to_ascii_uppercase()),
         _ => [0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111],
     }
+}
+
+fn blend(dst: &mut u32, colour: u32, coverage: u32) {
+    if coverage == 0 {
+        return;
+    }
+    let back = ((*dst >> 24) * (255 - coverage) + 127) / 255;
+    let alpha = coverage + back;
+    let mut result = alpha << 24;
+    for shift in [0, 8, 16] {
+        let front = (colour >> shift) & 255;
+        let behind = (*dst >> shift) & 255;
+        result |= ((front * coverage + behind * back + alpha / 2) / alpha) << shift;
+    }
+    *dst = result;
 }

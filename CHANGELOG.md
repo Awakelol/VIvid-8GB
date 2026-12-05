@@ -2,6 +2,29 @@
 
 Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
 
+## v0.3.0 (5 Dec 2026)
+
+### Stats panel (F3)
+- New look for all three modes, drawn with smooth edges in Inter and JetBrains Mono and sized to the window height (720p is 1x), at the top-left corner.
+- Mini: FPS, 1% low, frame time, a small frame-time graph, and whether the GPU or the CPU is holding the frame rate back.
+- Standard: frame-time graph of the last 5 seconds with stutters (frames over 80 ms) marked, GPU, CPU, VRAM and RAM bars, a GPU-bound or CPU-bound box with the measured times, and the active picture settings.
+- Expanded: where each frame's time goes (GPU busy and GPU waiting on the CPU), load, render and memory details, your CPU, GPU and RAM, and two minutes of history for FPS, CPU, game RAM and VRAM.
+- `VICTORY_PANEL_R3=0` brings back the previous panel and menu.
+
+### Settings menu (F1)
+- Redesigned to match the panel: the preset card on top, one page at a time with its name and position, scrolling rows with LIVE badges for settings that change at once, help for the selected row, and four buttons (Close, Save for next start, Save and restart now, Save and close game).
+- Left and Right move between the two buttons of a line; restart-only rows are hidden when a restart is not possible.
+- Fixed: the menu no longer disappears a moment after it opens.
+- On for players: `scripts/play.ps1 -Community` now starts with the menu available (F1) and F3 cycling all panel modes.
+
+### Name and release
+- The project is now VIvid-8GB (github.com/Awakelol/VIvid-8GB); old links redirect.
+- The inherited branding is gone: window title, log lines, launcher texts and the release zip say VIvid. The save and cache folder is now Saved Games\VIvid; an existing older folder is still used, nothing is moved.
+- Releases are published only by hand.
+
+### Known issues
+- Long free-roam sessions on an 8 GB card can crash after 10 to 15 minutes, when video memory runs close to its limit. It happens with the stats panel off too.
+
 ## v0.2.3 (5 Dec 2026)
 
 ### Repository

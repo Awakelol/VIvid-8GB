@@ -232,7 +232,10 @@ impl Pending {
     fn make(&self) {
         self.made.get_or_init(|| {
             let began = Instant::now();
-            let made = HostPipeline::new(&self.shaders, self.graphics.as_deref());
+            let made = {
+                let _compiling = Compiling::begin();
+                HostPipeline::new(&self.shaders, self.graphics.as_deref())
+            };
             super::library::note_time(&self.key, began.elapsed().as_millis() as u64);
             // (Fox P) A creation that fails is final: `made` holds `None`
             // (the reason was logged by `HostPipeline::new`), never "being made".
@@ -837,6 +840,31 @@ static PEAK: AtomicU64 = AtomicU64::new(0);
 static FAILED: AtomicU64 = AtomicU64::new(0);
 static MADE_RECENT: AtomicU64 = AtomicU64::new(0);
 static BUSY: AtomicU64 = AtomicU64::new(0);
+static COMPILING: AtomicU64 = AtomicU64::new(0);
+
+struct Compiling(bool);
+
+impl Compiling {
+    fn begin() -> Self {
+        let count = crate::settings_menu::panel_r3_enabled();
+        if count {
+            COMPILING.fetch_add(1, Ordering::Relaxed);
+        }
+        Self(count)
+    }
+}
+
+impl Drop for Compiling {
+    fn drop(&mut self) {
+        if self.0 {
+            COMPILING.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+pub(super) fn compiling() -> u64 {
+    COMPILING.load(Ordering::Relaxed)
+}
 static WORKERS: AtomicU64 = AtomicU64::new(0);
 
 /// (Fox P, diagnostics) Pipelines whose draws or dispatches were dropped,

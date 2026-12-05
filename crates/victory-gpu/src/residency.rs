@@ -59,6 +59,11 @@ fn sample_commit(now: u64) -> u64 {
     AVAILABLE_COMMIT.load(Ordering::Relaxed)
 }
 
+pub(crate) fn commit_left() -> Option<u64> {
+    let bytes = sample_commit(crate::host::coarse_ms());
+    (bytes != u64::MAX).then_some(bytes)
+}
+
 /// (crossducking, RAZDA4A-XEN) `KLBF_EMERGENCY_RECLAIM=1` (off): free commit under 2.5 GiB,
 /// or the shared GPU memory at 88 % of its budget or more ([`crate::host::Host::video_memory`]).
 pub(crate) fn emergency_pressure(shared: Option<(u64, u64)>) -> bool {

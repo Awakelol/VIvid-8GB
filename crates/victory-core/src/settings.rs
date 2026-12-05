@@ -29,6 +29,7 @@ pub const FRAME_INTERVAL: &str = "VICTORY_FRAME_INTERVAL_MS";
 pub const FPS_CAP: &str = "KLBF_FPS_CAP";
 pub const LOD: &str = "VICTORY_LOD_SCALE";
 pub const PANEL: &str = "VICTORY_PANEL";
+pub const PANEL_MODE: &str = "VICTORY_PANEL_MODE";
 pub const PANEL_SCALE: &str = "VICTORY_PANEL_SCALE";
 pub const JOIN: &str = "VICTORY_JOIN_PARTS";
 pub const GUARDS: &str = "VICTORY_GUARDS_FAST";
@@ -59,6 +60,7 @@ pub const KEYS: &[&str] = &[
     FPS_CAP,
     LOD,
     PANEL,
+    PANEL_MODE,
     PANEL_SCALE,
     JOIN,
     GUARDS,
@@ -68,6 +70,53 @@ pub const KEYS: &[&str] = &[
     CUSTOM,
     PRESET,
 ];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PanelMode {
+    Off,
+    Mini,
+    #[default]
+    Standard,
+    Expanded,
+}
+
+impl PanelMode {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Mini, Self::Standard, Self::Expanded];
+
+    pub fn key(self) -> &'static str {
+        ["off", "mini", "standard", "expanded"][self as usize]
+    }
+
+    pub fn label(self) -> &'static str {
+        ["OFF", "MINI", "STANDARD", "EXPANDED"][self as usize]
+    }
+
+    pub fn step(self, step: isize) -> Self {
+        Self::ALL[(self as isize + step).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+
+    pub fn f3(self, modes_enabled: bool) -> Self {
+        if modes_enabled {
+            self.step(1)
+        } else if self == Self::Off {
+            Self::Standard
+        } else {
+            Self::Off
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+
+    pub fn resolve(legacy: Option<&str>, mode: Option<&str>) -> Self {
+        if legacy == Some("0") {
+            Self::Off
+        } else {
+            mode.and_then(Self::from_key).unwrap_or_default()
+        }
+    }
+}
 pub const OVERRIDE_CLI: &str = "VICTORY_SETTINGS_OVERRIDE_CLI";
 
 #[derive(Clone, Default)]
@@ -75,6 +124,38 @@ pub struct MenuLaunch {
     pub saved: Option<Values>,
     /// Baseline launcher defaults for Series S and Series X.
     pub profiles: [Values; 2],
+}
+
+#[cfg(test)]
+mod panel_mode_tests {
+    use super::*;
+
+    #[test]
+    fn panel_mode_cycles_only_when_enabled() {
+        use PanelMode::*;
+        let mut mode = Off;
+        for expected in [Mini, Standard, Expanded, Off] {
+            mode = mode.f3(true);
+            assert_eq!(mode, expected);
+        }
+        assert_eq!(Off.step(-1), Expanded);
+        assert_eq!(Standard.f3(false), Off);
+        assert_eq!(Off.f3(false), Standard);
+    }
+
+    #[test]
+    fn saved_panel_mode_round_trips_and_legacy_off_wins() {
+        assert_eq!(PanelMode::resolve(None, None), PanelMode::Standard);
+        assert_eq!(PanelMode::resolve(None, Some("invalid")), PanelMode::Standard);
+        for mode in PanelMode::ALL {
+            let values = Values::from([(PANEL_MODE.into(), mode.key().into())]);
+            let saved = parse(&serialize(&values));
+            assert_eq!(saved, values);
+            let key = saved.get(PANEL_MODE).map(String::as_str);
+            assert_eq!(PanelMode::resolve(None, key), mode);
+            assert_eq!(PanelMode::resolve(Some("0"), key), PanelMode::Off);
+        }
+    }
 }
 
 static MENU_LAUNCH: OnceLock<MenuLaunch> = OnceLock::new();

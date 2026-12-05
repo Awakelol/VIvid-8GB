@@ -1,4 +1,4 @@
-VIvid-RDNA
+VIvid-8GB
 
 PORT CONTRIBUTORS
 

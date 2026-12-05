@@ -1019,6 +1019,9 @@ fn card_clock_watch(clock: &'static CardClock) {
     let Ok(event) = (unsafe { CreateEventW(None, false, false, None) }) else {
         return;
     };
+    if crate::settings_menu::panel_r3_enabled() {
+        panel::r3::note_gpu_clock_started();
+    }
     let mut seen = 0;
     loop {
         let target = {
@@ -1183,6 +1186,9 @@ fn card_clock_line(frames: f64, ms: f64) {
     if ms > 0.0 {
         CARD_BUSY_US[0].fetch_add(((ms - idle).max(0.0) * frames * 1000.0) as u64, Ordering::Relaxed);
         CARD_BUSY_US[1].fetch_add((ms * frames * 1000.0) as u64, Ordering::Relaxed);
+    }
+    if crate::settings_menu::panel_r3_enabled() {
+        panel::r3::note_gpu_timing(ms, idle, behind);
     }
     tracing::info!(
         "the card's clock per frame: nothing of ours queued {idle:.1} ms (the card about {:.0}% busy by this count), \
@@ -12110,6 +12116,13 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 
 const BUFFERS: u32 = 2;
 
+fn client_size(hwnd: HWND) -> Option<(u32, u32)> {
+    let mut rect = RECT::default();
+    // SAFETY: a window handle and storage for its client rectangle.
+    unsafe { GetClientRect(hwnd, &mut rect) }.ok()?;
+    (rect.right > 0 && rect.bottom > 0).then_some((rect.right as u32, rect.bottom as u32))
+}
+
 struct Presenter {
     swap_chain: IDXGISwapChain3,
     width: u32,
@@ -12234,6 +12247,7 @@ impl Meter {
             COPY_BACK[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames
         });
         let dropped = crate::draw::take_dropped() as f64 / frames;
+        panel::note_skipped_draws(dropped);
         let indirect = crate::list::take_indirect() as f64 / frames;
         let mesh_largest = MESH_GROUPS[0].swap(0, Ordering::Relaxed);
         let mesh_groups = MESH_GROUPS[1].swap(0, Ordering::Relaxed) as f64 / frames;
@@ -12600,6 +12614,17 @@ impl Host {
         overlay: Option<(&ID3D12Resource, u32)>,
         frame: u64,
     ) -> Option<bool> {
+        self.present_to_window(texture, state, overlay, frame, panel::client_pixels())
+    }
+
+    fn present_to_window(
+        &self,
+        texture: &ID3D12Resource,
+        state: u32,
+        overlay: Option<(&ID3D12Resource, u32)>,
+        frame: u64,
+        client_pixels: bool,
+    ) -> Option<bool> {
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
         let planes = overlay.and_then(|(over, over_state)| {
@@ -12621,10 +12646,10 @@ impl Host {
             };
             format
         };
-        let (width, height) = (desc.Width as u32, desc.Height);
+        let source_size = (desc.Width as u32, desc.Height);
         let mut presenter = self.presenter.lock().unwrap_or_else(|e| e.into_inner());
         if presenter.is_none() {
-            *presenter = match self.presenter(width, height, format) {
+            *presenter = match self.presenter(source_size.0, source_size.1, format) {
                 Ok(p) => Some(p),
                 Err(e) => {
                     tracing::warn!(error = %e, "no swap chain");
@@ -12634,13 +12659,24 @@ impl Host {
         }
         let state_u32 = state;
         let p = presenter.as_mut()?;
-        if planes.is_some() && p.composer.is_none() {
+        // DXGI stretches a back buffer that differs from the client area.
+        // Scale the scene first so the Expanded panel is blended in client pixels.
+        let client = client_pixels.then(|| client_size(p.hwnd)).flatten();
+        let scaled_scene = client
+            .filter(|&size| size != source_size)
+            .and_then(|_| crate::compose::view(&desc));
+        let (width, height) = if planes.is_some() || scaled_scene.is_some() {
+            client.unwrap_or(source_size)
+        } else {
+            source_size
+        };
+        if (planes.is_some() || scaled_scene.is_some()) && p.composer.is_none() {
             match crate::compose::Composer::new(self, format) {
                 Ok(c) => p.composer = Some(c),
                 Err(e) => {
-                    tracing::warn!(error = %e, "two-plane composer not made; showing base plane only");
+                    tracing::warn!(error = %e, "display composer could not be created");
                     drop(presenter);
-                    return self.present_planes(texture, state_u32, None, frame);
+                    return self.present_to_window(texture, state_u32, None, frame, client_pixels && planes.is_some());
                 }
             }
         }
@@ -12674,17 +12710,21 @@ impl Host {
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, width, height, "swap chain not resized");
+                    if (width, height) != source_size {
+                        drop(presenter);
+                        return self.present_to_window(texture, state_u32, overlay, frame, false);
+                    }
                     return None;
                 }
             }
         }
-        if planes.is_some() && p.composer.is_none() {
+        if (planes.is_some() || scaled_scene.is_some()) && p.composer.is_none() {
             match crate::compose::Composer::new(self, format) {
                 Ok(c) => p.composer = Some(c),
                 Err(e) => {
-                    tracing::warn!(error = %e, "two-plane composer not made after resize; showing base plane only");
+                    tracing::warn!(error = %e, "display composer could not be created after resize");
                     drop(presenter);
-                    return self.present_planes(texture, state_u32, None, frame);
+                    return self.present_to_window(texture, state_u32, None, frame, client_pixels && planes.is_some());
                 }
             }
         }
@@ -12723,15 +12763,18 @@ impl Host {
             copy.reset();
             copy.keep(texture);
             let list = &copy.list;
-            let composed = if let Some((over, over_state, base_fmt, over_fmt)) = planes {
-                copy.keep(over);
+            let scene = planes.as_ref().map(|plane| plane.2).or(scaled_scene);
+            let composed = if let Some(base_fmt) = scene {
                 if let Some(composer) = p.composer.as_mut() {
                     let mut pre = Vec::with_capacity(3);
                     if state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
                         pre.push(transition(texture, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
                     }
-                    if over_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
-                        pre.push(transition(over, over_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+                    if let Some((over, over_state, _, _)) = planes {
+                        copy.keep(over);
+                        if over_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
+                            pre.push(transition(over, over_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+                        }
                     }
                     pre.push(transition(&back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET));
                     list.barriers_counted(&pre);
@@ -12740,15 +12783,15 @@ impl Host {
                         self,
                         compose_slot,
                         list,
-                        [(texture, base_fmt), (over, over_fmt)],
+                        ((texture, base_fmt), planes.map(|plane| (plane.0, plane.3))),
                         &back,
                         (width, height),
                     ) {
                         copy.close();
                         drop(back);
                         drop(presenter);
-                        tracing::warn!(%err, "could not record display composite; presenting the base plane");
-                        return self.present_planes(texture, state_u32, None, frame);
+                        tracing::warn!(%err, "could not record display composite");
+                        return self.present_to_window(texture, state_u32, None, frame, client_pixels && planes.is_some());
                     }
                     static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                     if !ONCE.swap(true, Ordering::Relaxed) {
@@ -12757,15 +12800,17 @@ impl Host {
                             width,
                             height,
                             base_format = base_fmt.0,
-                            overlay_format = over_fmt.0,
-                            "display output: compositing two planes (overlay active)"
+                            overlay_format = ?planes.map(|plane| plane.3.0),
+                            "display output: compositing for presentation"
                         );
                     }
                     let mut post = Vec::with_capacity(3);
                     if state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
                         post.push(transition(texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, state));
                     }
-                    if over_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
+                    if let Some((over, over_state, _, _)) = planes
+                        && over_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+                    {
                         post.push(transition(over, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, over_state));
                     }
                     post.push(transition(
@@ -12837,7 +12882,7 @@ impl Host {
             } else {
                 crate::popwatch::take(&self.device, list, texture)
             };
-            p.panel.draw(self, copy, &back, (width, height), format);
+            p.panel.draw(self, copy, &back, (width, height), format, client == Some((width, height)));
             #[cfg(not(feature = "diagnostics"))]
             let _ = frame;
             // F8's white flash, fading out over the frames after a screenshot (drawn after
@@ -13483,7 +13528,7 @@ extern "system" fn window_proc(
 }
 
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
-    const CLASS: PCWSTR = w!("KLBF Lab");
+    const CLASS: PCWSTR = w!("VIvid");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;

@@ -1,4 +1,4 @@
-VIvid-RDNA third-party notices
+VIvid-8GB third-party notices
 
 AMD address library (MIT)
 
@@ -40,9 +40,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 
-VT323
+Panel fonts
 
-The font and its SIL Open Font License are in assets/fonts/.
+VT323, Inter and JetBrains Mono are under the SIL Open Font License 1.1.
+Their fonts and license notices are in assets/fonts/.
 
 BCPack format tables
 

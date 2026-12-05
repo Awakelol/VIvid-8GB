@@ -1,4 +1,4 @@
-# Build VIvid-RDNA
+# Build VIvid-8GB
 
 ## Prerequisites
 
@@ -29,7 +29,7 @@ Preview the community archive from the source checkout.
 .\scripts\package-release.ps1 -Community -DryRun -Tag v26.11.4 -Victory .\target\diag\victory.exe -Out .\dist
 ```
 
-Omit `-DryRun` with a built runner to write `dist\VIvid-RDNA-community.zip`. Packaging copies the Cargo artifact into the ZIP as `VIvid.exe`. Extract the top-level folder and follow [Testing VIvid-RDNA](TESTING.md). The explicit file list includes the runner, `scripts/play.ps1`, tester docs, project credits and license, third-party notices, the VT323 font and its license, version and checksums. Game files, derived caches, seeds, logs and team reports stay out of the archive. Both switches default off. The community bundle is a local packaging option.
+Omit `-DryRun` with a built runner to write `dist\VIvid-8GB-community.zip`. Packaging copies the Cargo artifact into the ZIP as `VIvid.exe`. Extract the top-level folder and follow [Testing VIvid-8GB](TESTING.md). The explicit file list includes the runner, `scripts/play.ps1`, tester docs, project credits and license, third-party notices, the VT323 font and the licenses for VT323, Inter and JetBrains Mono, version and checksums. Game files, derived caches, seeds, logs and team reports stay out of the archive. Both switches default off. The community bundle is a local packaging option.
 
 ## Notes
 

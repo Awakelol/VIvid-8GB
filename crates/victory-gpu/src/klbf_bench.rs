@@ -544,12 +544,17 @@ fn shown() -> Shown {
 }
 
 /// The panel uses the same live dimensions and upscaler as the window caption.
-pub(crate) fn panel_output() -> (&'static str, [u32; 2], [u32; 2], &'static str) {
+pub(crate) fn panel_output(details: bool) -> (&'static str, [u32; 2], [u32; 2], String) {
     let s = shown();
-    let upscaler = match s.upscaler {
-        Upscaler::Native => "Native",
-        Upscaler::Title => "Title upscaler",
-        Upscaler::Fsr => "FSR",
+    let upscaler = match (details, s.upscaler) {
+        (false, _) => String::new(),
+        (true, Upscaler::Native) => "Native".into(),
+        (true, Upscaler::Title) => "Title upscaler".into(),
+        (true, Upscaler::Fsr) => match s.preset() {
+            Some("Ultra Performance") => "FSR Ultra Perf".into(),
+            Some(mode) => format!("FSR {mode}"),
+            None => "FSR".into(),
+        },
     };
     (profile_name(), s.output, s.render, upscaler)
 }
@@ -622,19 +627,24 @@ fn caption_text(fps: f64, low1: f64, draws: f64, profile: &str, s: &Shown, shown
     crate::shell::compiling(parts.join(" | ").replace('\u{2192}', "->"), " | ", making)
 }
 
+/// Cumulative whole-machine idle and total CPU time from the same Windows sample.
+pub(crate) fn system_cpu_times() -> Option<[u64; 2]> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetSystemTimes;
+    let ft = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+    let (mut idle, mut kernel, mut user) = (FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }, FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }, FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 });
+    // SAFETY: three FILETIMEs of ours.
+    (unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0)
+        .then(|| [ft(idle), ft(kernel) + ft(user)])
+}
+
 /// (27/11) Live figures after the run's time in the window title, once a second: frames per second over the last
 /// second, the process's RAM, the whole CPU's use and the card's busy share (input is locked, so they cannot sway
 /// the run). Empty on the first call.
 fn live_figures() -> String {
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::GetSystemTimes;
     static PREV: Mutex<Option<(Instant, usize, u64, u64, [u64; 2])>> = Mutex::new(None);
     static GPU: AtomicU64 = AtomicU64::new(u64::MAX);
-    let ft = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
-    let (mut idle, mut kernel, mut user) = (FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }, FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }, FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 });
-    // SAFETY: three FILETIMEs of ours.
-    unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
-    let (idle, all) = (ft(idle), ft(kernel) + ft(user));
+    let [idle, all] = system_cpu_times().unwrap_or_default();
     let now = Instant::now();
     let frames = run().ms.len();
     let busy = [0, 1].map(|i| crate::host::CARD_BUSY_US[i].load(Ordering::Relaxed));
@@ -765,7 +775,11 @@ pub(crate) fn on_present(black: bool, world_frame: u64) {
                 r.phase = Phase::Running;
                 r.last = Some(now);
                 r.base = counters();
-                tracing::info!("KLBF Lab Bench {}: measuring {} from the first world frame", id(), target());
+                tracing::info!(
+                    "VIvid Bench {}: measuring {} from the first world frame",
+                    id(),
+                    target()
+                );
             }
             return;
         }
@@ -895,11 +909,11 @@ fn verdict(early: bool, elapsed: Duration, s: &Summary, black: u64, removed: boo
 
 /// The machine, read once when the window is up.
 #[derive(Clone, Default)]
-struct Sys {
-    gpu: String,
-    vram_gb: f64,
-    cpu: String,
-    ram_gb: f64,
+pub(crate) struct Sys {
+    pub gpu: String,
+    pub vram_gb: f64,
+    pub cpu: String,
+    pub ram_gb: f64,
     os: String,
 }
 
@@ -1176,7 +1190,7 @@ struct Card {
     /// "RAM peak 20.8 GB · VRAM 10.0 / 16 GB · card busy 57 %".
     used: String,
     share: String,
-    /// "KLBF-Bench-BM-v1-YYYYMMDD-HHMM-<serial>": the PNG, JSON and text files' name.
+    /// "VIvid-Bench-BM-v1-YYYYMMDD-HHMM-<serial>": the PNG, JSON and text files' name.
     file_stem: String,
     png_name: String,
 }
@@ -1308,7 +1322,7 @@ fn finish(early: Option<&'static str>) {
     let mut doc = result_json(&card, &extra, &window_fps(&ms));
     card.serial = serial(&doc);
     card.share = format!(
-        "[KLBF Lab Bench {}] {PROJECT}@{SHA} | {} | {} | {} | {} | {}",
+        "[VIvid Bench {}] {PROJECT}@{SHA} | {} | {} | {} | {} | {}",
         id(),
         short_gpu(&card.sys.gpu),
         short_cpu(&card.sys.cpu),
@@ -1323,7 +1337,7 @@ fn finish(early: Option<&'static str>) {
         card.share.push_str(&format!(" | save ID {}", card.save_id));
     }
     // Local date and time first, so the results sort and never overwrite each other.
-    card.file_stem = format!("KLBF-Bench-{}-{:04}{:02}{:02}-{:02}{:02}-{}", id(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, card.serial);
+    card.file_stem = format!("VIvid-Bench-{}-{:04}{:02}{:02}-{:02}{:02}-{}", id(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, card.serial);
     card.png_name = format!("bench-results\\{}.png", card.file_stem);
     if let J::O(m) = &mut doc {
         m.insert("serial", J::S(card.serial.clone()));
@@ -1505,8 +1519,8 @@ fn result_json(c: &Card, x: &Extra, per_second: &[f64]) -> J {
     let s = &c.s;
     let t = &c.set;
     let mut doc = J::obj([
-        ("bench", J::S("KLBF Lab Bench".into())),
-        ("test", J::S(format!("KLBF Lab Bench {}", id()))),
+        ("bench", J::S("VIvid Bench".into())),
+        ("test", J::S(format!("VIvid Bench {}", id()))),
         ("test_id", J::S(id())),
         ("schema", J::I(1)),
         ("stamp", J::S(c.stamp.word().into())),
@@ -1617,7 +1631,7 @@ fn size_or_null(s: [u32; 2]) -> J {
 fn write_results(c: &Card, x: &Extra, json: &str) {
     let s = &c.s;
     let text = [
-        format!("KLBF Lab Bench {}", id()),
+        format!("VIvid Bench {}", id()),
         format!("Result:     {} \u{2013} {}", c.stamp.word(), c.reason),
         format!("Serial:     {}", c.serial),
         format!("Date:       {}", c.date_iso),
@@ -1654,11 +1668,11 @@ fn write_results(c: &Card, x: &Extra, json: &str) {
     ]
     .join("\r\n");
     let Some(dir) = results_dir() else {
-        tracing::warn!("KLBF Lab Bench: no folder for the results");
+        tracing::warn!("VIvid Bench: no folder for the results");
         return;
     };
     if let Err(e) = outside_repo(&dir) {
-        tracing::warn!(error = %e, "KLBF Lab Bench: results not written");
+        tracing::warn!(error = %e, "VIvid Bench: results not written");
         return;
     }
     let stem = dir.join(&c.file_stem);
@@ -1670,10 +1684,17 @@ fn write_results(c: &Card, x: &Extra, json: &str) {
     match written {
         Ok(()) => {
             let path = stem.with_extension("png");
-            tracing::info!(path = %path.display(), share = %c.share, "KLBF Lab Bench: results saved");
-            println!("KLBF Lab Bench {} saved: {}\n{}", id(), path.display(), c.share);
+            tracing::info!(path = %path.display(), share = %c.share, "VIvid Bench: results saved");
+            println!(
+                "VIvid Bench {} saved: {}\n{}",
+                id(),
+                path.display(),
+                c.share
+            );
         }
-        Err(e) => tracing::warn!(error = %e, dir = %dir.display(), "KLBF Lab Bench: results not written"),
+        Err(e) => {
+            tracing::warn!(error = %e, dir = %dir.display(), "VIvid Bench: results not written")
+        }
     }
 }
 
@@ -1769,7 +1790,7 @@ pub(crate) fn start(hwnd: windows::Win32::Foundation::HWND, adapter: Option<IDXG
     ONCE.call_once(|| {
         let spawned = std::thread::Builder::new().name("klbf-bench".into()).spawn(move || thread(game as HWND, adapter));
         if let Err(e) = spawned {
-            tracing::warn!(error = %e, "KLBF Lab Bench thread not started");
+            tracing::warn!(error = %e, "VIvid Bench thread not started");
         }
     });
 }
@@ -1791,7 +1812,7 @@ fn reg(path: &str, name: &str) -> Option<String> {
     (rc == 0).then(|| String::from_utf16_lossy(&buf[..len]).trim().to_string())
 }
 
-fn read_sys(adapter: Option<&IDXGIAdapter3>) -> Sys {
+pub(crate) fn read_sys(adapter: Option<&IDXGIAdapter3>) -> Sys {
     // SAFETY: a plain query.
     let desc = adapter.and_then(|a| unsafe { a.GetDesc().ok() });
     let gpu = desc
@@ -1876,7 +1897,7 @@ fn exit_now() {
     if ONCE.swap(true, Ordering::SeqCst) {
         return;
     }
-    tracing::info!("KLBF Lab Bench: card closed, ending the run");
+    tracing::info!("VIvid Bench: card closed, ending the run");
     match EXIT.get() {
         Some(f) => f(),
         None => std::process::exit(0),
@@ -2025,10 +2046,10 @@ fn thread(game: HWND, adapter: Option<IDXGIAdapter3>) {
             std::ptr::null(),
         );
         if window.is_null() {
-            tracing::warn!("KLBF Lab Bench window not created");
+            tracing::warn!("VIvid Bench window not created");
             return;
         }
-        tracing::info!("KLBF Lab Bench BM-v1 on (F10 stops the run)");
+        tracing::info!("VIvid Bench BM-v1 on (F10 stops the run)");
         SetTimer(window, KEYS, 40, None);
         let mut pads = Pads([None; 4]);
         let (mut f10, mut pressed, mut armed) = (false, false, false);
@@ -2055,7 +2076,7 @@ fn thread(game: HWND, adapter: Option<IDXGIAdapter3>) {
                     set_title(game, &mut title_buf, &normal);
                     copied = copy_to_clipboard(window, &card.share);
                     if !copied {
-                        tracing::warn!("KLBF Lab Bench: share line not copied to the clipboard");
+                        tracing::warn!("VIvid Bench: share line not copied to the clipboard");
                     }
                 }
                 // Released first, then any press (or 60 s) closes.
@@ -2676,7 +2697,7 @@ fn watermark_stats(caption: &str) -> String {
         .join(" \u{b7} ")
 }
 
-/// Where screenshots go: `KLBF_SHOTS_DIR` (the launcher's choice), else the Pictures folder's "KLBF Lab".
+/// Where screenshots go: `KLBF_SHOTS_DIR` (the launcher's choice), else the Pictures folder's "VIvid".
 fn shots_dir() -> Option<PathBuf> {
     if let Some(d) = victory_core::env::var_os("KLBF_SHOTS_DIR").filter(|d| !d.is_empty()) {
         return Some(d.into());
@@ -2689,19 +2710,25 @@ fn shots_dir() -> Option<PathBuf> {
         let ok = SHGetKnownFolderPath(&FOLDERID_Pictures, 0, std::ptr::null_mut(), &mut path) >= 0 && !path.is_null();
         let dir = ok.then(|| {
             let len = (0..).take_while(|&i| *path.add(i) != 0).count();
-            PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(path, len))).join("KLBF Lab")
+            PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(
+                path, len,
+            )))
+            .join("VIvid")
         });
         CoTaskMemFree(path as *const _);
         dir
     }
 }
 
-/// Writes `rgb` (`w` x `h`) with the watermark as `KLBF-Lab-<date>_<time>.png` in [`shots_dir`]: the
+/// Writes `rgb` (`w` x `h`) with the watermark as `VIvid-<date>_<time>.png` in [`shots_dir`]: the
 /// file's name, or why it was not written (`klbf_keys::report` says it).
 pub(crate) fn save_screenshot(w: usize, h: usize, rgb: &[u8], stats: &str) -> Result<String, String> {
     let dir = shots_dir().ok_or("no Pictures folder")?;
     let t = local_time();
-    let name = format!("KLBF-Lab-{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    let name = format!(
+        "VIvid-{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.png",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    );
     let png = screenshot_png(w, h, rgb, stats);
     // The folder is not named (it holds the user's name; the log is posted).
     std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(&name), png)).map_err(|e| format!("not written to the screenshots folder ({e})"))?;
@@ -2975,8 +3002,8 @@ mod tests {
         card.from = "a-rather-long-organisation-name/an-extremely-long-repository-name @ 0123456789ab (declared)".into();
         card.player = "a-very-long-github-login-name-xx".into();
         card.serial = "3b8db536".into();
-        card.share = "[KLBF Lab Bench BM-v1] a-rather-long-organisation-name/an-extremely-long-repository-name@0123456789ab | RTX 5080 Laptop GPU | Ryzen 9 7950X3D 16-Core Processor | avg 60.0 fps, 1% low 58.5 | CERTIFIED | 3b8db536".into();
-        card.png_name = "bench-results\\KLBF-Bench-BM-v1-20261126-2104-3b8db536.png".into();
+        card.share = "[VIvid Bench BM-v1] a-rather-long-organisation-name/an-extremely-long-repository-name@0123456789ab | RTX 5080 Laptop GPU | Ryzen 9 7950X3D 16-Core Processor | avg 60.0 fps, 1% low 58.5 | CERTIFIED | 3b8db536".into();
+        card.png_name = "bench-results\\VIvid-Bench-BM-v1-20261126-2104-3b8db536.png".into();
         card.set.draws_per_frame = 123_456.0;
         card.set.skipped = 12_345;
         let full = sample_launch();
@@ -3011,8 +3038,11 @@ mod tests {
     fn card_preview() {
         let mut card = sample_card();
         card.serial = "3b8db536".into();
-        card.share = format!("[KLBF Lab Bench BM-v1] PastiiJay/klbf-lab@abc1234 | RX 9070 XT | Ryzen 7 7800X3D | {} | CERTIFIED | 3b8db536", share_fps(&card.set, &card.s));
-        card.png_name = "bench-results/KLBF-Bench-BM-v1-20261126-2104-3b8db536.png".into();
+        card.share = format!(
+            "[VIvid Bench BM-v1] PastiiJay/klbf-lab@abc1234 | RX 9070 XT | Ryzen 7 7800X3D | {} | CERTIFIED | 3b8db536",
+            share_fps(&card.set, &card.s)
+        );
+        card.png_name = "bench-results/VIvid-Bench-BM-v1-20261126-2104-3b8db536.png".into();
         card.from = "PastiiJay/klbf-lab @ abc1234".into();
         card.date = "26 Nov 2026 21:04".into();
         card.used = "peak RAM 18.5 GB · peak VRAM 12.2 / 16 GB · card busy 66 %".into();
@@ -3035,7 +3065,7 @@ mod tests {
     }
 
     /// A result the game writes, byte for byte the fixture `tools/bench-check.py` accepts
-    /// (`python -I tools/bench-check.py crates/victory-gpu/tests/fixtures/KLBF-Bench-BM-v1-d46a5583.json`).
+    /// (`python -I tools/bench-check.py crates/victory-gpu/tests/fixtures/VIvid-Bench-BM-v1-ddcfb29a.json`).
     #[test]
     fn result_matches_the_checker_fixture() {
         let card = sample_card();
@@ -3047,15 +3077,17 @@ mod tests {
         m.insert("project_source", J::S("git".into()));
         m.insert("sha", J::S("abc1234".into()));
         let id = serial(&doc);
-        assert_eq!(id, "d46a5583");
-        let share = format!("[KLBF Lab Bench BM-v1] PastiiJay/klbf-lab@abc1234 | RX 9070 XT | Ryzen 7 7800X3D | avg 60.0 fps, 1% low 58.5 | CERTIFIED | {id}");
+        assert_eq!(id, "ddcfb29a");
+        let share = format!(
+            "[VIvid Bench BM-v1] PastiiJay/klbf-lab@abc1234 | RX 9070 XT | Ryzen 7 7800X3D | avg 60.0 fps, 1% low 58.5 | CERTIFIED | {id}"
+        );
         let J::O(m) = &mut doc else { unreachable!() };
         m.insert("serial", J::S(id));
         m.insert("share", J::S(share));
         if let Ok(out) = victory_core::env::var("KLBF_FIXTURE_WRITE") {
             std::fs::write(out, doc.canonical()).unwrap();
         }
-        assert_eq!(doc.canonical(), include_str!("../tests/fixtures/KLBF-Bench-BM-v1-d46a5583.json"));
+        assert_eq!(doc.canonical(), include_str!("../tests/fixtures/VIvid-Bench-BM-v1-ddcfb29a.json"));
     }
 
     fn running(lit: bool) -> Run {

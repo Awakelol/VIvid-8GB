@@ -20,9 +20,9 @@ try {
     }
     $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zips['v26.11.2']).Hash.ToLower()
     $json = Join-Path $t 'latest.json'
-    @{ tag_name = 'v26.11.2'; html_url = 'https://github.com/PastiiJay/klbf-lab/releases/tag/v26.11.2'
-        body = "Download KLBF-Lab-win64.zip ... SHA-256 of the zip: $sha"
-        assets = @(@{ name = 'KLBF-Lab-win64.zip'; browser_download_url = $zips['v26.11.2'] }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $json
+    @{ tag_name = 'v26.11.2'; html_url = 'https://github.com/Awakelol/VIvid-8GB/releases/tag/v26.11.2'
+        body = "Download VIvid-win64.zip ... SHA-256 of the zip: $sha"
+        assets = @(@{ name = 'VIvid-win64.zip'; browser_download_url = $zips['v26.11.2'] }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $json
     # A fresh v26.11.1 build folder with the player's extras
     $n = 0
     $newBuild = {
@@ -35,9 +35,14 @@ try {
     }
 
     # (27/11) The fallback starter in the zip, the README says what to do if it doesn't start
+    Check 'flat archive is named VIvid-win64.zip' ((Split-Path -Leaf $zips['v26.11.2']) -ceq 'VIvid-win64.zip')
+    $folderZip = Join-Path (Split-Path -Parent $zips['v26.11.2']) 'VIvid.zip'
+    $folderProbe = Join-Path $t 'folder-probe'
+    Expand-Archive -LiteralPath $folderZip -DestinationPath $folderProbe
+    Check 'VIvid.zip contains the VIvid folder' (Test-Path -LiteralPath (Join-Path $folderProbe 'VIvid\VIvid.cmd') -PathType Leaf)
     $probe = & $newBuild
-    $cmd = Join-Path $probe 'KLBF Lab.cmd'
-    Check 'zip: KLBF Lab.cmd starts play.ps1 hidden with -Setup' ((Test-Path -LiteralPath $cmd) -and (Get-Content -LiteralPath $cmd -Raw) -match 'start "" /min powershell\.exe .*-WindowStyle Hidden -File "%~dp0play\.ps1" -Victory "%~dp0victory\.exe" -Setup')
+    $cmd = Join-Path $probe 'VIvid.cmd'
+    Check 'zip: VIvid.cmd starts play.ps1 hidden with -Setup' ((Test-Path -LiteralPath $cmd) -and (Get-Content -LiteralPath $cmd -Raw) -match 'start "" /min powershell\.exe .*-WindowStyle Hidden -File "%~dp0play\.ps1" -Victory "%~dp0victory\.exe" -Setup')
     Check "zip: README's if it doesn't start" ((Get-Content -LiteralPath (Join-Path $probe 'README.txt') -Raw) -match "If it doesn't start" )
     # (27/11) The internet mark goes from the folder's files
     $marked = Join-Path $probe 'play.ps1'
@@ -88,12 +93,11 @@ try {
     $r = Install-KlbfUpdate @{ tag = 'v26.11.2'; zip = $badZip; sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $badZip).Hash.ToLower() } $b
     Check "file not matching SHA256SUMS.txt refused ($($r.message))" (-not $r.ok -and $r.message -like '*victory.exe does not match*' -and (Same $before (Get-Sums $b)))
 
-    # The game running from the build folder (ping.exe, hidden, stands for it)
-    $game = Join-Path $b 'bench-results\victory.exe'; Copy-Item (Join-Path $env:SystemRoot 'System32\PING.EXE') $game
-    $p = Start-Process -FilePath $game -ArgumentList '-n', '30', '127.0.0.1' -WindowStyle Hidden -PassThru
-    Start-Sleep -Milliseconds 500
-    $r = Install-KlbfUpdate $u $b
-    Stop-Process -Id $p.Id -Force; $p.WaitForExit(); Remove-Item -LiteralPath $game
+    # Exercise the update guard without starting an executable in the build folder.
+    $r = & {
+        function Test-KlbfRunning([string]$BuildDir) { $BuildDir -eq $b }
+        Install-KlbfUpdate $u $b
+    }
     Check "game running refused ($($r.message))" (-not $r.ok -and $r.message -like '*game is running*' -and (Same $before (Get-Sums $b)))
 
     # A locked file of the build: the old files moved so far go back

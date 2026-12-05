@@ -334,9 +334,9 @@ fn come_forward(hwnd: HWND) {
                 }
             }
             if focus {
-                tracing::info!("KLBF Lab: game window has the keyboard focus");
+                tracing::info!("VIvid: game window has the keyboard focus");
             } else {
-                tracing::warn!("KLBF Lab: game window has NOT the keyboard focus (Windows kept it elsewhere): click in the game for F8, F10 and F11");
+                tracing::warn!("VIvid: game window has NOT the keyboard focus (Windows kept it elsewhere): click in the game for F8, F10 and F11");
             }
             above_backdrop(hwnd);
         }
@@ -406,13 +406,23 @@ unsafe fn above_backdrop(game: HWND) {
     // SAFETY: plain window calls on our windows.
     unsafe {
         if !below(game, backdrop) {
-            tracing::warn!("KLBF Lab: the borderless backdrop was above the game window; put back behind it");
-            wm::SetWindowPos(backdrop, game, 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
+            tracing::warn!(
+                "VIvid: the borderless backdrop was above the game window; put back behind it"
+            );
+            wm::SetWindowPos(
+                backdrop,
+                game,
+                0,
+                0,
+                0,
+                0,
+                wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE,
+            );
         }
         if below(game, backdrop) {
-            tracing::info!("KLBF Lab: game window above its borderless backdrop");
+            tracing::info!("VIvid: game window above its borderless backdrop");
         } else {
-            tracing::warn!("KLBF Lab: game window still under its borderless backdrop");
+            tracing::warn!("VIvid: game window still under its borderless backdrop");
         }
     }
 }
@@ -470,7 +480,7 @@ fn letterbox(area: &RECT, (aw, ah): (i32, i32)) -> RECT {
 /// stays above its owner, which would hide the game.
 fn backdrop(game: HWND, area: &RECT) -> HWND {
     use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
-    const CLASS: PCWSTR = w!("KLBF Lab backdrop");
+    const CLASS: PCWSTR = w!("VIvid backdrop");
     // SAFETY: registers a plain class once (a second time fails harmlessly) and makes a window of it.
     unsafe {
         let instance = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
@@ -521,7 +531,7 @@ fn toggle_borderless(hwnd: HWND) {
             let r = was.rect;
             wm::SetWindowPos(hwnd, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOOWNERZORDER);
             to_front(hwnd);
-            tracing::info!("KLBF Lab: back to the window");
+            tracing::info!("VIvid: back to the window");
             return;
         }
         let (mut rect, mut client) = (RECT::default(), RECT::default());
@@ -545,12 +555,18 @@ fn toggle_borderless(hwnd: HWND) {
         to_front(hwnd);
         *state = Some(Borderless { style, rect, menu: menu as usize, backdrop });
         drop(state);
-        tracing::info!(left = fit.left, top = fit.top, right = fit.right, bottom = fit.bottom, "KLBF Lab: borderless fullscreen");
+        tracing::info!(
+            left = fit.left,
+            top = fit.top,
+            right = fit.right,
+            bottom = fit.bottom,
+            "VIvid: borderless fullscreen"
+        );
         // Shown already (toggled from the keyboard): the same checks as at the start.
         if wm::IsWindowVisible(hwnd) != 0 {
             above_backdrop(hwnd);
             if has_focus(hwnd) {
-                tracing::info!("KLBF Lab: game window has the keyboard focus");
+                tracing::info!("VIvid: game window has the keyboard focus");
             }
         }
     }
@@ -578,7 +594,14 @@ fn hook(hwnd: HWND) {
     // F10 / F11 (and the menu's Settings / Restart): the same end, with the exit code play.ps1 reads.
     victory_gpu::klbf_keys::on_exit(|code| {
         EXIT_CODE.store(code as u32, Ordering::SeqCst);
-        end_title(if code == victory_gpu::klbf_keys::EXIT_SETTINGS { "KLBF Lab settings" } else { "KLBF Lab restart" }, Box::new(|| {}));
+        end_title(
+            if code == victory_gpu::klbf_keys::EXIT_SETTINGS {
+                "VIvid settings"
+            } else {
+                "VIvid restart"
+            },
+            Box::new(|| {}),
+        );
     });
 }
 

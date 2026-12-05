@@ -1,6 +1,6 @@
 # The launcher's setup window and shader preparation, dot-sourced by play.ps1.
 # Settings: <home>\launcher\settings.json (the current choice) and presets\<name>.json (KLBF_LAUNCHER_DIR
-# moves that folder, for tests). <home> = Saved Games\KLBF Lab (Get-KlbfHome): data, cache, launcher,
+# moves that folder, for tests). <home> = Saved Games\VIvid (Get-KlbfHome): data, cache, launcher,
 # save-backups, bench-data.
 
 # (27/11) Hardware we have tested: on it the window marks the suggested options "(recommended for your
@@ -14,10 +14,8 @@ $script:KlbfModes = '1280x720', '1664x936', '1920x1080', '2560x1440', '3840x2160
 # plan overflows, victory-loader resolution.rs).
 $script:KlbfPresets = [ordered]@{ quality = 'Quality'; balanced = 'Balanced'; performance = 'Performance'; ultraperformance = 'Ultra Performance' }
 
-# (27/11) the launcher's data folder: the Saved Games folder's "KLBF Lab" (KLBF_HOME overrides, for tests). Never
-# AppData: a process started from a packaged (MSIX) app sees its own private AppData, and the player's saves
-# split into two folders (27/11).
-function Get-KlbfHome {
+# Keep the existing Saved Games home when the player has yet to create a VIvid home.
+function Get-KlbfHome([switch]$ReportLegacy) {
     if ($env:KLBF_HOME) { return $env:KLBF_HOME }
     $saved = $null
     try {
@@ -29,7 +27,17 @@ function Get-KlbfHome {
         if ([KlbfKnown]::SHGetKnownFolderPath([ref]$id, 0, [IntPtr]::Zero, [ref]$p) -eq 0) { $saved = $p }
     } catch {}
     if (-not $saved) { $saved = Join-Path $env:USERPROFILE 'Saved Games' }
-    Join-Path $saved 'KLBF Lab'
+    $vivid = Join-Path $saved 'VIvid'
+    $legacy = Join-Path $saved 'KLBF Lab'
+    if (-not (Test-Path -LiteralPath $vivid -PathType Container) -and (Test-Path -LiteralPath $legacy -PathType Container)) {
+        if ($ReportLegacy) {
+            $message = "VIvid: using the existing Saved Games folder at $legacy"
+            Write-Host $message
+            Add-KlbfLauncherLog $message
+        }
+        return $legacy
+    }
+    $vivid
 }
 
 function Get-KlbfLauncherDir {
@@ -91,7 +99,7 @@ function Move-KlbfOldData([string]$To = (Get-KlbfHome), [string[]]$From = (Get-K
         if ($n) { $copied += "$p ($n files)" }
     }
     if (-not $copied) { return '' }
-    "Copied from the older KLBF Lab folder (saves of $($when.ToString('yyyy-MM-dd HH:mm'))): $($copied -join ', '). The older folder is left as it was."
+    "Copied from the older AppData folder (saves of $($when.ToString('yyyy-MM-dd HH:mm'))): $($copied -join ', '). The older folder is left as it was."
 }
 
 # (27/11) Before a start: the data folder has no saves while an older folder has some. The message to show
@@ -102,7 +110,7 @@ function Test-KlbfLostSaves([string]$Data, [string[]]$From = (Get-KlbfOldHomes))
     foreach ($h in $From) {
         $n = Get-KlbfNewestSave $h
         if ($n) {
-            return "No saves in the KLBF Lab data folder, but an older KLBF Lab folder has saves (newest $($n.ToString('yyyy-MM-dd HH:mm'))). The game was not started, so it does not begin a new game over them. Copy them once with: . .\launcher-menu.ps1; Move-KlbfOldData  (then start again)."
+            return "No saves in the active data folder, but an older AppData folder has saves (newest $($n.ToString('yyyy-MM-dd HH:mm'))). The game was not started, so it does not begin a new game over them. Copy them once with: . .\launcher-menu.ps1; Move-KlbfOldData  (then start again)."
         }
     }
     ''
@@ -145,11 +153,11 @@ function ConvertTo-KlbfChoice($o) {
     $c
 }
 
-# (27/11) Where F8's screenshots go (KLBF_SHOTS_DIR): the folder chosen in Settings, else Pictures\KLBF Lab
+# (27/11) Where F8's screenshots go (KLBF_SHOTS_DIR): the folder chosen in Settings, else Pictures\VIvid
 # (made by the game on the first screenshot).
 function Get-KlbfShotsDir($Choice) {
     if ($Choice -and $Choice.shotsDir) { return [string]$Choice.shotsDir }
-    Join-Path ([Environment]::GetFolderPath('MyPictures')) 'KLBF Lab'
+    Join-Path ([Environment]::GetFolderPath('MyPictures')) 'VIvid'
 }
 
 # (27/11) What play.ps1 does when the game ends with $Code: 10 (F10, Settings) opens the settings window,
@@ -168,7 +176,7 @@ function Get-KlbfRestartArgs($Bound) {
     $a
 }
 
-# (27/11) The desktop shortcut that starts this build: "KLBF Lab.cmd" (beside play.ps1, written when the
+# (27/11) The desktop shortcut that starts this build: "VIvid.cmd" (beside play.ps1, written when the
 # shortcut is made), run minimized, starts PowerShell hidden on the folder's play.ps1 with -Setup (the settings
 # window first; it shows itself, see Set-KlbfTheme). v26.11.3: a .cmd, not a .vbs, which Windows Defender's
 # cloud heuristics flagged as a trojan (a script starting a hidden PowerShell).
@@ -176,11 +184,11 @@ function Get-KlbfShortcutSpec([string]$BuildDir = $PSScriptRoot, [string]$Victor
     $ico = Join-Path $BuildDir 'klbf-lab.ico'
     if (-not (Test-Path -LiteralPath $ico)) { $ico = Join-Path $BuildDir 'apps\victory\klbf-lab.ico' }
     @{
-        target = Join-Path $BuildDir 'KLBF Lab.cmd'
+        target = Join-Path $BuildDir 'VIvid.cmd'
         arguments = ''
         workdir = $BuildDir
         icon = $ico
-        starter = Join-Path $BuildDir 'KLBF Lab.cmd'
+        starter = Join-Path $BuildDir 'VIvid.cmd'
     }
 }
 
@@ -191,13 +199,14 @@ function Unblock-KlbfFolder([string]$Dir) {
     try { Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue } catch {}
 }
 
-# (v26.11.3) A desktop shortcut made by v26.11.1/.2 runs wscript on "KLBF Lab.vbs", which an update moves
-# away: pointed again at this folder's "KLBF Lab.cmd" (written if missing). Only our own shortcut is touched.
+# Repair an existing shortcut to this build's old starter so it opens VIvid.cmd.
 function Repair-KlbfShortcut([string]$BuildDir, [string]$Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KLBF Lab.lnk')) {
     try {
         if (-not (Test-Path -LiteralPath $Path)) { return }
         $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
-        if ($s.TargetPath -notlike '*wscript.exe' -or $s.Arguments -notlike "*$BuildDir*KLBF Lab.vbs*") { return }
+        $oldCmd = $s.TargetPath -eq (Join-Path $BuildDir 'KLBF Lab.cmd')
+        $oldVbs = $s.TargetPath -like '*wscript.exe' -and $s.Arguments -like "*$BuildDir*KLBF Lab.vbs*"
+        if (-not ($oldCmd -or $oldVbs)) { return }
         New-KlbfShortcut (Get-KlbfShortcutSpec $BuildDir) $Path | Out-Null
     } catch {}
 }
@@ -206,7 +215,7 @@ function Repair-KlbfShortcut([string]$BuildDir, [string]$Path = (Join-Path ([Env
 function Get-KlbfStarterText {
     @(
         '@echo off'
-        'rem KLBF Lab: starts play.ps1 of this folder (double-click this file, or the desktop shortcut).'
+        'rem VIvid: starts play.ps1 of this folder (double-click this file, or the desktop shortcut).'
         'start "" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0play.ps1" -Victory "%~dp0victory.exe" -Setup'
     ) -join "`r`n"
 }
@@ -274,7 +283,7 @@ function Get-KlbfVersion([string]$BuildDir = $PSScriptRoot) {
 # (27/11) What GitHub's latest release says of $Current: @{ state = 'update'; update = @{ tag; page; zip; sha } }
 # (sha from the release notes, '' if absent), 'latest' (nothing newer), 'unknown' (offline, rate limit, an
 # unreadable answer) or 'none' (no version: a source checkout). $Url: a local JSON for tests.
-function Get-KlbfUpdateCheck([string]$Current, [string]$Url = $(if ($env:KLBF_UPDATE_URL) { $env:KLBF_UPDATE_URL } else { 'https://api.github.com/repos/PastiiJay/klbf-lab/releases/latest' })) {
+function Get-KlbfUpdateCheck([string]$Current, [string]$Url = $(if ($env:KLBF_UPDATE_URL) { $env:KLBF_UPDATE_URL } else { 'https://api.github.com/repos/Awakelol/VIvid-8GB/releases/latest' })) {
     $ver = { param($t) if ($t -match '^v(\d+\.\d+\.\d+)$') { [version]$Matches[1] } }
     # (low-end beta) A beta's VERSION (v26.11.3-lowend-beta1) counts as its stable number: the next stable is
     # offered. Only plain tags are offered, and /releases/latest never lists a pre-release.
@@ -287,7 +296,7 @@ function Get-KlbfUpdateCheck([string]$Current, [string]$Url = $(if ($env:KLBF_UP
     } catch { return @{ state = 'unknown' } }
     $new = & $ver ([string]$r.tag_name)
     if (-not $new) { return @{ state = 'unknown' } }
-    $asset = @($r.assets | Where-Object { $_.name -eq 'KLBF-Lab-win64.zip' })[0]
+    $asset = @($r.assets | Where-Object { $_.name -eq 'VIvid-win64.zip' })[0]
     if ($new -le $have -or -not $asset) { return @{ state = 'latest' } }
     @{ state = 'update'; update = @{ tag = [string]$r.tag_name; page = [string]$r.html_url; zip = [string]$asset.browser_download_url
         sha = $(if ([string]$r.body -match 'SHA-256 of the zip: ([0-9a-fA-F]{64})') { $Matches[1].ToLower() } else { '' }) } }
@@ -408,7 +417,7 @@ function Get-KlbfUpdateTick($c, $Inst, $Timer, $GameOk) {
         $r = try { @($Inst.ps.EndInvoke($Inst.job))[0] } catch { @{ ok = $false; message = "Update not installed: $_" } }
         if ($r.ok) { $env:KLBF_UPDATED = $r.message; $c.form.Tag = 'updated'; $c.form.Close(); return }
         $c.status.Text = $r.message; $c.update.Enabled = $true; $c.play.Enabled = $c.playIsUpdate -or (& $GameOk $c.gamePath)
-        if (-not $c.quiet) { [void][System.Windows.Forms.MessageBox]::Show($r.message, 'KLBF Lab', 'OK', 'Warning') }
+        if (-not $c.quiet) { [void][System.Windows.Forms.MessageBox]::Show($r.message, 'VIvid', 'OK', 'Warning') }
     }.GetNewClosure()
 }
 
@@ -427,8 +436,8 @@ function Set-KlbfUpdateLine($c, $Update) {
     $c.playIsUpdate = $true; $c.play.Text = 'Update'; $c.play.Enabled = $true
 }
 
-# Desktop\KLBF Lab.lnk (the Desktop known folder) from a spec; $Path for tests.
-function New-KlbfShortcut($Spec, [string]$Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KLBF Lab.lnk')) {
+# Desktop\VIvid.lnk (the Desktop known folder) from a spec; $Path for tests.
+function New-KlbfShortcut($Spec, [string]$Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'VIvid.lnk')) {
     if ($Spec.starter) { Set-Content -LiteralPath $Spec.starter -Value (Get-KlbfStarterText) -Encoding ascii }
     $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
     $s.TargetPath = $Spec.target; $s.Arguments = $Spec.arguments; $s.WorkingDirectory = $Spec.workdir; $s.WindowStyle = 7
@@ -438,8 +447,8 @@ function New-KlbfShortcut($Spec, [string]$Path = (Join-Path ([Environment]::GetF
 }
 
 # The button and the first-run offer: replaces an existing shortcut only after $Ask says yes. Its path, or ''.
-function Set-KlbfShortcut($Spec, $Ask, [string]$Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KLBF Lab.lnk')) {
-    if ((Test-Path -LiteralPath $Path) -and -not (& $Ask 'Replace the KLBF Lab shortcut on the desktop with one for this build?')) { return '' }
+function Set-KlbfShortcut($Spec, $Ask, [string]$Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'VIvid.lnk')) {
+    if ((Test-Path -LiteralPath $Path) -and -not (& $Ask 'Replace the VIvid shortcut on the desktop with one for this build?')) { return '' }
     New-KlbfShortcut $Spec $Path
 }
 
@@ -447,13 +456,13 @@ function Set-KlbfShortcut($Spec, $Ask, [string]$Path = (Join-Path ([Environment]
 # What came of a yes, to say ("Desktop shortcut created." or why not); '' when nothing was asked or the
 # answer was no. (27/11) The answer was remembered before the shortcut was made and play.ps1 swallowed any
 # error: a "yes" with no shortcut, said nowhere. Now a failure is told and asked again at the next start.
-function Invoke-KlbfShortcutOffer($Spec, $Ask, [string]$Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KLBF Lab.lnk')) {
+function Invoke-KlbfShortcutOffer($Spec, $Ask, [string]$Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'VIvid.lnk')) {
     $mark = Join-Path (Get-KlbfLauncherDir) 'shortcut-asked.txt'
     if (Test-Path -LiteralPath $mark) { return '' }
     # (27/11) a shortcut already made (by hand or the Quick tab): no question
     if (Test-Path -LiteralPath $Path) { return '' }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mark) | Out-Null
-    if (-not (& $Ask 'Create a desktop shortcut for KLBF Lab?')) {
+    if (-not (& $Ask 'Create a desktop shortcut for VIvid?')) {
         Set-Content -LiteralPath $mark -Value 'no' -Encoding utf8
         return ''
     }
@@ -485,7 +494,7 @@ function Set-KlbfAppId {
 function Get-KlbfShortcuts {
     @(
         'F7    Frame generation paused / on again (in the game, while it is on)'
-        'F8    Screenshot (in the game): the game image, with a small KLBF Lab mark'
+        'F8    Screenshot (in the game): the game image, with a small VIvid mark'
         'F10  Settings: closes the game and opens this window; Play starts it again'
         'F11  Restart: closes the game and starts it again with the same settings'
         'F10  during a benchmark: stops it (F7, F8 and F11 do nothing during a run)'
@@ -559,7 +568,7 @@ function Test-KlbfPrepareSpace([string]$Cache, $FreeGB = $null) {
 # named "cache" (never a drive or a profile folder).
 function Clear-KlbfShaderCache([string]$Cache) {
     $d = Get-KlbfCacheDir $Cache
-    if (-not (Test-Path -LiteralPath $d -PathType Container) -or (Split-Path -Leaf $d) -ne 'cache') { throw 'Not a KLBF Lab cache folder: nothing deleted.' }
+    if (-not (Test-Path -LiteralPath $d -PathType Container) -or (Split-Path -Leaf $d) -ne 'cache') { throw 'Not a VIvid cache folder: nothing deleted.' }
     $keep = Join-Path $d 'pipelines\known-pipelines.bin'
     foreach ($i in (Get-ChildItem -LiteralPath $d -Force)) {
         if ($i.Name -eq 'pipelines' -and (Test-Path -LiteralPath $keep)) {
@@ -712,7 +721,7 @@ function Get-KlbfPrepareReason([string]$Have, [string]$Want) {
     if ($Have -and (& $build $Have) -eq (& $build $Want)) {
         'You changed how the game is rendered: shaders must be prepared again. This takes a few minutes.'
     } else {
-        'This build of KLBF Lab has not prepared its shaders yet. This takes a few minutes.'
+        'This build of VIvid has not prepared its shaders yet. This takes a few minutes.'
     }
 }
 
@@ -784,8 +793,7 @@ function Get-KlbfVerdicts($Hw) {
 # written from the DLL's provider version), else AMD FSR 4 on RDNA 4 and AMD FSR 3.1 elsewhere (the DLL
 # falls back to FSR 3.1 without RDNA 4).
 function Get-KlbfUpscalerName($Hw, [string]$Cache) {
-    if (-not $Cache) { $Cache = Join-Path $env:LOCALAPPDATA 'klbf-lab\cache' }
-    $ran = Join-Path $Cache 'klbf-upscaler.txt'
+    $ran = Join-Path (Get-KlbfCacheDir $Cache) 'klbf-upscaler.txt'
     if (Test-Path -LiteralPath $ran) { $t = (Get-Content -LiteralPath $ran -TotalCount 1).Trim(); if ($t -match '^AMD FSR [\d.]+$') { return $t } }
     if ((Get-KlbfGpuKind $Hw.gpu).gen -eq 'RDNA 4') { 'AMD FSR 4' } else { 'AMD FSR 3.1' }
 }
@@ -919,7 +927,7 @@ function Set-KlbfButton($Button, [bool]$Main = $false) {
     $Button.UseVisualStyleBackColor = $false
 }
 
-$script:KlbfRepo = 'https://github.com/PastiiJay/klbf-lab'
+$script:KlbfRepo = 'https://github.com/Awakelol/VIvid-8GB'
 
 # ---- Saves: the title's containers in <data>\<title id>\saves\<provider>\<user>\<name>~<hash>\v<N>\ ----
 # (victory-hle xgamesave.rs). A version holds `manifest` (u32-prefixed strings: name, display name, blob
@@ -1030,7 +1038,7 @@ function Copy-KlbfSave($From, $To, [string]$SavesRoot, [string]$Dir = (Get-KlbfB
 
 # ---- Run logs, report a bug and the bench ----
 
-# (27/11) The game's logs: <home>\logs (Saved Games\KLBF Lab\logs): run-<date>.log for each start (the last
+# (27/11) The game's logs: <home>\logs (Saved Games\VIvid\logs): run-<date>.log for each start (the last
 # 10 kept) and the title's crashes.log (KLBF_LOG_DIR). Started from the desktop shortcut nothing shows the
 # console, so everything the game says goes there.
 function Get-KlbfLogDir { Join-Path (Get-KlbfHome) 'logs' }
@@ -1054,7 +1062,7 @@ function Invoke-KlbfLogged([string]$Exe, [string[]]$ArgList, [string]$Dir, [scri
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     $overlayProcess = $null
     try {
-        $w.WriteLine("KLBF Lab run, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'): $(Split-Path -Leaf $Exe) $($ArgList[0])")
+        $w.WriteLine("VIvid run, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'): $(Split-Path -Leaf $Exe) $($ArgList[0])")
         if ($StartOverlay) {
             try { $overlayProcess = & $StartOverlay $log } catch { Write-Warning "Stats overlay could not start: $_" }
         }
@@ -1102,8 +1110,8 @@ function Get-KlbfBugReport($Choice, $Hw, [string]$Victory, [string]$Log, [string
     if (Test-Path -LiteralPath $git) { try { $build += ', commit ' + (git -C $PSScriptRoot rev-parse --short HEAD 2>$null) } catch {} }
     $up = if ($Choice.profile -eq 'S') { "the title's FSR (Profile S)" } elseif ($Choice.upscaler -eq 'fsr') { (Get-KlbfUpscalerName $Hw) + ' ' + $script:KlbfPresets[$Choice.preset] } else { "the title's own" }
     @(
-        '### System (KLBF Lab Settings)'
-        "- KLBF Lab: $build"
+        '### System (VIvid Settings)'
+        "- VIvid: $build"
         "- Profile: $($Choice.profile)"
         "- Upscaler: $up"
         "- Output: $(if ($Choice.profile -eq 'S') { "the title's" } else { $Choice.output })"
@@ -1131,7 +1139,7 @@ function Hide-KlbfPaths([Parameter(ValueFromPipeline)][string]$Text, [string]$Ga
 # player makes his own, at the point below.
 function Get-KlbfBenchGuide {
     @(
-        'KLBF Lab Bench BM-v1: 5 minutes wherever you like, measured by the build itself.'
+        'VIvid Bench BM-v1: 5 minutes wherever you like, measured by the build itself.'
         ''
         'Once, before the first bench:'
         '1. Play about 10 minutes with this build, so its shaders and effects are prepared (the bench does not start before).'
@@ -1152,7 +1160,9 @@ function Get-KlbfBenchGuide {
 function Get-KlbfLastBench([string]$Victory) {
     if (-not $Victory) { return $null }
     $dir = Join-Path (Split-Path -Parent $Victory) 'bench-results'
-    $png = Get-ChildItem -LiteralPath $dir -Filter 'KLBF-Bench-*.png' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $png = Get-ChildItem -LiteralPath $dir -Filter '*.png' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'VIvid-Bench-*.png' -or $_.Name -like 'KLBF-Bench-*.png' } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $png) { return $null }
     $json = [IO.Path]::ChangeExtension($png.FullName, '.json')
     @{ png = $png.FullName; json = $(if (Test-Path -LiteralPath $json) { $json } else { '' }) }
@@ -1180,10 +1190,10 @@ function Get-KlbfBenchShareText($Result) {
     $k = Get-KlbfGpuKind ([string]$Result.gpu)
     $card = if ($k.gen) { $k.gen } else { 'GPU' }
     @(
-        "KLBF Lab Bench BM-v1$(if ($Result.where) { " ($($Result.where))" }): $head, 1% low $([string]::Format($en, '{0:0.0}', $Result.fps.low_1pct))"
+        "VIvid Bench BM-v1$(if ($Result.where) { " ($($Result.where))" }): $head, 1% low $([string]::Format($en, '{0:0.0}', $Result.fps.low_1pct))"
         (@("Profile $($set.profile)", $up, $res, "frame generation $(if ($fg) { 'on' } else { 'off' })") | Where-Object { $_ }) -join ' - '
         "$card, $([math]::Round([double]$Result.gpu_vram_gb)) GB VRAM, $([math]::Round([double]$Result.ram_gb)) GB RAM"
-        "$($Result.stamp) - KLBF Lab $($Result.sha)"
+        "$($Result.stamp) - VIvid $($Result.sha)"
         $script:KlbfRepo
     ) -join "`r`n"
 }
@@ -1237,7 +1247,7 @@ function Get-KlbfSaveName($Save, [bool]$Show = $false) {
 function Show-KlbfBenchGuide($Saves) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $f = New-Object System.Windows.Forms.Form
-    $f.Text = 'KLBF Lab Bench'; Set-KlbfTheme $f; $f.FormBorderStyle = 'FixedDialog'
+    $f.Text = 'VIvid Bench'; Set-KlbfTheme $f; $f.FormBorderStyle = 'FixedDialog'
     $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.StartPosition = 'CenterParent'
     $f.ClientSize = New-Object System.Drawing.Size(520, 492)
     $t = New-Object System.Windows.Forms.Label; $t.Text = Get-KlbfBenchGuide; $t.SetBounds(16, 12, 488, 300)
@@ -1267,7 +1277,7 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     [System.Windows.Forms.Application]::EnableVisualStyles()
     $f = New-Object System.Windows.Forms.Form
-    $f.Text = 'KLBF Lab Settings'
+    $f.Text = 'VIvid Settings'
     if ((Get-KlbfVersion) -match '-lowend-beta') { $f.Text += " $([char]0x2014) $(Get-KlbfVersionText (Get-KlbfVersion))" }
     Set-KlbfTheme $f
     $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
@@ -1299,12 +1309,12 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
         [void](& $add $f $logo 16 12 48 48)
     }
     $c.version = Get-KlbfVersion
-    $title = & $label $f 'KLBF Lab' 74 10 200 30
+    $title = & $label $f 'VIvid' 74 10 200 30
     $title.Font = New-KlbfFont 16 'Bold'
     $sub = & $label $f 'How do you want to play?' 76 40 220 20
     $sub.ForeColor = $soft
     $c.link = New-Object System.Windows.Forms.LinkLabel
-    $c.link.Text = 'github.com/PastiiJay/klbf-lab'; $c.link.TextAlign = 'MiddleRight'
+    $c.link.Text = $script:KlbfRepo -replace '^https://', ''; $c.link.TextAlign = 'MiddleRight'
     $c.link.LinkColor = $soft; $c.link.ActiveLinkColor = Get-KlbfColor $script:KlbfTheme.text
     [void](& $add $f $c.link 280 40 224 20)
     $rule = New-Object System.Windows.Forms.Panel; $rule.BackColor = Get-KlbfColor $script:KlbfTheme.violet
@@ -1582,7 +1592,7 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
     $c.save.add_Click({
         if (-not $c.saved.SelectedItem) { return }
         $name = $c.saved.SelectedItem -replace ' \*$', ''
-        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'KLBF Lab', 'YesNo', 'Question') -eq 'Yes' } }
+        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'VIvid', 'YesNo', 'Question') -eq 'Yes' } }
         if (-not (& $ask "Replace '$name' with the current settings?")) { return }
         & $fSave (& $fGet $c) (& $fPath $name)
         $c.loaded = $name; $c.loadedKey = & $fKey (& $fGet $c)
@@ -1590,7 +1600,7 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
     }.GetNewClosure())
     $c.saveAs.add_Click({
         Add-Type -AssemblyName Microsoft.VisualBasic
-        $name = [Microsoft.VisualBasic.Interaction]::InputBox('Name of this profile:', 'KLBF Lab', '')
+        $name = [Microsoft.VisualBasic.Interaction]::InputBox('Name of this profile:', 'VIvid', '')
         $path = & $fPath $name
         if (-not $path) { return }
         & $fSave (& $fGet $c) $path
@@ -1634,14 +1644,14 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
     $c.show.add_Click({ $c.showPath = -not $c.showPath; & $fGamePath $c $c.gamePath }.GetNewClosure())
     $c.backup.add_Click({
         $z = & $fBackup $c.savesRoot
-        $c.savesNote.Text = $(if ($z) { 'Backed up (KLBF-Lab save-backups folder).' } else { 'No saves yet.' })
+        $c.savesNote.Text = $(if ($z) { 'Backed up to the save-backups folder.' } else { 'No saves yet.' })
     }.GetNewClosure())
     $c.restore.add_Click({
         $d = New-Object System.Windows.Forms.OpenFileDialog
         $d.InitialDirectory = $backupDir
         $d.Filter = 'Save backups (*.zip)|*.zip'
         if ($d.ShowDialog() -ne 'OK') { return }
-        $ok = [System.Windows.Forms.MessageBox]::Show("Replace all your saves with this backup?`r`nYour current saves are backed up first.", 'KLBF Lab', 'YesNo', 'Question')
+        $ok = [System.Windows.Forms.MessageBox]::Show("Replace all your saves with this backup?`r`nYour current saves are backed up first.", 'VIvid', 'YesNo', 'Question')
         if ($ok -ne 'Yes') { return }
         $z = & $fRestore $d.FileName $c.savesRoot
         & $fSaves $c
@@ -1651,7 +1661,7 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
         $from = if ($c.copyFrom.SelectedIndex -ge 0) { $c.saves[$c.copyFrom.SelectedIndex] }
         $to = if ($c.copyTo.SelectedIndex -ge 0) { $c.saves[$c.copyTo.SelectedIndex] }
         if (-not $from -or -not $to -or $from.dir -eq $to.dir) { $c.savesNote.Text = 'Pick two different saves.'; return }
-        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'KLBF Lab', 'YesNo', 'Warning') -eq 'Yes' } }
+        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'VIvid', 'YesNo', 'Warning') -eq 'Yes' } }
         if (-not (& $ask "Copy $(& $fSaveName $from $c.showNames) over $(& $fSaveName $to $c.showNames)?`r`nAll saves are backed up first.")) { return }
         $z = & $fCopy $from $to $c.savesRoot
         & $fSaves $c
@@ -1674,7 +1684,7 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
     $c.quickSettings.add_Click({ $c.tabs.SelectedIndex = 0 }.GetNewClosure())
     $fShortcut = ${function:Set-KlbfShortcut}; $fSpec = ${function:Get-KlbfShortcutSpec}; $here = $PSScriptRoot
     $c.shortcut.add_Click({
-        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'KLBF Lab', 'YesNo', 'Question') -eq 'Yes' } }
+        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'VIvid', 'YesNo', 'Question') -eq 'Yes' } }
         $spec = & $fSpec $here $c.info.victory
         $done = if ($c.shortcutPath) { & $fShortcut $spec $ask $c.shortcutPath } else { & $fShortcut $spec $ask }
         if ($done) { $c.shotsNote.Text = 'Desktop shortcut made.' }
@@ -1704,12 +1714,12 @@ function New-KlbfMenuForm($Choice, $Hardware, [string]$ShaderStatus = '', $Info 
     $c.tips.SetToolTip($c.prepare, 'About 7.2 GB once done. It grows again only after a change of ray tracing or probe rays; none of the choices here change the shaders.')
     $c.prepare.add_Click({
         $sp = & $fPrepSpace $c.info.cache $c.freeGB
-        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'KLBF Lab', 'YesNo', 'Warning') -eq 'Yes' } }
+        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'VIvid', 'YesNo', 'Warning') -eq 'Yes' } }
         if (-not $sp.ok -and -not (& $ask "Only $($sp.freeGB) GB free on the cache's drive; the shaders need about $($sp.needGB) GB more.`r`nPrepare anyway?")) { return }
         $c.form.Tag = 'prepare'; $c.form.Close()
     }.GetNewClosure())
     $c.clearCache.add_Click({
-        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'KLBF Lab', 'YesNo', 'Warning') -eq 'Yes' } }
+        $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'VIvid', 'YesNo', 'Warning') -eq 'Yes' } }
         if (-not (& $ask "Delete the shader cache ($($c.cacheGB) GB)?`r`nThe shaders are prepared again before the next start (a few minutes).")) { return }
         try { & $fClear $c.info.cache; $c.cacheGB = 0; $c.clearCache.Text = 'Clear shader cache (0 GB)'; $c.clearCache.Enabled = $false; $c.status.Text = 'Shaders: not prepared yet (Play offers it).' }
         catch { $c.status.Text = "$_" }
@@ -1739,7 +1749,7 @@ function Set-KlbfGamePath($c, [string]$Path) {
     $c.show.Text = if ($c.showPath) { 'Hide' } else { 'Show' }
 }
 
-# The screenshot folder kept in $c.shotsDir ('' = Pictures\KLBF Lab); the box shows it only after Show.
+# The screenshot folder kept in $c.shotsDir ('' = Pictures\VIvid); the box shows it only after Show.
 function Set-KlbfShotsPath($c, [string]$Path) {
     $c.shotsDir = $Path
     $c.shots.Text = if ($c.showShots) { Get-KlbfShotsDir @{ shotsDir = $Path } } else { ([string][char]0x2022) * 8 + ' (hidden)' }
@@ -1858,8 +1868,8 @@ function Show-KlbfMenu($Choice, [string]$ShaderStatus = '', [string]$Victory = '
         # The Update link and the Play button turned Update (Set-KlbfUpdateLine) both start it
         $c.startUpdate = {
             $u = $c.updateInfo
-            $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'KLBF Lab', 'YesNo', 'Question') -eq 'Yes' } }
-            if (-not (& $ask "Update KLBF Lab to $($u.tag)?`r`nThe zip is downloaded from GitHub and checked; your saves and settings are not touched. This window then opens again.")) { return }
+            $ask = if ($c.confirm) { $c.confirm } else { { param($t) [System.Windows.Forms.MessageBox]::Show($t, 'VIvid', 'YesNo', 'Question') -eq 'Yes' } }
+            if (-not (& $ask "Update VIvid to $($u.tag)?`r`nThe zip is downloaded from GitHub and checked; your saves and settings are not touched. This window then opens again.")) { return }
             $c.update.Enabled = $false; $c.play.Enabled = $false; $c.updating = $true
             $c.status.Text = "Downloading $($u.tag)$([char]0x2026)"
             $inst = & $run 'Install-KlbfUpdate $a $b' $u $dir
@@ -1904,7 +1914,7 @@ function Show-KlbfMenu($Choice, [string]$ShaderStatus = '', [string]$Victory = '
 function Confirm-KlbfPrepare([string]$Text) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $f = New-Object System.Windows.Forms.Form
-    $f.Text = 'KLBF Lab'; Set-KlbfTheme $f; $f.FormBorderStyle = 'FixedDialog'
+    $f.Text = 'VIvid'; Set-KlbfTheme $f; $f.FormBorderStyle = 'FixedDialog'
     $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.StartPosition = 'CenterScreen'
     $f.ClientSize = New-Object System.Drawing.Size(420, 130)
     $l = New-Object System.Windows.Forms.Label; $l.Text = $Text; $l.SetBounds(16, 14, 388, 56); $f.Controls.Add($l)
@@ -2012,7 +2022,7 @@ function Show-KlbfPrepare([string]$Victory, [string]$Rpf, [string]$Book = '', [s
     $phases = @(Get-KlbfPreparePhases $Rpf $Book -NoTranslate:$NoTranslate)
     if (-not $phases) { return $true }
     $f = New-Object System.Windows.Forms.Form
-    $f.Text = 'KLBF Lab'; Set-KlbfTheme $f; $f.FormBorderStyle = 'FixedDialog'
+    $f.Text = 'VIvid'; Set-KlbfTheme $f; $f.FormBorderStyle = 'FixedDialog'
     $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.StartPosition = 'CenterScreen'
     $f.ClientSize = New-Object System.Drawing.Size(460, 140)
     $head = New-Object System.Windows.Forms.Label; $head.Text = 'Preparing the game (once per build; Play starts when it is done)...'; $head.SetBounds(16, 12, 428, 20)

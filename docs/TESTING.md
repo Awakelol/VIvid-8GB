@@ -1,4 +1,4 @@
-# Testing VIvid-RDNA
+# Testing VIvid-8GB
 
 Use Windows 10 or 11 x64, an AVX2 CPU, 16 GB of RAM or more, and a DirectX 12 GPU with Shader Model 6.6 and mesh shader support. Bring your own legally obtained game files. Keep them outside the runner folder.
 
@@ -58,4 +58,4 @@ Record the release tag or commit, Windows version, driver, CPU, GPU, VRAM, RAM, 
 
 Black faces, glowing eyes with RT off, white floor speckles, an oversized HUD at 1080p output, and temporary untextured characters in quick cuts have been observed. Performance can collapse near the available VRAM budget, especially with RT enabled. [Known faults and workarounds](KNOWN-FAULTS.md)
 
-File an issue with the build, hardware, the exact settings, steps to reproduce, expected behavior, and what happened. `scripts/play.ps1 -Community` writes `run-*.log` to `%LOCALAPPDATA%\victory\community\logs`. The runner writes `crashes.log` there if it records a crash. Attach the newest run log and the relevant crash log after removing personal paths and identifiers. Include only diagnostic text that you can share. [Project issues](https://github.com/Awakelol/VIvid-RDNA/issues)
+File an issue with the build, hardware, the exact settings, steps to reproduce, expected behavior, and what happened. `scripts/play.ps1 -Community` writes `run-*.log` to `%LOCALAPPDATA%\victory\community\logs`. The runner writes `crashes.log` there if it records a crash. Attach the newest run log and the relevant crash log after removing personal paths and identifiers. Include only diagnostic text that you can share. [Project issues](https://github.com/Awakelol/VIvid-8GB/issues)

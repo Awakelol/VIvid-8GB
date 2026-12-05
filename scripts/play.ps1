@@ -45,6 +45,8 @@ if ($Community) {
         VICTORY_GAME_DIR = Split-Path -Parent $Exe
         KLBF_LOG_DIR = $logDir
         KLBF_X_FSR = '0'
+        # The F1 settings menu (and the F3 panel modes), on for players.
+        VICTORY_SETTINGS = '1'
     }
     $settings.VICTORY_OUTPUT = if ($SeriesS) { '1920x1080' } else { '3840x2160' }
     if ($RayTracing) { $settings.VICTORY_BVH_BUILDER = '1' }

@@ -1,12 +1,13 @@
 name: Release
 
-# A v* tag pushed: the players' zip (only our own files, scripts/package-release.ps1) built and published as
-# that tag's release. Run by hand: the same zip, kept as a workflow artifact; it is published only when the
-# run is started on a tag (ref_type tag), never from a branch.
+# Manual runs build the player archives. Dispatch on a version tag with publish enabled to create a release.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a prerelease for the selected vX.Y.Z tag
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -23,6 +24,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
+      - name: Validate the release tag
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Select a vX.Y.Z tag to publish a VIvid release.'
+          }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       # The version and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
@@ -39,18 +47,18 @@ jobs:
           $zip = ./scripts/package-release.ps1 -Tag $env:TAG -Victory target/diag/victory.exe -Out dist
           "zip=$zip" >> $env:GITHUB_OUTPUT
           "sha=$((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower())" >> $env:GITHUB_OUTPUT
-          # KLBF-Lab.zip (files in a "KLBF Lab" folder, for people) beside the flat one (for the updater)
-          "zip2=dist/KLBF-Lab.zip" >> $env:GITHUB_OUTPUT
-          "sha2=$((Get-FileHash -Algorithm SHA256 -LiteralPath dist/KLBF-Lab.zip).Hash.ToLower())" >> $env:GITHUB_OUTPUT
+          # VIvid.zip (files in a "VIvid" folder, for people) beside the flat one (for the updater)
+          "zip2=dist/VIvid.zip" >> $env:GITHUB_OUTPUT
+          "sha2=$((Get-FileHash -Algorithm SHA256 -LiteralPath dist/VIvid.zip).Hash.ToLower())" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: klbf-lab-win64
+          name: VIvid-win64
           path: |
             ${{ steps.pkg.outputs.zip }}
             ${{ steps.pkg.outputs.zip2 }}
           compression-level: 0
       - name: Publish the release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,11 +68,11 @@ jobs:
           # (v26.11.4) The notes from a file: escaped quotes inside --notes split under pwsh (v26.11.3's publish
           # failed). The updater reads the first "SHA-256 of the zip: <hash>": it stays the flat zip's.
           $notes = @(
-            'Download KLBF-Lab.zip, extract it, open the "KLBF Lab" folder, double-click "KLBF Lab.cmd", choose your own game folder. No game files are included.'
-            'KLBF-Lab-win64.zip is the same files, for the automatic update.'
+            'Download VIvid.zip, extract it, open the "VIvid" folder, double-click "VIvid.cmd", choose your own game folder. No game files are included.'
+            'VIvid-win64.zip is the same files, for the automatic update.'
             ''
-            'SHA-256 of the zip: ${{ steps.pkg.outputs.sha }} (KLBF-Lab-win64.zip)'
-            'SHA-256 of KLBF-Lab.zip: ${{ steps.pkg.outputs.sha2 }}'
+            'SHA-256 of the zip: ${{ steps.pkg.outputs.sha }} (VIvid-win64.zip)'
+            'SHA-256 of VIvid.zip: ${{ steps.pkg.outputs.sha2 }}'
           ) -join "`n"
           Set-Content -LiteralPath notes.md -Value $notes -Encoding utf8NoBOM
-          gh release create "${{ github.ref_name }}" "${{ steps.pkg.outputs.zip2 }}" "${{ steps.pkg.outputs.zip }}" --prerelease --latest=false --title "KLBF Lab ${{ github.ref_name }}" --notes-file notes.md
+          gh release create "${{ github.ref_name }}" "${{ steps.pkg.outputs.zip2 }}" "${{ steps.pkg.outputs.zip }}" --prerelease --latest=false --title "VIvid ${{ github.ref_name }}" --notes-file notes.md

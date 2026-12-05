@@ -1,6 +1,6 @@
-# VIvid-RDNA
+# VIvid-8GB
 
-VIvid-RDNA (VIvid-8GB) is a Windows compatibility runner for an Xbox Series title, built to run on graphics cards with 8 GB of VRAM. It is developed and measured on an AMD RDNA 3 card; its newest speed-ups are CPU-side and not specific to AMD.
+VIvid-8GB is a Windows compatibility runner for an Xbox Series title, built to run on graphics cards with 8 GB of VRAM. It is developed and measured on an AMD RDNA 3 card; its newest speed-ups are CPU-side and not specific to AMD.
 
 You bring your own legally obtained copy of the game; nothing from the game is in this repository.
 
@@ -11,7 +11,7 @@ You bring your own legally obtained copy of the game; nothing from the game is i
 - A DirectX 12 graphics card with Shader Model 6.6 and mesh shaders, and 8 GB of video memory or more
 - Your own copy of the game, kept outside the VIvid folder
 
-**NVIDIA and Intel cards:** VIvid has so far been tested only on an AMD Radeon RX 7600. Other DirectX 12 cards that meet the requirements should work, and AMD FSR runs on them too, but nothing is guaranteed yet. Testers are very welcome: if you try another card, please [open an issue](https://github.com/Awakelol/VIvid-RDNA/issues) with your PC, the version (shown on the F3 panel), the profile, your frame rate and what you saw. Every report helps.
+**NVIDIA and Intel cards:** VIvid has so far been tested only on an AMD Radeon RX 7600. Other DirectX 12 cards that meet the requirements should work, and AMD FSR runs on them too, but nothing is guaranteed yet. Testers are very welcome: if you try another card, please [open an issue](https://github.com/Awakelol/VIvid-8GB/issues) with your PC, the version, the build code (shown on the F3 panel), the profile, your frame rate and what you saw. Every report helps.
 
 ## Quick start
 
@@ -33,7 +33,11 @@ Community launchers work too: add this repository as a custom runner and pick Se
 | **Series S** | put performance first, with as much quality as that allows | 1080p output, AMD FSR on Quality |
 | **Series X** | fit the full picture into low-VRAM cards without giving up quality | 4K output, rendered at 1080p |
 
-Every default can be changed in the **F1** menu, which has presets from Ultra Performance to Ultra. Changes that only apply after a restart are shown in orange italics.
+Every default can be changed in the **F1** menu, which has presets from Ultra Performance to Ultra. Settings marked LIVE change at once; the others apply when the game next starts.
+
+## Stats panel
+
+**F3** cycles the stats panel through Off, Mini, Standard and Expanded; the **Stats panel** page of the F1 menu picks the one shown at start. Mini is one line with FPS, 1% low, frame time and whether the GPU or the CPU is holding the frame rate back. Standard adds the frame-time graph, stutters, GPU, CPU, VRAM and RAM load and the active picture settings. Expanded adds where each frame's time goes, memory details, your PC's parts and two minutes of history. The panel sits at the top-left corner and scales with the window height.
 
 ## Performance
 
@@ -52,9 +56,10 @@ AMD FSR frame generation is available in the F1 menu. It roughly doubles the fra
 - Short hitches, most of all while driving through new areas.
 - Textures can arrive late at high speed (objects briefly pink, green or missing).
 - An occasional crash in the boat scene on the Series S profile.
+- Long free-roam sessions on an 8 GB card can crash after 10 to 15 minutes, when video memory runs close to its limit.
 - Interiors look flatter than on the console, because ray tracing is off by default.
 
-More details and workarounds are in the [known faults](docs/KNOWN-FAULTS.md). To report a problem, open an issue with your PC specs, the version (shown on the F3 panel), the profile, and the newest `run-*.log` (plus `crashes.log`, if present) from `%LOCALAPPDATA%\victory\community\logs`.
+More details and workarounds are in the [known faults](docs/KNOWN-FAULTS.md). To report a problem, open an issue with your PC specs, the version and the build code (shown on the F3 panel), the profile, and the newest `run-*.log` (plus `crashes.log`, if present) from `%LOCALAPPDATA%\victory\community\logs`.
 
 ## Build from source
 
@@ -68,8 +73,8 @@ This produces `target\release\victory.exe`. The [build guide](docs/BUILD.md) cov
 
 ## Versions
 
-Current version: **0.2.3**. The [changelog](CHANGELOG.md) lists what changed in each release.
+Current version: **0.3.0**. The [changelog](CHANGELOG.md) lists what changed in each release.
 
 ## Credits and license
 
-VIvid is free software under the GNU GPL version 3 or later and builds on the VIctory project and its community forks; see the [credits](CREDITS.txt) and the [license](LICENSE). Third-party notices (AMD and Valve MIT code, the VT323 font under the SIL Open Font License) are in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.txt).
+VIvid is free software under the GNU GPL version 3 or later and builds on the VIctory project and its community forks; see the [credits](CREDITS.txt) and the [license](LICENSE). Third-party notices (AMD and Valve MIT code; the Inter, JetBrains Mono and VT323 fonts under the SIL Open Font License) are in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.txt).

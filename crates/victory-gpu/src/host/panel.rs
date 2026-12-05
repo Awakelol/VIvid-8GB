@@ -3,8 +3,9 @@
 
 use std::collections::VecDeque;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+use victory_core::settings::PanelMode;
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
@@ -18,12 +19,16 @@ use crate::klbf_bench;
 use crate::settings_menu;
 
 mod font;
+mod modes;
+mod paint;
+pub(super) mod r3;
+mod spec;
 
 const EVERY: Duration = Duration::from_millis(500);
-// The GPU buffer has a fixed row stride. The viewport follows the longest
-// line so changing digit counts never requires a new GPU resource.
+// The legacy GPU buffer uses a fixed stride and fits its viewport to the text.
 const CELL: u32 = 7;
 const WIDTH: u32 = 64 * CELL;
+const PANEL_WIDTH: u32 = 35 * CELL;
 const PAD: u32 = CELL;
 const ROW: u32 = 12;
 const MENU_ROW: u32 = 18;
@@ -38,6 +43,8 @@ const BAR_WIDTH: u32 = 8 * CELL;
 const BAR_TOP: u32 = MEMORY_TOP;
 const BAR_HEIGHT: u32 = ROW - 1;
 const GIB: u64 = 1 << 30;
+/// Gap between the designed panel or menu and the window's top-left corner, at 1x.
+const R3_INSET: u32 = 12;
 
 const FPS_NORMAL: f64 = 15.0;
 const FPS_WARNING: f64 = 10.0;
@@ -65,11 +72,20 @@ const TRACK: u32 = 0x70_447480;
 const SPARK_SAMPLES: usize = 60;
 const SPARK_TOP: u32 = PERF_TOP + PERF_HEIGHT;
 const SPARK_HEIGHT: u32 = 2 * ROW;
+const SPARK_MAX_MS: f64 = 200.0;
 const GRAPH_GAP: u32 = 4;
 const STUTTER_LIMIT: Duration = Duration::from_millis(200);
 const STUTTER_WINDOW: Duration = Duration::from_secs(60);
 // The bench and world capture recognise the first world frame by this draw count.
 const WORLD_DRAWS: u64 = 500;
+
+static SKIPPED_DRAWS: AtomicU64 = AtomicU64::new(f64::NAN.to_bits());
+
+pub(super) fn note_skipped_draws(per_frame: f64) {
+    if settings_menu::panel_modes_enabled() {
+        SKIPPED_DRAWS.store(per_frame.to_bits(), Ordering::Relaxed);
+    }
+}
 
 struct Text {
     value: String,
@@ -99,17 +115,31 @@ impl TextSize {
 }
 
 struct Layout {
+    r3: Option<paint::Picture>,
     text: Vec<Text>,
     width: u32,
     bar_left: u32,
+    bar_width: u32,
     vram: Option<(f64, u32)>,
     spark: [Option<f64>; SPARK_SAMPLES],
     height: u32,
     stride: u32,
-    spark_top: u32,
+    spark_top: Option<u32>,
     bar_top: u32,
     menu_rows: Vec<(usize, std::ops::Range<u32>)>,
     rules: Vec<u32>,
+    charts: Vec<modes::Chart>,
+    compact: bool,
+    pixel_sharp: bool,
+}
+
+impl Layout {
+    fn bitmap_size(&self, scale: Scale) -> (u32, u32) {
+        if let Some(picture) = &self.r3 {
+            return picture.size(scale.0 as f32 / SCALE_UNIT as f32);
+        }
+        (scale.pixels(self.stride), scale.pixels(self.height))
+    }
 }
 
 struct History {
@@ -193,7 +223,14 @@ fn ram_colour(free: u64) -> u32 {
 /// Whether the panel or settings menu owns the overlay. The window caption leaves out its
 /// figures while the overlay is in use.
 pub(crate) fn showing() -> bool {
-    settings_menu::open() || settings_menu::panel_shown().load(Ordering::Relaxed)
+    settings_menu::open() || settings_menu::panel_mode() != PanelMode::Off
+}
+
+pub(super) fn client_pixels() -> bool {
+    settings_menu::open()
+        || (r3::enabled() && settings_menu::panel_mode() != PanelMode::Off)
+        || (settings_menu::panel_modes_enabled()
+            && settings_menu::panel_mode() == PanelMode::Expanded)
 }
 
 fn pressed() -> bool {
@@ -234,6 +271,15 @@ impl Scale {
         position * self.0 / SCALE_UNIT
     }
 
+    fn fit_expanded(self, layout: &Layout, (width, height): (u32, u32)) -> Option<Self> {
+        let units = self
+            .0
+            .min(width * SCALE_UNIT / layout.width)
+            .min(height * SCALE_UNIT / layout.height);
+        // At least one pixel per history slot and a legible font.
+        (units >= SCALE_UNIT).then_some(Self(units))
+    }
+
     fn gap(self, gap: u32) -> u32 {
         (gap * self.0).div_ceil(SCALE_UNIT)
     }
@@ -254,26 +300,49 @@ fn spark_bottom(top: u32, scale: Scale) -> u32 {
 
 fn panel_marks(layout: &Layout, scale: Scale, picture: &mut [u32]) {
     let width = scale.pixels(layout.stride) as usize;
+    let accent = if layout.pixel_sharp {
+        modes::neon(TURQUOISE_SEA)
+    } else if layout.compact {
+        modes::bright(TURQUOISE_SEA)
+    } else {
+        TURQUOISE_SEA
+    };
     for row in picture.chunks_exact_mut(width) {
-        row[..scale.pixels(2) as usize].fill(0xff00_0000 | TURQUOISE_SEA);
+        row[..scale.pixels(2) as usize].fill(0xff00_0000 | accent);
     }
     for &top in &layout.rules {
         let y = scale.pixels(top) as usize;
         let start = y * width + scale.pixels(PAD) as usize;
-        let end = (y + 1) * width - scale.pixels(PAD) as usize;
+        let end = y * width + scale.pixels(layout.width - PAD) as usize;
         picture[start..end].fill(TRACK);
     }
+    if let Some(top) = layout.spark_top {
+        if layout.compact {
+            modes::paint_frame_strip(layout, scale, top, picture);
+        } else {
+            legacy_spark(layout, scale, top, picture);
+        }
+    }
+    vram_bar(layout, scale, picture);
+    for chart in &layout.charts {
+        chart.paint(layout, scale, picture);
+    }
+}
+
+fn legacy_spark(layout: &Layout, scale: Scale, top: u32, picture: &mut [u32]) {
+    let width = scale.pixels(layout.stride) as usize;
     let mut previous = None;
-    let bottom = spark_bottom(layout.spark_top, scale);
+    let bottom = spark_bottom(top, scale);
     let graph_y = |y| scale.pixels(y).min(bottom - 1);
     for (i, sample) in layout.spark.iter().copied().enumerate() {
         let Some(ms) = sample else {
             previous = None;
             continue;
         };
-        let y = layout.spark_top + SPARK_HEIGHT
+        let y = top + SPARK_HEIGHT
             - 1
-            - (ms.clamp(0.0, 200.0) / 200.0 * f64::from(SPARK_HEIGHT - 1)).round() as u32;
+            - (ms.clamp(0.0, SPARK_MAX_MS) / SPARK_MAX_MS * f64::from(SPARK_HEIGHT - 1)).round()
+                as u32;
         let pixel = 0xff00_0000 | frame_colour(ms);
         let column = spark_x(layout.width, i);
         let x = scale.pixels(column) as usize;
@@ -289,7 +358,6 @@ fn panel_marks(layout: &Layout, scale: Scale, picture: &mut [u32]) {
         }
         previous = Some((right, y));
     }
-    vram_bar(layout, scale, picture);
 }
 
 fn vram_bar(layout: &Layout, scale: Scale, picture: &mut [u32]) {
@@ -301,9 +369,14 @@ fn vram_bar(layout: &Layout, scale: Scale, picture: &mut [u32]) {
         NEAR_LIMIT => VRAM_YELLOW,
         _ => VRAM_BLUE,
     };
+    let colour = if layout.compact {
+        modes::bright(colour)
+    } else {
+        colour
+    };
     let width = scale.pixels(layout.stride);
     let left = scale.pixels(layout.bar_left);
-    let extent = scale.pixels(layout.bar_left + BAR_WIDTH) - left;
+    let extent = scale.pixels(layout.bar_left + layout.bar_width) - left;
     let filled = (percent.clamp(0.0, 100.0) * f64::from(extent) / 100.0).round() as usize;
     for y in scale.pixels(layout.bar_top)..scale.pixels(layout.bar_top + BAR_HEIGHT) {
         let start = (y * width + left) as usize;
@@ -354,8 +427,13 @@ fn italic_shift(italic: bool, bottom: u32, y: u32) -> u32 {
 }
 
 fn rasterize(layout: &Layout, scale: Scale, font_loaded: bool) -> Option<Vec<u32>> {
-    let (width, height) = (scale.pixels(layout.stride), scale.pixels(layout.height));
+    let (width, height) = layout.bitmap_size(scale);
     let mut picture = pixel_buffer((width * height) as usize)?;
+    if let Some(r3) = &layout.r3 {
+        let pixels = r3.paint(scale.0 as f32 / SCALE_UNIT as f32);
+        picture[..pixels.len()].copy_from_slice(&pixels);
+        return Some(picture);
+    }
     if !font_loaded || !font::gdi(layout, scale, &mut picture) {
         dots(layout, scale, &mut picture);
     }
@@ -512,17 +590,22 @@ fn layout(s: &Stats, commit: &str, spark: [Option<f64>; SPARK_SAMPLES]) -> Layou
         ],
     );
     Layout {
+        r3: None,
         text,
         width,
         bar_left,
+        bar_width: BAR_WIDTH,
         vram,
         spark,
         height: HEIGHT,
         stride: WIDTH,
-        spark_top: SPARK_TOP,
+        spark_top: Some(SPARK_TOP),
         bar_top: BAR_TOP,
         menu_rows: Vec::new(),
         rules: Vec::new(),
+        charts: Vec::new(),
+        compact: false,
+        pixel_sharp: false,
     }
 }
 
@@ -570,14 +653,19 @@ fn panel_groups(mut layout: Layout, [fps, load, memory, profile, graph]: [bool; 
         text.area[3] -= removed;
         true
     });
-    layout.width = layout
-        .text
-        .iter()
-        .map(|text| text.area[2] + PAD)
-        .max()
-        .unwrap_or(2 * PAD);
+    if !layout.compact {
+        layout.width = layout
+            .text
+            .iter()
+            .map(|text| text.area[2] + PAD)
+            .max()
+            .unwrap_or(2 * PAD);
+    }
     layout.height -= removed_before(HEIGHT);
-    layout.spark_top -= removed_before(SPARK_TOP);
+    layout.spark_top = layout
+        .spark_top
+        .filter(|_| graph)
+        .map(|top| top - removed_before(top));
     layout.bar_top -= removed_before(BAR_TOP);
     if !memory {
         layout.vram = None;
@@ -610,7 +698,35 @@ fn menu_width(panel_width: u32) -> u32 {
     (panel_width * 8 / (5 * CELL) * CELL).min(WIDTH * 8 / 5)
 }
 
-fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, available: u32) -> Layout {
+/// Scale units for the designed panel and menu: two thirds of the panel size setting (Auto: 1x at
+/// 1080p output), shrunk so `size` plus the corner gap fits the output.
+fn r3_units(scale: Scale, (width, height): (u32, u32), size: (u32, u32)) -> u32 {
+    (scale.0 * 2 / 3)
+        .min(width * SCALE_UNIT / (size.0 + 2 * R3_INSET))
+        .min(height * SCALE_UNIT / (size.1 + 2 * R3_INSET))
+}
+
+fn menu_dimensions(scale: Scale, (width, height): (u32, u32)) -> (Scale, (u32, u32)) {
+    let preferred_width = menu_width(PANEL_WIDTH);
+    let scale = Scale(
+        scale
+            .0
+            .min(width * SCALE_UNIT / preferred_width)
+            .max(SCALE_UNIT),
+    );
+    let width = preferred_width.min(width * SCALE_UNIT / scale.0);
+    (scale, (width, height * SCALE_UNIT / scale.0))
+}
+
+fn menu_layout(
+    menu: &mut settings_menu::Menu,
+    limit: &str,
+    width: u32,
+    available: u32,
+) -> Option<Layout> {
+    if width < PANEL_WIDTH {
+        return None;
+    }
     let mut text = Vec::new();
     let mut rules = Vec::new();
     let mut menu_rows = Vec::new();
@@ -624,13 +740,14 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
                     value,
                     area: [left, top, right, top + height],
                     size,
-                    colour,
+                    colour: modes::neon(colour),
                     italic,
                 });
             }
         };
 
-    let mut top = 1;
+    let header_top = MENU_ROW + 1;
+    let mut top = header_top;
     line(
         PAD,
         top,
@@ -653,27 +770,52 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
         );
         top += MENU_ROW;
     }
-    line(
-        PAD,
-        top,
-        MENU_ROW,
-        columns,
-        "ARROWS / WHEEL   ENTER / CLICK   ESC",
-        DIM,
-        (TextSize::Normal, false),
-    );
-    top += MENU_ROW + MENU_GAP;
+    for hint in wrap_menu_text("ARROWS / WHEEL   ENTER / CLICK   ESC", columns) {
+        line(
+            PAD,
+            top,
+            MENU_ROW,
+            columns,
+            hint,
+            DIM,
+            (TextSize::Normal, false),
+        );
+        top += MENU_ROW;
+    }
+    top += MENU_GAP;
     rules.push(top - 3);
 
     let selected = menu.selected();
     let help = wrap_menu_text(selected.help(menu), columns);
     let status_text = menu.status.clone();
     let status = wrap_menu_text(&status_text, columns);
-    let footer_rows = help.len() + status.len().min(8) + 1;
-    let capacity = available
-        .saturating_sub(top + MENU_ROW * (footer_rows as u32 + 1) + MENU_GAP * 7 + 2)
-        / MENU_ROW;
-    let visible = menu.visible_rows(capacity as usize);
+    let legend = wrap_menu_text(
+        "Orange italic = changed, applies at the next start",
+        columns,
+    );
+    let fixed = top + MENU_ROW + 2 * MENU_GAP + 1; // page, footer separator, bottom edge
+    let footer_limit = available.checked_sub(fixed + MENU_ROW + MENU_GAP)? / MENU_ROW;
+    let footer: Vec<_> = help
+        .into_iter()
+        .map(|line| (line, TURQUOISE_SEA))
+        .chain(status.into_iter().take(8).map(|line| (line, NORMAL)))
+        .chain(legend.into_iter().map(|line| (line, WORDMARK_ORANGE)))
+        .take(footer_limit as usize)
+        .collect();
+    let row_space = available - fixed - footer.len() as u32 * MENU_ROW;
+    let mut capacity = row_space / MENU_ROW;
+    let visible = loop {
+        let visible = menu.visible_rows(capacity as usize);
+        let rows = menu.rows();
+        let required = visible
+            .clone()
+            .map(|index| MENU_ROW + menu_group_gap(&rows, index))
+            .sum::<u32>();
+        if required <= row_space {
+            break visible;
+        }
+        capacity = visible.len() as u32 - 1;
+    };
     let rows = menu.rows();
     let value_col = (columns * 11 / 20).max(1);
     let timing_col = columns.saturating_sub(5).max(value_col);
@@ -684,7 +826,7 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
             .max(PAD);
         line(
             x,
-            1,
+            header_top,
             MENU_ROW,
             range.len(),
             &range,
@@ -694,11 +836,7 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
     }
     for index in std::iter::once(0).chain(visible) {
         let row = rows[index];
-        if index != 0
-            && (index == 1 || row.starts_group() || row.action() && !rows[index - 1].action())
-        {
-            top += MENU_GAP;
-        }
+        top += menu_group_gap(&rows, index);
         let selected = row == selected;
         let italic = menu.pending(row);
         let colour = if italic {
@@ -730,13 +868,23 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
         );
         let live = row.timing() == "LIVE";
         let value_end = if live { timing_col } else { columns };
+        let value = menu.value(row);
+        let value_colour = if colour == NORMAL {
+            match value {
+                "ON" | "RUNNING" => STATUS_ON,
+                "OFF" | "PAUSED" => STATUS_OFF,
+                _ => TURQUOISE_SEA,
+            }
+        } else {
+            colour
+        };
         line(
             PAD + value_col as u32 * CELL,
             top,
             MENU_ROW,
             value_end.saturating_sub(value_col + usize::from(italic)),
-            menu.value(row),
-            colour,
+            value,
+            value_colour,
             (TextSize::Normal, italic),
         );
         if live {
@@ -746,7 +894,7 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
                 MENU_ROW,
                 4,
                 "LIVE",
-                DIM,
+                VRAM_BLUE,
                 (TextSize::Normal, false),
             );
         }
@@ -756,11 +904,7 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
     top += MENU_GAP;
     rules.push(top);
     top += MENU_GAP;
-    for (value, colour) in help
-        .into_iter()
-        .map(|line| (line, TURQUOISE_SEA))
-        .chain(status.into_iter().take(8).map(|line| (line, NORMAL)))
-    {
+    for (value, colour) in footer {
         line(
             PAD,
             top,
@@ -773,35 +917,44 @@ fn menu_layout(menu: &mut settings_menu::Menu, limit: &str, width: u32, availabl
         top += MENU_ROW;
     }
 
-    line(
-        PAD,
-        top,
-        MENU_ROW,
-        columns,
-        "Orange italic = changed, applies at the next start",
-        DIM,
-        (TextSize::Normal, false),
-    );
-    top += MENU_ROW;
-
-    Layout {
+    let layout = Layout {
+        r3: None,
         text,
         width,
         stride: width,
         height: top + 1,
         bar_left: 0,
+        bar_width: 0,
         vram: None,
-        spark_top: 0,
+        spark_top: None,
         bar_top: 0,
         spark: [None; SPARK_SAMPLES],
         menu_rows,
         rules,
+        charts: Vec::new(),
+        compact: false,
+        pixel_sharp: true,
+    };
+    Some(layout)
+}
+
+fn menu_group_gap(rows: &[settings_menu::Row], index: usize) -> u32 {
+    let row = rows[index];
+    if index != 0 && (index == 1 || row.starts_group() || row.action() && !rows[index - 1].action())
+    {
+        MENU_GAP
+    } else {
+        0
     }
 }
 
 fn pipe_totals() -> [u64; 2] {
     use crate::framelog::{T, total};
     [total(T::PrepareUs), total(T::CardIdleBehindUs)]
+}
+
+fn card_wait() -> u64 {
+    crate::framelog::total(crate::framelog::T::CardWaitUs)
 }
 
 fn cpu_time() -> u64 {
@@ -826,6 +979,7 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 }
 [RootSignature(RS)]
 float4 ps(float4 pos : SV_Position) : SV_Target {
+    // The viewport origin is in whole pixels. Load the matching bitmap pixel directly.
     uint2 xy = uint2(pos.xy) - uint2(originX, originY);
     uint pixel = pixels.Load(4 * (xy.y * width + xy.x));
     float text = (pixel >> 24) / 255.0;
@@ -836,6 +990,35 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     return float4((colour * text + background * base) / max(alpha, 0.0001), alpha);
 }
 "#;
+
+struct Blit {
+    viewport: D3D12_VIEWPORT,
+    scissor: RECT,
+}
+
+impl Blit {
+    fn new((w, h): (u32, u32), (width, height): (u32, u32), corner: u32) -> Self {
+        let (w, h) = (w.min(width), h.min(height));
+        let x = if corner & 1 != 0 { width - w } else { 0 };
+        let y = if corner & 2 != 0 { height - h } else { 0 };
+        Self {
+            viewport: D3D12_VIEWPORT {
+                TopLeftX: x as f32,
+                TopLeftY: y as f32,
+                Width: w as f32,
+                Height: h as f32,
+                MaxDepth: 1.0,
+                ..Default::default()
+            },
+            scissor: RECT {
+                left: x as i32,
+                top: y as i32,
+                right: (x + w) as i32,
+                bottom: (y + h) as i32,
+            },
+        }
+    }
+}
 
 struct Bitmap {
     format: DXGI_FORMAT,
@@ -908,17 +1091,25 @@ pub(super) struct Panel {
     last: Instant,
     frame_ms: Vec<f64>,
     history: History,
+    recent: r3::Frames,
     pipe: [u64; 2],
     cpu: u64,
     gpu: [u64; 2],
     gpu_pct: Option<f64>,
+    mode: PanelMode,
+    details: modes::Details,
+    trends: modes::Trends,
+    specs: Option<modes::Specs>,
+    drawn: u64,
+    card_wait: u64,
+    system_cpu: Option<[u64; 2]>,
     layout: Option<Layout>,
     stats: Option<Stats>,
     groups: [bool; 5],
     menu_layout: Option<Layout>,
     menu_revision: u64,
     menu_size: (u32, u32),
-    panel_width: u32,
+    menu_areas: Vec<(usize, [f32; 4], isize)>,
     limit: String,
     drawing_menu: bool,
     changed: bool,
@@ -932,17 +1123,25 @@ impl Panel {
             last: Instant::now(),
             frame_ms: Vec::new(),
             history: History::new(0),
+            recent: r3::Frames::default(),
             pipe: [0; 2],
             cpu: 0,
             gpu: [0; 2],
             gpu_pct: None,
+            mode: PanelMode::Off,
+            details: modes::Details::default(),
+            trends: modes::Trends::default(),
+            specs: None,
+            drawn: 0,
+            card_wait: 0,
+            system_cpu: None,
             layout: None,
             stats: None,
             groups: [true; 5],
             menu_layout: None,
             menu_revision: 0,
             menu_size: (0, 0),
-            panel_width: 0,
+            menu_areas: Vec::new(),
             limit: limit_line(0.0, 0.0, None),
             drawing_menu: false,
             changed: false,
@@ -952,17 +1151,24 @@ impl Panel {
 
     pub(super) fn frame(&mut self, host: &Host, framegen: bool) {
         if pressed() && !settings_menu::captures_key(usize::from(VK_F3)) {
-            settings_menu::panel_shown().fetch_xor(true, Ordering::Relaxed);
+            settings_menu::cycle_panel_mode();
+        }
+        let now = Instant::now();
+        let redesigned = r3::enabled();
+        if redesigned {
+            self.recent.frame(now);
         }
         let menu_open = settings_menu::open();
-        if !showing() && !menu_open {
+        let mode = settings_menu::panel_mode();
+        if mode == PanelMode::Off && !menu_open {
             self.since = None;
             self.frame_ms.clear();
             self.layout = None;
             self.stats = None;
             return;
         }
-        let now = Instant::now();
+        let modes = settings_menu::panel_modes_enabled();
+        let expanded = mode == PanelMode::Expanded;
         let drawn = crate::draw::drawn();
         let gpu = || {
             super::CARD_BUSY_US
@@ -977,6 +1183,11 @@ impl Panel {
             self.cpu = cpu_time();
             self.gpu = gpu();
             self.gpu_pct = None;
+            if modes {
+                self.drawn = drawn;
+                self.card_wait = card_wait();
+                self.system_cpu = klbf_bench::system_cpu_times();
+            }
             return;
         };
         let frame = now - self.last;
@@ -991,6 +1202,7 @@ impl Panel {
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         self.frame_ms.sort_unstable_by(f64::total_cmp);
         let low = klbf_bench::low_pct_fps(&self.frame_ms, 0.01);
+        let longest = self.frame_ms.last().copied().unwrap_or_default();
         self.frame_ms.clear();
         self.since = Some(now);
 
@@ -1008,17 +1220,22 @@ impl Panel {
             self.gpu = gpu_now;
         }
 
-        let [budget, vram, ..] = host.video_memory().unwrap_or_default();
-        let (profile, output, internal, _) = klbf_bench::panel_output();
+        let memory = host.video_memory();
+        let [budget, vram, _, shared] = memory.unwrap_or_default();
+        let (profile, output, internal, upscaler) =
+            klbf_bench::panel_output(expanded || redesigned);
         let pipe = pipe_totals();
         let pipe_ms =
             std::array::from_fn(|i| pipe[i].saturating_sub(self.pipe[i]) as f64 / 1000.0 / frames);
         self.pipe = pipe;
         if menu_open {
             self.limit = limit_line(ms, pipe_ms[1], self.gpu_pct);
-            self.menu_layout = None;
+            // The designed menu shows no limit line, so it keeps its layout between refreshes.
+            if !r3::enabled() {
+                self.menu_layout = None;
+            }
         }
-        self.stats = Some(Stats {
+        let stats = Stats {
             ms,
             low,
             shown_fps: crate::framegen::shown_fps(),
@@ -1035,16 +1252,104 @@ impl Panel {
             fg: framegen && !crate::framegen::paused(),
             pipe_ms,
             stutters: self.history.stutters.len(),
-        });
-        self.update_stats_layout(settings_menu::visuals().groups());
+        };
+        if modes {
+            let wait = card_wait();
+            let system_cpu = klbf_bench::system_cpu_times();
+            let pc_cpu = self
+                .system_cpu
+                .zip(system_cpu)
+                .and_then(|(before, after)| utilisation(before, after))
+                .map(|idle| 100.0 - idle);
+            let skipped = f64::from_bits(SKIPPED_DRAWS.load(Ordering::Relaxed));
+            self.details = modes::Details {
+                longest,
+                upscaler,
+                gpu_wait: wait
+                    .checked_sub(self.card_wait)
+                    .map(|us| us as f64 / 1000.0 / frames),
+                draws: drawn.saturating_sub(self.drawn) as f64 / frames,
+                skipped: skipped.is_finite().then_some(skipped),
+                shared: memory.map(|_| shared),
+                pc_cpu,
+                commit: expanded.then(crate::residency::commit_left).flatten(),
+                shaders: if redesigned {
+                    crate::pipeline::compiling()
+                } else {
+                    crate::pipeline::making()
+                },
+                thin: crate::list::thin::on(),
+            };
+            (self.drawn, self.card_wait, self.system_cpu) = (drawn, wait, system_cpu);
+            self.trends.record(now, &stats, memory.is_some());
+            if (expanded || redesigned) && self.specs.is_none() {
+                let specs = klbf_bench::read_sys(host.adapter.as_ref());
+                self.specs = Some(modes::Specs {
+                    cpu: if specs.cpu == "CPU" {
+                        String::new()
+                    } else {
+                        crate::pixels::short_cpu(&specs.cpu)
+                    },
+                    threads: cpus,
+                    ram: specs.ram_gb,
+                    gpu: if specs.gpu == "GPU" {
+                        String::new()
+                    } else {
+                        crate::pixels::short_gpu(&specs.gpu)
+                    },
+                    vram: specs.vram_gb,
+                });
+            }
+        }
+        self.stats = Some(stats);
+        self.update_stats_layout(mode, settings_menu::visuals().groups());
     }
 
-    fn update_stats_layout(&mut self, groups: [bool; 5]) {
+    fn update_stats_layout(&mut self, mode: PanelMode, groups: [bool; 5]) {
+        self.mode = mode;
         self.groups = groups;
         if let Some(stats) = &self.stats {
-            let full = layout(stats, env!("KLBF_SHA"), self.history.spark);
-            self.panel_width = full.width;
-            self.layout = Some(panel_groups(full, groups));
+            let commit = env!("KLBF_SHA");
+            self.layout = if r3::enabled() {
+                let timing = r3::gpu_timing();
+                let now = Instant::now();
+                match mode {
+                    PanelMode::Off => None,
+                    PanelMode::Mini => Some(r3::mini(stats, &self.recent, now, timing)),
+                    PanelMode::Standard | PanelMode::Expanded => Some(r3::full(
+                        stats,
+                        &self.details,
+                        self.specs.as_ref(),
+                        &self.trends,
+                        &self.recent,
+                        now,
+                        commit,
+                        timing,
+                        mode == PanelMode::Expanded,
+                    )),
+                }
+            } else {
+                match mode {
+                    PanelMode::Off => None,
+                    PanelMode::Mini => Some(modes::mini(stats)),
+                    PanelMode::Standard if settings_menu::panel_modes_enabled() => {
+                        Some(modes::standard(stats, commit, self.history.spark, groups))
+                    }
+                    PanelMode::Standard => {
+                        let full = layout(stats, commit, self.history.spark);
+                        Some(panel_groups(full, groups))
+                    }
+                    PanelMode::Expanded => Some(modes::expanded(
+                        stats,
+                        &self.details,
+                        self.specs.as_ref(),
+                        &self.trends,
+                        Instant::now(),
+                        commit,
+                        groups,
+                    )),
+                }
+            };
             self.changed = true;
         }
     }
@@ -1057,29 +1362,59 @@ impl Panel {
         back: &ID3D12Resource,
         (width, height): (u32, u32),
         format: DXGI_FORMAT,
+        client_sized: bool,
     ) {
         let visuals = settings_menu::visuals();
         let scale = Scale::for_output(height, settings_menu::proportional());
-        let menu_open = settings_menu::with_open_menu(|menu| {
-            static NOMINAL_WIDTH: OnceLock<u32> = OnceLock::new();
-            let nominal = *NOMINAL_WIDTH.get_or_init(|| {
-                layout(&Stats::default(), env!("KLBF_SHA"), [None; SPARK_SAMPLES]).width
-            });
-            let widened = menu_width(self.panel_width.max(nominal));
-            let size = (widened, height.saturating_mul(SCALE_UNIT) / scale.0);
-            if self.menu_layout.is_none()
+        let menu_scale = settings_menu::with_open_menu(|menu| {
+            if r3::enabled() {
+                // The designed menu: 520 x 696 at (12, 12), at the panel's size setting.
+                let units = r3_units(scale, (width, height), (520, 696));
+                let menu_scale = Scale(units);
+                if !self.drawing_menu
+                    || self.menu_revision != menu.revision
+                    || self.menu_layout.is_none()
+                {
+                    let (layout, areas) = r3::menu(menu);
+                    self.menu_layout = Some(layout);
+                    self.menu_areas = areas;
+                    self.menu_revision = menu.revision;
+                    self.changed = true;
+                }
+                let f = units as f32 / SCALE_UNIT as f32;
+                let inset = menu_scale.pixels(R3_INSET) as f32;
+                let span = |a: f32, b: f32| (inset + a * f) as u32..(inset + b * f) as u32;
+                // Clicks map from the window to the picture, so they work in any window size.
+                let areas: Vec<_> = if units > 0 {
+                    self.menu_areas
+                        .iter()
+                        .map(|&(i, r, step)| (i, span(r[0], r[2]), span(r[1], r[3]), step))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                settings_menu::PointerRows::publish_areas(menu, (width, height), areas.into_iter());
+                return menu_scale;
+            }
+            let (menu_scale, menu_size) = menu_dimensions(scale, (width, height));
+            if !self.drawing_menu
                 || self.menu_revision != menu.revision
-                || self.menu_size != size
+                || self.menu_size != menu_size
             {
-                self.menu_layout = Some(menu_layout(menu, &self.limit, size.0, size.1));
+                self.menu_layout = menu_layout(menu, &self.limit, menu_size.0, menu_size.1);
                 self.menu_revision = menu.revision;
-                self.menu_size = size;
+                self.menu_size = menu_size;
                 self.changed = true;
             }
-        })
-        .is_some();
-        if !menu_open && self.groups != visuals.groups() {
-            self.update_stats_layout(visuals.groups());
+            if self.menu_layout.is_none() || !client_sized {
+                settings_menu::PointerRows::publish(menu, (width, height), 0, std::iter::empty());
+            }
+            menu_scale
+        });
+        let menu_open = menu_scale.is_some();
+        let mode = settings_menu::panel_mode();
+        if !menu_open && (self.mode != mode || self.groups != visuals.groups()) {
+            self.update_stats_layout(mode, visuals.groups());
         }
         if self.drawing_menu != menu_open {
             self.drawing_menu = menu_open;
@@ -1095,15 +1430,43 @@ impl Panel {
             self.layout.as_ref().filter(|_| showing())
         };
         let Some(layout) = layout else { return };
+        let (scale, inset) = if layout.r3.is_some() {
+            // Placed at (12, 12), at the panel's size setting, shrunk only if it would not fit.
+            let fitted = menu_scale.unwrap_or_else(|| {
+                Scale(r3_units(
+                    scale,
+                    (width, height),
+                    (layout.width, layout.height),
+                ))
+            });
+            if fitted.0 == 0 {
+                return;
+            }
+            (fitted, fitted.pixels(R3_INSET))
+        } else if layout.pixel_sharp {
+            if !client_sized {
+                return;
+            }
+            if let Some(menu_scale) = menu_scale {
+                (menu_scale, 0)
+            } else {
+                let Some(scale) = scale.fit_expanded(layout, (width, height)) else {
+                    return;
+                };
+                (scale, 0)
+            }
+        } else {
+            (scale, 0)
+        };
         #[cfg(feature = "diagnostics")]
         let _ours = crate::replay::record::unrecorded();
-        let (w, h) = (scale.pixels(layout.stride), scale.pixels(layout.height));
+        let (w, h) = layout.bitmap_size(scale);
         if self
             .bitmap
             .as_ref()
             .is_none_or(|b| (b.format, b.scale, b.width, b.height) != (format, scale, w, h))
         {
-            if !self.changed {
+            if !self.changed && !layout.pixel_sharp && layout.r3.is_none() {
                 return;
             }
             match Bitmap::new(host, format, scale, (w, h), self.bitmap.as_ref()) {
@@ -1129,7 +1492,8 @@ impl Panel {
             let Some((upload, mapped)) = host.upload_buffer(bytes) else {
                 return;
             };
-            let Some(pixels) = rasterize(layout, scale, font::loaded()) else {
+            let Some(pixels) = rasterize(layout, scale, layout.r3.is_none() && font::loaded())
+            else {
                 return;
             };
             commands.keep(&upload);
@@ -1150,11 +1514,30 @@ impl Panel {
         commands.keep(&bitmap.root);
         commands.keep(&bitmap.pipeline);
         let rtv = host.rtv(Some(back), None);
-        let (w_clip, h_clip) = (scale.pixels(layout.width).min(width), h.min(height));
-        let corner = if menu_open { 0 } else { visuals.corner() };
-        let x = if corner & 1 != 0 { width - w_clip } else { 0 };
-        let y = if corner & 2 != 0 { height - h_clip } else { 0 };
-        let opacity = if menu_open { 94 } else { visuals.alpha() };
+        let corner = if menu_open || layout.r3.is_some() {
+            0
+        } else {
+            visuals.corner()
+        };
+        let shown = if layout.r3.is_some() {
+            w
+        } else {
+            scale.pixels(layout.width)
+        };
+        let mut blit = Blit::new((shown, h), (width, height), corner);
+        blit.viewport.TopLeftX += inset as f32;
+        blit.viewport.TopLeftY += inset as f32;
+        blit.scissor.left += inset as i32;
+        blit.scissor.top += inset as i32;
+        blit.scissor.right += inset as i32;
+        blit.scissor.bottom += inset as i32;
+        let opacity = if layout.r3.is_some() {
+            0
+        } else if menu_open {
+            94
+        } else {
+            visuals.alpha()
+        };
         // SAFETY: an open list and live resources. The scissor stays within
         // both the bitmap and the back buffer, which is restored for the caller.
         unsafe {
@@ -1167,24 +1550,18 @@ impl Panel {
             list.SetGraphicsRootSignature(&bitmap.root);
             list.SetPipelineState(&bitmap.pipeline);
             list.SetGraphicsRootShaderResourceView(0, bitmap.card.GetGPUVirtualAddress());
-            for (index, value) in [w, x, y, opacity].into_iter().enumerate() {
+            let constants = [
+                w,
+                blit.scissor.left as u32,
+                blit.scissor.top as u32,
+                opacity,
+            ];
+            for (index, value) in constants.into_iter().enumerate() {
                 list.SetGraphicsRoot32BitConstant(1, value, index as u32);
             }
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            list.RSSetViewports(&[D3D12_VIEWPORT {
-                TopLeftX: x as f32,
-                TopLeftY: y as f32,
-                Width: w_clip as f32,
-                Height: h_clip as f32,
-                MaxDepth: 1.0,
-                ..Default::default()
-            }]);
-            list.RSSetScissorRects(&[RECT {
-                left: x as i32,
-                top: y as i32,
-                right: (x + w_clip) as i32,
-                bottom: (y + h_clip) as i32,
-            }]);
+            list.RSSetViewports(&[blit.viewport]);
+            list.RSSetScissorRects(&[blit.scissor]);
             list.DrawInstanced(3, 1, 0, 0);
             list.ResourceBarrier(&[transition(
                 back,
@@ -1192,7 +1569,8 @@ impl Panel {
                 D3D12_RESOURCE_STATE_COPY_DEST,
             )]);
         }
-        if menu_open {
+        // The previous menu's rows; the designed menu publishes its own areas above.
+        if menu_open && layout.r3.is_none() {
             settings_menu::with_open_menu(|menu| {
                 if self.menu_revision == menu.revision {
                     let rows = layout.menu_rows.iter().map(|(index, row)| {
@@ -1201,7 +1579,12 @@ impl Panel {
                             scale.pixels(row.start)..scale.pixels(row.end).min(height),
                         )
                     });
-                    settings_menu::PointerRows::publish(menu, (width, height), w_clip, rows);
+                    settings_menu::PointerRows::publish(
+                        menu,
+                        (width, height),
+                        blit.scissor.right as u32,
+                        rows,
+                    );
                 }
             });
         }
@@ -1221,7 +1604,8 @@ mod tests {
             &limit_line(34.0, 32.0, Some(10.0)),
             menu_width(panel.width),
             540,
-        );
+        )
+        .unwrap();
         assert_eq!(layout.width, menu_width(panel.width));
         assert!(layout.height > panel.height);
         assert!(
@@ -1241,6 +1625,62 @@ mod tests {
         assert!(rasterize(&layout, scale, false).is_some());
         assert!(limit_line(34.0, 0.0, Some(97.0)).starts_with("GPU"));
         assert!(limit_line(34.0, 0.0, None).starts_with("LIMIT UNCLEAR"));
+    }
+
+    #[test]
+    fn menu_neon_text_and_rows_fit_the_client_at_native_size() {
+        let mut menu = settings_menu::Menu::from_values(victory_core::settings::balanced(), false);
+        menu.status = "Saved settings. ".repeat(30);
+        for client in [
+            (1920, 1080),
+            (1000, 1201),
+            (2560, 1440),
+            (3840, 2160),
+            (280, 270),
+        ] {
+            let (scale, (width, height)) =
+                menu_dimensions(Scale::for_output(client.1, true), client);
+            let layout = menu_layout(&mut menu, "GPU LIMIT", width, height).unwrap();
+            let size = layout.bitmap_size(scale);
+            let blit = Blit::new(size, client, 0);
+            assert_eq!(
+                (blit.viewport.Width as u32, blit.viewport.Height as u32),
+                size
+            );
+            assert_eq!(
+                (blit.scissor.right as u32, blit.scissor.bottom as u32),
+                size
+            );
+            assert!(size.0 <= client.0 && size.1 <= client.1);
+            assert!(layout.pixel_sharp);
+            let title = &layout.text[0];
+            assert_eq!(title.colour, 0xff_9a1f);
+            let [_, top, _, bottom] = title.area.map(|p| scale.pixels(p));
+            assert!(top >= bottom - top);
+            assert!(
+                layout
+                    .text
+                    .iter()
+                    .any(|line| line.value == ">" && line.colour == 0x00_f0ff)
+            );
+            assert!(
+                layout
+                    .text
+                    .iter()
+                    .all(|line| line.area[2] + PAD <= layout.width && line.area[3] < layout.height)
+            );
+            assert!(
+                layout
+                    .menu_rows
+                    .iter()
+                    .all(|(_, row)| scale.pixels(row.end) <= size.1)
+            );
+            assert!(layout.menu_rows.len() >= 2);
+            assert_eq!(
+                rasterize(&layout, scale, font::loaded()).unwrap().len(),
+                (size.0 * size.1) as usize
+            );
+        }
     }
 
     #[test]
@@ -1278,7 +1718,8 @@ mod tests {
         let layout = layout(&Stats::default(), "0000000", [Some(0.0); SPARK_SAMPLES]);
         for height in [1080, 1440, 2160, 1001] {
             let scale = Scale::for_output(height, true);
-            let bottom = spark_bottom(layout.spark_top, scale);
+            let top = layout.spark_top.unwrap();
+            let bottom = spark_bottom(top, scale);
             let load_top = scale.pixels(LOAD_TOP);
             assert_eq!(load_top - bottom, (GRAPH_GAP * height).div_ceil(SCALE_UNIT));
             let mut rows: Vec<_> = layout
@@ -1286,7 +1727,7 @@ mod tests {
                 .iter()
                 .map(|line| (scale.pixels(line.area[1]), scale.pixels(line.area[3])))
                 .collect();
-            rows.push((scale.pixels(layout.spark_top), bottom));
+            rows.push((scale.pixels(top), bottom));
             rows.sort_unstable();
             rows.dedup();
             assert!(
