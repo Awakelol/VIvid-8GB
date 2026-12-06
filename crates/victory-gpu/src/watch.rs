@@ -1226,13 +1226,24 @@ pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)
 /// kernel just reported. `None` if the memory is not write-watched (nor,
 /// with `guarded`, view memory, which is then guarded).
 pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Vec<(usize, u64)>)> {
+    writes_inner(start, end, guarded, true)
+}
+
+/// A placement runs on the publisher's thread. The current submission's
+/// ahead-of-time answer may predate this publication. Query the write watch
+/// directly and journal its reset so ordinary shadow readers see the writes.
+pub(crate) fn placement_watched(start: usize, end: usize) -> bool {
+    writes_inner(start, end, false, false).is_some()
+}
+
+fn writes_inner(start: usize, end: usize, guarded: bool, submission: bool) -> Option<(u64, Vec<(usize, u64)>)> {
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
     let of = |j: &Journal| -> Vec<(usize, u64)> { j.written.range(first..last).map(|(&p, &w)| (p, w)).collect() };
     // (coder K, `VICTORY_GPU_ONLY=1`) Pages the title keeps GPU-only (F24): nothing but our own known writes
     // changes them, and those are in the journal (`crate::pagekinds::known`). No kernel, no guard.
     // (Merge foxM) With `VICTORY_KNOWN_WRITES=1` a buffer copy's refresh reaches here only for the pages
     // its filter did not spare (`Shadow::update_free`: KNOWN_WRITES first, then this rule, then tracking).
-    if crate::pagekinds::gpu_only_mode() == 1 {
+    if submission && crate::pagekinds::gpu_only_mode() == 1 {
         if crate::pagekinds::exempt_asked(start, end, guarded) {
             let j = journal();
             return Some((next_asking(), of(&j)));
@@ -1242,7 +1253,7 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     let _kinds = crate::pagekinds::Timed::new(crate::pagekinds::Work::WriteWatchAsk, start, end.saturating_sub(start));
     // Asked ahead with the submission's other ranges: the journal has it.
     let ahead = |j: &Journal| j.ahead.holds(first, last).then(|| (j.ahead_asked, of(j)));
-    if let Some(known) = ahead(&journal()) {
+    if submission && let Some(known) = ahead(&journal()) {
         return Some(known);
     }
     // Read-only since an asking noted it: the bits first, then the journal.
@@ -1258,7 +1269,7 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     // Asked, and the answer noted, with the range held: nothing else asks
     // about any of it in between.
     let _range = Asking::hold(first, last);
-    if let Some(known) = ahead(&journal()) {
+    if submission && let Some(known) = ahead(&journal()) {
         return Some(known);
     }
     // (3070 port of 86275ed) Asked without guards about a range with a block
@@ -2848,6 +2859,7 @@ pub(crate) fn landing(at: usize, len: usize) {
 /// the block's last write before (0: none is known).
 pub(crate) fn landed_beside(pages: &[usize], spans: &[(usize, usize)]) -> (u64, Vec<(usize, u64)>) {
     for &(at, len) in spans {
+        crate::finals::written(at, len);
         crate::pagekinds::ours(crate::pagekinds::Ours::Landing, at, len);
         crate::lockmeter::note(crate::lockmeter::Source::Landing, at, len);
     }
@@ -3595,6 +3607,7 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
 /// The runtime calls it (as `kernel_will_write`) before the title's kernel
 /// reads into its own memory.
 pub fn writing(at: usize, len: usize) {
+    crate::finals::written(at, len);
     crate::pagekinds::ours(crate::pagekinds::Ours::OurCopy, at, len);
     crate::pagekinds::known(crate::pagekinds::Known::Ours, at, len);
     crate::lockmeter::note(crate::lockmeter::Source::OurCopy, at, len);
@@ -3625,6 +3638,7 @@ pub struct KernelWrite(usize, usize);
 /// write fail (the kernel does not fault into our handler): a read cut
 /// short, which the title takes for what the file holds.
 pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
+    crate::finals::written(at, len);
     // (V2, `VICTORY_SOFT_VIEWS`) The kernel's write does not fault into our
     // handler: views in the runtime's books alone there are made real first.
     soft_make_real(at, len, SOFT_BY_TITLE_CALL);
@@ -3717,6 +3731,7 @@ pub(crate) static WRITTEN: [std::sync::atomic::AtomicU64; 4] = [const { std::syn
 /// takes the guards' lock, then, alone, the lock of the ranges kept for
 /// the texture pass.
 pub fn title_memory_written(at: usize, len: usize, pages: bool) {
+    crate::finals::written(at, len);
     crate::pagekinds::ours(if pages { crate::pagekinds::Ours::KernelPages } else { crate::pagekinds::Ours::KernelRead }, at, len);
     crate::lockmeter::note(if pages { crate::lockmeter::Source::KernelPages } else { crate::lockmeter::Source::KernelRead }, at, len);
     use std::sync::atomic::Ordering::Relaxed;
@@ -4263,6 +4278,7 @@ pub(crate) mod fine {
 /// neither guarded nor writable) and a kernel read into it fail, so the
 /// write access is given back.
 pub fn title_memory_remapped(at: usize, len: usize) {
+    crate::finals::mapping_changed(at, len);
     crate::pagekinds::ours(crate::pagekinds::Ours::Mapped, at, len);
     crate::pagekinds::known(crate::pagekinds::Known::Mapped, at, len);
     crate::lockmeter::note(crate::lockmeter::Source::Mapped, at, len);
@@ -4278,6 +4294,7 @@ pub fn title_memory_remapped(at: usize, len: usize) {
 /// before the unmapping would leave the address guarded, clean and known by
 /// its bits ([`PUBLISHED`]) with no view behind it.
 pub fn title_memory_unmapping(at: usize, len: usize) {
+    crate::finals::mapping_changed(at, len);
     crate::pagekinds::ours(crate::pagekinds::Ours::Mapped, at, len);
     crate::pagekinds::known(crate::pagekinds::Known::Mapped, at, len);
     crate::loadmeter::unmapping(at, len);
@@ -4310,6 +4327,7 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
 /// was noted of its blocks (guarded, clean, absent) would be taken for true
 /// of the next memory at the address.
 pub fn title_memory_freed(at: usize, len: usize) {
+    crate::finals::mapping_changed(at, len);
     // (Coder J, `VICTORY_KNOWN_WRITES`) What it showed goes: a mapping change
     // (run-152's seven changed-or-uncompared misses: pages of streaming GPU-view
     // windows found written by a guard opened here, unreadable, no mark since the take).
@@ -4784,6 +4802,9 @@ pub(crate) fn install() {
         }
         let at = r.ExceptionInformation[1];
         let block = at / BLOCK;
+        if crate::finals::registry().is_some() && PROTECTED.any(block, block + 1) {
+            crate::finals::guard_fault();
+        }
         // (coder G, VICTORY_PAGE_KINDS) A title write on a GPU-only page: F24 says there is none.
         crate::pagekinds::write_fault(at, r.ExceptionAddress as usize);
         // (Coder H, F23 writer probes) A page the meter made read-only for a

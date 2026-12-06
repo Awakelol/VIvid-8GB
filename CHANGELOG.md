@@ -2,6 +2,13 @@
 
 Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
 
+## Next release
+
+- The stats panel modes are now called Compact, Standard and Detailed (were Mini and Expanded). Saved settings carry over.
+- README: the stats panel is one line in the quick start.
+- The handler for AMD-only console instructions is rewritten from the instruction specification.
+- New experimental switches for card memory, frame quality logging and FSR, all off by default.
+
 ## v0.3.0 (5 Dec 2026)
 
 ### Stats panel (F3)

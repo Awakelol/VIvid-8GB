@@ -262,14 +262,18 @@ impl Pages {
             Alignment: 0,
             Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | crate::host::not_resident(),
         };
-        let mut heap: Option<ID3D12Heap> = None;
-        // SAFETY: plain creation.
-        if let Err(e) = unsafe { device.CreateHeap(&desc, &mut heap) } {
-            crate::residency::allocation_error(&e);
-            tracing::warn!(error = %e, "no heap of texture pages");
-        }
-        let heap = heap.filter(|h| {
-            crate::host::resident(device, h).and_then(|()| crate::host::mapped(device)).is_ok()
+        let heap = crate::card_memory::grow(HEAP_BYTES, || {
+            let mut heap: Option<ID3D12Heap> = None;
+            // SAFETY: plain creation.
+            if let Err(e) = unsafe { device.CreateHeap(&desc, &mut heap) } {
+                crate::residency::allocation_error(&e);
+                tracing::warn!(error = %e, "no heap of texture pages");
+            }
+            heap.filter(|h| {
+                crate::host::resident(device, h)
+                    .and_then(|()| crate::host::mapped(device))
+                    .is_ok()
+            })
         });
         let Some(heap) = heap else {
             self.retry_at = now + 500;
@@ -361,6 +365,48 @@ static HEAPS_THEN: AtomicU64 = AtomicU64::new(0);
 fn blocks_since(heaps: usize) -> usize {
     let blocks = super::TEXTURES.try_lock().map_or(super::CARD[2].load(Ordering::Relaxed) as usize, |p| p.blocks());
     blocks + heaps.saturating_sub(HEAPS_THEN.load(Ordering::Relaxed) as usize)
+}
+
+pub(super) fn ledger() -> [u64; 4] {
+    let pool = lock();
+    let capacity = pool.count() as u64 * HEAP_BYTES;
+    let free: u64 = pool
+        .heaps
+        .iter()
+        .flatten()
+        .map(|h| u64::from(h.free.pages) * PAGE)
+        .sum();
+    let resting: u64 = pool
+        .resting
+        .iter()
+        .flat_map(|(_, heaps)| heaps)
+        .flat_map(|(_, runs)| runs)
+        .map(|(_, len)| u64::from(*len) * PAGE)
+        .sum();
+    [
+        capacity,
+        (capacity - free).saturating_sub(resting),
+        free,
+        resting,
+    ]
+}
+
+pub(super) fn release_empty(limit: usize) -> usize {
+    if limit == 0 {
+        return 0;
+    }
+    let mut released = 0;
+    for heap in &mut lock().heaps {
+        if heap.as_ref().is_some_and(|h| h.free.pages == HEAP_PAGES) {
+            *heap = None;
+            released += 1;
+            if released == limit {
+                break;
+            }
+        }
+    }
+    MADE[M_GIVEN_BACK].fetch_add(released as u64, Ordering::Relaxed);
+    released
 }
 
 /// Bytes of the page heaps no copy holds (free and resting pages, empty
@@ -589,6 +635,7 @@ pub(crate) unsafe fn texture(
         tracing::warn!(error = %e, pages = total, "could not attach texture page cleanup");
         return out(Why::Cleanup);
     }
+    crate::card_memory::pooled(&texture, u64::from(total) * PAGE);
     let estimate = per_call * maps.len().max(1) as u64;
     BACKLOG_US.fetch_add(estimate - per_call, Ordering::AcqRel);
     // The tiles are mapped by the mapping thread on its queue; the host's

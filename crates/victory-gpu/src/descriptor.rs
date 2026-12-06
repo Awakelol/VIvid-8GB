@@ -636,6 +636,27 @@ pub(crate) fn release_dynamic(heap: usize, id: u64, first: u32, n: u32) {
     }
 }
 
+/// Publish ready texture descriptors across all registered view heaps.
+#[cfg(windows)]
+pub(crate) fn publish_new_textures() {
+    if !host::show_new_later() {
+        return;
+    }
+    {
+        let heaps = SHADER_HEAPS.read();
+        for &(_, _, at) in heaps.iter() {
+            // SAFETY: registered heaps are live while the lock is held.
+            let heap = unsafe { &*(at as *const Heap) };
+            if !heap.samplers()
+                && let Some(Some(host)) = heap.host.get()
+            {
+                host.publish_new_textures(heap);
+            }
+        }
+    }
+    host::poll_retired_textures();
+}
+
 /// Runs `f` with the host heap of the title's largest view heap, if there is
 /// one (nothing is waited for).
 #[cfg(windows)]

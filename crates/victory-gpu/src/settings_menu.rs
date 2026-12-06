@@ -1810,11 +1810,11 @@ mod tests {
         assert_eq!(menu.value(Panel), "OFF");
         assert_eq!(menu.saved_values().get(PANEL).map(String::as_str), Some("0"));
         menu.move_value(Panel, 1);
-        assert_eq!(menu.value(Panel), "MINI");
+        assert_eq!(menu.value(Panel), "COMPACT");
         assert!(!menu.pending(Panel));
         let saved = menu.saved_values();
         assert!(!saved.contains_key(PANEL));
-        assert_eq!(saved.get(PANEL_MODE).map(String::as_str), Some("mini"));
+        assert_eq!(saved.get(PANEL_MODE).map(String::as_str), Some("compact"));
         menu.move_value(Panel, 1);
         assert_eq!(menu.value(Panel), "STANDARD");
         assert!(!menu.saved_values().contains_key(PANEL_MODE));

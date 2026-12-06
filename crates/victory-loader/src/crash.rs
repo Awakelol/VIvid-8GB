@@ -24,7 +24,9 @@ use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
     GetModuleFileNameW, GetModuleHandleExW,
 };
-use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcessorNumber, GetCurrentThreadStackLimits,
+};
 
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 /// Frames listed per report.
@@ -64,8 +66,11 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
 /// Appends a failure that is not an exception (the host GPU's) to the crash
 /// log, with the title's last debug output, and prints it.
 pub fn log_crash(text: &str) {
-    let text = format!("{text}
-{}", title_output());
+    let text = format!(
+        "{text}
+{}",
+        title_output()
+    );
     eprint!("{text}");
     append_to_log(&text);
 }
@@ -122,7 +127,9 @@ fn title_output() -> String {
     let Ok(said) = SAID.try_lock() else {
         return String::new();
     };
-    said.iter().map(|l| format!("  title said: {l}\n")).collect()
+    said.iter()
+        .map(|l| format!("  title said: {l}\n"))
+        .collect()
 }
 
 /// Installs the handlers; call once before running title code.
@@ -177,9 +184,39 @@ unsafe fn emulate_amd_only(info: *mut EXCEPTION_POINTERS) -> bool {
                 // Flags are left as they are: a Zen 3 changes none, for
                 // known counters or not (measured in user mode).
                 let known = context.Rcx as u32 <= 1;
-                let cycles = if known { std::arch::x86_64::_rdtsc() } else { 0 };
+                let cycles = if known {
+                    std::arch::x86_64::_rdtsc()
+                } else {
+                    0
+                };
                 context.Rax = cycles & 0xffff_ffff;
                 context.Rdx = cycles >> 32;
+            }
+            [0xf3, 0x0f, 0xc7] | [0xf3, 0x40..=0x4f, 0x0f] => {
+                let rex = *code.add(1);
+                let extended = rex != 0x0f;
+                let len = 4 + usize::from(extended);
+                // A different prefixed instruction can end at the page boundary.
+                let mut bytes = [0; 5];
+                if (context.Rip & 4095) as usize + len <= 4096 {
+                    code.copy_to_nonoverlapping(bytes.as_mut_ptr(), len);
+                } else if windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory(
+                    windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                    code.cast(),
+                    bytes.as_mut_ptr().cast(),
+                    len,
+                    std::ptr::null_mut(),
+                ) == 0
+                {
+                    return false;
+                }
+                if bytes[len - 2] != 0xc7 || bytes[len - 1] & 0xf8 != 0xf8 {
+                    return false;
+                }
+                let dst = bytes[len - 1] & 7 | if extended { (rex & 1) << 3 } else { 0 };
+                *gpr(context, dst) = u64::from(GetCurrentProcessorNumber());
+                context.Rip += len as u64;
+                return true;
             }
             _ => {
                 // Only bytes inside the faulting instruction's page are read: the next page may
@@ -344,10 +381,7 @@ unsafe fn clzero(context: &mut CONTEXT) -> bool {
     if page + 12 <= 0x1000 {
         // SAFETY: inside the page the CPU fetched the instruction from.
         let after = unsafe { &*((at + 3) as *const [u8; 9]) };
-        if let [0x48, 0x83, 0xc0, 0x40, cmp @ .., 0x72, 0xf4] = after
-            && let Some((0, limit)) = compare_registers(cmp)
-            && limit != 0
-        {
+        if let Some(limit) = clzero_limit(after) {
             let limit = *gpr(context, limit);
             loop {
                 zero(context.Rax);
@@ -363,9 +397,21 @@ unsafe fn clzero(context: &mut CONTEXT) -> bool {
     }
     if (7..=0x1000 - 8).contains(&page) {
         // SAFETY: inside the page the CPU fetched the instruction from.
-        let (before, after) =
-            unsafe { (&*((at - 7) as *const [u8; 7]), &*((at + 3) as *const [u8; 5])) };
-        if let [rex @ (0x48 | 0x4c), 0x89, load, add_rex @ (0x48 | 0x49), 0x83, add, 0x40] = *before
+        let (before, after) = unsafe {
+            (
+                &*((at - 7) as *const [u8; 7]),
+                &*((at + 3) as *const [u8; 5]),
+            )
+        };
+        if let [
+            rex @ (0x48 | 0x4c),
+            0x89,
+            load,
+            add_rex @ (0x48 | 0x49),
+            0x83,
+            add,
+            0x40,
+        ] = *before
             && let [cmp @ .., 0x72, 0xf1] = after
             && let Some((a, b)) = compare_registers(cmp)
             && load & 0xc7 == 0xc0
@@ -385,8 +431,7 @@ unsafe fn clzero(context: &mut CONTEXT) -> bool {
                 context.Rax = next;
                 *gpr(context, a) = next.wrapping_add(0x40);
             }
-            context.EFlags =
-                context.EFlags & !CMP_FLAGS | cmp_flags(*gpr(context, a), limit);
+            context.EFlags = context.EFlags & !CMP_FLAGS | cmp_flags(*gpr(context, a), limit);
             context.Rip += 8;
             return true;
         }
@@ -396,12 +441,23 @@ unsafe fn clzero(context: &mut CONTEXT) -> bool {
     true
 }
 
-/// `cmp rm, reg` between 64-bit registers (`REX.W 39 /r`): (`rm`, `reg`).
-fn compare_registers(code: &[u8]) -> Option<(u8, u8)> {
-    let &[rex @ 0x48..=0x4f, 0x39, modrm] = code else {
+/// The register limiting a loop which starts with CLZERO.
+pub(crate) fn clzero_limit(after: &[u8]) -> Option<u8> {
+    let [0x48, 0x83, 0xc0, 0x40, cmp @ .., 0x72, 0xf4] = after else {
         return None;
     };
-    (modrm >> 6 == 3).then_some((modrm & 7 | (rex & 1) << 3, (modrm >> 3) & 7 | (rex & 4) << 1))
+    let (left, right) = compare_registers(cmp)?;
+    (left == 0 && right != 0).then_some(right)
+}
+
+/// The left and right operands of a 64-bit register comparison.
+fn compare_registers(code: &[u8]) -> Option<(u8, u8)> {
+    let &[rex @ 0x48..=0x4f, op @ (0x39 | 0x3b), modrm @ 0xc0..=0xff] = code else {
+        return None;
+    };
+    let rm = modrm & 7 | (rex & 1) << 3;
+    let reg = (modrm >> 3) & 7 | (rex & 4) << 1;
+    Some(if op == 0x39 { (rm, reg) } else { (reg, rm) })
 }
 
 /// The general register numbered `n` as instructions encode it.
@@ -463,12 +519,20 @@ unsafe fn sse4a(code: *const u8, xmm: &mut [M128A; 16]) -> Option<usize> {
         ((b(at + 3), b(at + 4)), at + 5)
     } else {
         // extrq reads its fields from src's low half, insertq from its high.
-        let f = if prefix == 0x66 { xmm[src].Low } else { xmm[src].High as u64 };
+        let f = if prefix == 0x66 {
+            xmm[src].Low
+        } else {
+            xmm[src].High as u64
+        };
         ((f as u8, (f >> 8) as u8), at + 3)
     };
     let (n, at_bit) = (u32::from(fields.0 & 63), u32::from(fields.1 & 63));
     let bits = if n == 0 { 64 } else { n };
-    let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    let mask = if bits == 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    };
     if prefix == 0x66 {
         // extrq: register form takes its fields from src, works on dst.
         if immediate && (modrm >> 3) & 7 != 0 {
@@ -550,8 +614,7 @@ unsafe fn thrown(p: &[usize]) -> String {
         let types = p[3] + rva(p[2] + 12);
         let name = |i: usize| {
             let descriptor = p[3] + rva(p[3] + rva(types + 4 + 4 * i) + 4);
-            std::ffi::CStr::from_ptr((descriptor + 16) as *const std::ffi::c_char)
-                .to_string_lossy()
+            std::ffi::CStr::from_ptr((descriptor + 16) as *const std::ffi::c_char).to_string_lossy()
         };
         let first = name(0);
         let value = match &*first {
@@ -1150,7 +1213,18 @@ mod tests {
 
     #[test]
     fn compare_sets_flags_like_the_cpu() {
-        let values = [0, 1, 0x40, 0x7f, 0x80, 0xff, 1 << 63, (1 << 63) - 1, !0, !0 - 0x40];
+        let values = [
+            0,
+            1,
+            0x40,
+            0x7f,
+            0x80,
+            0xff,
+            1 << 63,
+            (1 << 63) - 1,
+            !0,
+            !0 - 0x40,
+        ];
         for a in values {
             for b in values {
                 assert_eq!(cmp_flags(a, b), native_compare(a, b), "cmp {a:#x}, {b:#x}");
@@ -1242,6 +1316,131 @@ mod tests {
         xmm[i].Low
     }
 
+    fn next_input(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn sse4a_matches_native_on_defined_bit_fields() {
+        use std::arch::x86_64::{__cpuid, __m128i};
+        if __cpuid(0x8000_0000).eax < 0x8000_0001 || __cpuid(0x8000_0001).ecx & (1 << 6) == 0 {
+            eprintln!("Skipping the native SSE4a comparison on this CPU");
+            return;
+        }
+        let mut seed = 0x34f1_715e_2718_a933;
+        for _ in 0..256 {
+            let a = next_input(&mut seed);
+            let b = next_input(&mut seed);
+            let index = next_input(&mut seed) % 64;
+            let len = 1 + next_input(&mut seed) % (64 - index);
+            let fields = index << 8 | (len & 63);
+            let mut check = |code: &[u8], src: [u64; 2]| {
+                let mut xmm = [reg(0, 0); 16];
+                xmm[0] = reg(a, next_input(&mut seed));
+                xmm[1] = reg(src[0], src[1]);
+                unsafe {
+                    let mut dst: __m128i = std::mem::transmute([a, xmm[0].High as u64]);
+                    let source: __m128i = std::mem::transmute(src);
+                    macro_rules! native {
+                        ($op:literal) => {
+                            std::arch::asm!($op, inout("xmm0") dst, in("xmm1") source,
+                                options(nomem, nostack, preserves_flags))
+                        };
+                    }
+                    match (code[0], code[2]) {
+                        (0x66, 0x79) => native!("extrq xmm0,xmm1"),
+                        (0xf2, 0x79) => native!("insertq xmm0,xmm1"),
+                        (0x66, 0x78) => native!("extrq xmm0,17,11"),
+                        _ => native!("insertq xmm0,xmm1,17,11"),
+                    }
+                    let result: [u64; 2] = std::mem::transmute(dst);
+                    assert_eq!(emulate(code, 0, &mut xmm), Some(code.len() as u64));
+                    // The architecture defines only the low half of the destination.
+                    assert_eq!(xmm[0].Low, result[0]);
+                    assert_eq!([xmm[1].Low, xmm[1].High as u64], src);
+                }
+            };
+            check(&[0x66, 0x0f, 0x79, 0xc1], [fields, b]);
+            check(&[0xf2, 0x0f, 0x79, 0xc1], [b, fields]);
+            check(&[0x66, 0x0f, 0x78, 0xc0, 17, 11], [a, b]);
+            check(&[0xf2, 0x0f, 0x78, 0xc1, 17, 11], [b, a]);
+        }
+    }
+
+    #[test]
+    fn rdpru_matches_native_counter_shape_and_flags() {
+        use std::arch::x86_64::__cpuid;
+        if __cpuid(0x8000_0000).eax < 0x8000_0008 || __cpuid(0x8000_0008).ebx & 16 == 0 {
+            eprintln!("Skipping the native RDPRU comparison on this CPU");
+            return;
+        }
+        let mut seed = 0x8d26_f115_a9c4_3b17;
+        for i in 0..128 {
+            let random = next_input(&mut seed);
+            let selector = if i % 3 == 2 {
+                random | 0x8000_0000
+            } else {
+                (random & !0xffff_ffff) | (i % 3)
+            };
+            unsafe {
+                let mut ctx: CONTEXT = std::mem::zeroed();
+                let (lo, hi, flags): (u64, u64, u64);
+                let start = 0x202 | (next_input(&mut seed) as u32 & CMP_FLAGS);
+                std::arch::asm!("pushfq", "push {start}", "popfq", ".byte 0x0f,0x01,0xfd",
+                    "pushfq", "pop {flags}", "popfq", in("rcx") selector,
+                    start = in(reg) u64::from(start), flags = lateout(reg) flags,
+                    out("rax") lo, out("rdx") hi, options(preserves_flags));
+                ctx.Rcx = selector;
+                ctx.Rax = random;
+                ctx.Rdx = !random;
+                ctx.EFlags = start;
+                assert!(emulate_in(&[0x0f, 1, 0xfd], 0, &mut ctx));
+                assert_eq!(ctx.Rip, 3);
+                assert_eq!(ctx.Rcx, selector);
+                assert_eq!(ctx.EFlags & CMP_FLAGS, flags as u32 & CMP_FLAGS);
+                assert_eq!((ctx.Rax >> 32, ctx.Rdx >> 32), (lo >> 32, hi >> 32));
+                // MPERF and APERF run in different clock domains from the substitute TSC.
+                assert_eq!(ctx.Rax | ctx.Rdx != 0, lo | hi != 0);
+            }
+        }
+    }
+
+    #[test]
+    fn rdpid_writes_only_the_register_operand() {
+        for dst in 0..16 {
+            for rex in [0x40, 0x48] {
+                let mut code = vec![0xf3];
+                if dst >= 8 || rex == 0x48 {
+                    code.push(rex | dst >> 3);
+                }
+                code.extend([0x0f, 0xc7, 0xf8 | dst & 7]);
+                let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
+                for reg in 0..16 {
+                    *gpr(&mut ctx, reg) = u64::MAX - u64::from(reg);
+                }
+                ctx.EFlags = 0xad7;
+                assert!(emulate_in(&code, 0, &mut ctx));
+                assert_eq!(ctx.Rip, code.len() as u64);
+                assert_eq!(ctx.EFlags, 0xad7);
+                for reg in 0..16 {
+                    if reg == dst {
+                        // A Windows processor number is local to a group of at most 64.
+                        assert!(*gpr(&mut ctx, reg) < 64);
+                    } else {
+                        assert_eq!(*gpr(&mut ctx, reg), u64::MAX - u64::from(reg));
+                    }
+                }
+            }
+        }
+        let mut ctx = unsafe { std::mem::zeroed() };
+        for modrm in [0x38, 0x78, 0xb8, 0xf0] {
+            assert!(!emulate_in(&[0xf3, 0x0f, 0xc7, modrm], 0, &mut ctx));
+        }
+    }
+
     #[test]
     fn emulated_clzero_zeroes_its_line() {
         #[repr(align(64))]
@@ -1294,10 +1493,15 @@ mod tests {
         context.Rax = start;
         context.R10 = start + 100;
         context.EFlags = 0x202 | CMP_FLAGS;
-        let code = [0x0f, 0x01, 0xfc, 0x48, 0x83, 0xc0, 0x40, 0x4c, 0x39, 0xd0, 0x72, 0xf4];
+        let code = [
+            0x0f, 0x01, 0xfc, 0x48, 0x83, 0xc0, 0x40, 0x4c, 0x39, 0xd0, 0x72, 0xf4,
+        ];
         assert!(emulate_in(&code, 0, &mut context));
         assert_eq!((context.Rip, context.Rax), (12, start + 128));
-        assert_eq!(context.EFlags, 0x202 | native_compare(start + 128, start + 100));
+        assert_eq!(
+            context.EFlags,
+            0x202 | native_compare(start + 128, start + 100)
+        );
         assert_eq!(zeroed(&mem), [true, true, false]);
         // mov rax, rdx; add rdx, 0x40; clzero; cmp rdx, r8; jb (faults at clzero,
         // after the first pass's mov and add)
@@ -1313,7 +1517,10 @@ mod tests {
             0xf1,
         ];
         assert!(emulate_in(&code, 7, &mut context));
-        assert_eq!((context.Rip, context.Rax, context.Rdx), (15, start + 128, start + 192));
+        assert_eq!(
+            (context.Rip, context.Rax, context.Rdx),
+            (15, start + 128, start + 192)
+        );
         assert_eq!(context.EFlags, native_compare(start + 192, start + 192));
         assert_eq!(zeroed(&mem), [false, true, true]);
         // cmp rax, rax is not the loop (the limit would move with rax): one
@@ -1323,7 +1530,9 @@ mod tests {
         let mut context: CONTEXT = unsafe { std::mem::zeroed() };
         context.Rax = mem.0.as_mut_ptr() as u64;
         context.EFlags = 0x202;
-        let code = [0x0f, 0x01, 0xfc, 0x48, 0x83, 0xc0, 0x40, 0x48, 0x39, 0xc0, 0x72, 0xf4];
+        let code = [
+            0x0f, 0x01, 0xfc, 0x48, 0x83, 0xc0, 0x40, 0x48, 0x39, 0xc0, 0x72, 0xf4,
+        ];
         assert!(emulate_in(&code, 0, &mut context));
         assert_eq!((context.Rip, context.EFlags), (3, 0x202));
         assert_eq!(zeroed(&mem), [true, false, false]);
@@ -1333,7 +1542,9 @@ mod tests {
         let mut context: CONTEXT = unsafe { std::mem::zeroed() };
         context.Rax = mem.0.as_mut_ptr() as u64 + 70;
         context.R10 = !0;
-        let code = [0x0f, 0x01, 0xfc, 0x48, 0x83, 0xc0, 0x20, 0x4c, 0x39, 0xd0, 0x72, 0xf4];
+        let code = [
+            0x0f, 0x01, 0xfc, 0x48, 0x83, 0xc0, 0x20, 0x4c, 0x39, 0xd0, 0x72, 0xf4,
+        ];
         assert!(emulate_in(&code, 0, &mut context));
         assert_eq!(context.Rip, 3);
         assert_eq!(zeroed(&mem), [false, true, false]);

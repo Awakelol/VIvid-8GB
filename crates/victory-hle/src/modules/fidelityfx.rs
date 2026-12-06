@@ -18,9 +18,93 @@
 #![allow(non_snake_case)]
 
 use std::ffi::c_void;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use victory_gpu::external;
+pub use victory_gpu::external::dump_provider_trace;
+mod context;
+use context::{Context, Turn};
+
+fn warn_skipped(reason: &'static str) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_none_or(|at| at.elapsed().as_secs() >= 1) {
+        tracing::warn!(reason, "FidelityFX skipped a call");
+        *last = Some(std::time::Instant::now());
+    }
+}
+
+fn key(context: *mut *mut c_void) -> usize {
+    // SAFETY: a non-null argument names the title's context variable.
+    if context.is_null() {
+        0
+    } else {
+        unsafe { context.read() as usize }
+    }
+}
+
+struct ProviderCall {
+    tracked: Option<Arc<Context>>,
+    turn: Option<Turn>,
+}
+
+impl ProviderCall {
+    fn new(context: *mut *mut c_void, global_allowed: bool) -> Option<Self> {
+        let (token, tracked) = Context::lookup(context);
+        if token == 0 && global_allowed {
+            return Some(Self {
+                tracked,
+                turn: None,
+            });
+        }
+        let turn = if context::safe() {
+            let Some(ctx) = &tracked else {
+                warn_skipped("the context is no longer live");
+                return None;
+            };
+            Some(ctx.admit())
+        } else {
+            None
+        };
+        Some(Self { tracked, turn })
+    }
+
+    fn enter(
+        &self,
+        list: usize,
+        raw: *mut *mut c_void,
+        call: impl FnOnce(*mut *mut c_void) -> u32,
+    ) -> u32 {
+        if let Some(turn) = &self.turn {
+            return turn.enter(list, call);
+        }
+        call(raw)
+    }
+
+    fn trace(&self, list: usize, call: impl FnOnce() -> u32) -> u32 {
+        if let Some(ctx) = &self.tracked {
+            ctx.event("provider entry", list);
+        }
+        let code = call();
+        if let Some(ctx) = &self.tracked {
+            ctx.event("provider exit", list);
+        }
+        code
+    }
+
+    fn keep(&self, pass: &external::Pass, list: usize) {
+        if let Some(ctx) = &self.tracked {
+            pass.keep_provider(
+                list,
+                ctx.id(),
+                ctx.fence.clone(),
+                self.turn
+                    .as_ref()
+                    .map(|t| t.0.clone() as Arc<dyn Send + Sync>),
+            );
+        }
+    }
+}
 
 use crate::HleModule;
 
@@ -205,6 +289,27 @@ impl Patches {
     }
 }
 
+#[derive(Default)]
+struct StatePatches(Vec<(*mut u32, u32)>);
+
+impl StatePatches {
+    unsafe fn set(&mut self, at: *mut u32, state: u32) {
+        // SAFETY: the resource state is writable until dispatch returns.
+        unsafe {
+            self.0.push((at, at.replace(state)));
+        }
+    }
+}
+
+impl Drop for StatePatches {
+    fn drop(&mut self) {
+        for &(at, old) in &self.0 {
+            // SAFETY: the description outlives this guard.
+            unsafe { at.write(old) };
+        }
+    }
+}
+
 impl Drop for Patches {
     fn drop(&mut self) {
         for &(at, old) in self.0.iter().rev() {
@@ -321,6 +426,9 @@ extern "system" fn ffxCreateContext(context: *mut *mut c_void, desc: *mut u8, _a
     {
         victory_gpu::klbf_bench::note_provider(&name);
     }
+    if code == OK && !context.is_null() {
+        Context::register(context, api.destroy);
+    }
     code
 }
 
@@ -349,6 +457,16 @@ const QUERY_PROVIDER_VERSION: u64 = 6;
 
 extern "system" fn ffxDestroyContext(context: *mut *mut c_void, _alloc: *const c_void) -> u32 {
     let Some(api) = api() else { return ERROR };
+    if let Some(ctx) = Context::remove(context) {
+        ctx.retire();
+        if context::safe() {
+            return OK;
+        }
+        ctx.event("native destroy", 0);
+    } else if context::safe() {
+        warn_skipped("the context is no longer live");
+        return ERROR_PARAMETER;
+    }
     // SAFETY: the PC DLL's export.
     unsafe { (api.destroy)(context, std::ptr::null()) }
 }
@@ -375,7 +493,20 @@ fn with_host_device(call: &str, context: *mut *mut c_void, desc: *mut u8, f: imp
 }
 
 extern "system" fn ffxConfigure(context: *mut *mut c_void, desc: *mut u8) -> u32 {
-    with_host_device("configure", context, desc, |api| api.configure)
+    let Some(call) = ProviderCall::new(context, true) else {
+        return ERROR_PARAMETER;
+    };
+    call.enter(0, context, |native| {
+        let code = call.trace(0, || {
+            with_host_device("configure", native, desc, |api| api.configure)
+        });
+        if code == OK
+            && let Some(turn) = &call.turn
+        {
+            turn.0.configured();
+        }
+        code
+    })
 }
 
 /// (27/11) `ffxQueryDescUpscaleGetJitterPhaseCount` is answered here, from its render and display
@@ -400,7 +531,14 @@ extern "system" fn ffxQuery(context: *mut *mut c_void, desc: *mut u8) -> u32 {
         }
         return OK;
     }
-    with_host_device("query", context, desc, |api| api.query)
+    let Some(call) = ProviderCall::new(context, true) else {
+        return ERROR_PARAMETER;
+    };
+    call.enter(0, context, |native| {
+        call.trace(0, || {
+            with_host_device("query", native, desc, |api| api.query)
+        })
+    })
 }
 
 /// AMD's jitter phase count (`ffxFsr3GetJitterPhaseCount`): 8 x (display / render)^2, never 0.
@@ -469,31 +607,37 @@ extern "system" fn ffxDispatch(context: *mut *mut c_void, desc: *mut u8) -> u32 
     note("dispatch", desc);
     // SAFETY: a description: its type first.
     let ty = unsafe { desc.cast::<u64>().read_unaligned() };
-    let resources: &[(usize, bool)] = match ty {
-        DISPATCH_UPSCALE => &UPSCALE,
-        DISPATCH_GENERATE_REACTIVE_MASK => &REACTIVE_MASK,
-        _ => {
-            // SAFETY: the PC DLL's export; nothing here names console objects.
-            return unsafe { (api.dispatch)(context, desc) };
-        }
+    let Some(call) = ProviderCall::new(context, false) else {
+        return ERROR_PARAMETER;
     };
+    if !matches!(ty, DISPATCH_UPSCALE | DISPATCH_GENERATE_REACTIVE_MASK) {
+        // SAFETY: the PC DLL's export; nothing here names console objects.
+        return call.enter(0, context, |native| {
+            call.trace(0, || unsafe { (api.dispatch)(native, desc) })
+        });
+    }
     // SAFETY: the command list's word of a dispatch description.
     let list = unsafe { desc.add(COMMAND_LIST).cast::<usize>().read_unaligned() };
+    if let Some(ctx) = &call.tracked {
+        ctx.event("enqueue", list);
+    }
+    if external::written_down(list as _) {
+        return dispatch_later(api, context, desc, ty, list, call).unwrap_or(ERROR_PARAMETER);
+    }
     let mut code = ERROR;
     let mut patches = Patches::default();
     let recorded = external::record(list as *const c_void, |pass| {
         // SAFETY: the dispatch description the title passed.
-        code = unsafe { dispatch_on(api, context, desc, ty, resources, pass, &mut patches) };
+        code = call.enter(list, context, |native| unsafe {
+            dispatch_on(api, native, desc, ty, pass, &mut patches, &call)
+        });
     });
     drop(patches);
     if !recorded {
-        if let Some(code) = dispatch_later(api, context, desc, ty, list) {
-            return code;
-        }
         tracing::warn!("FidelityFX dispatch: the command list is not one of the title's");
         return ERROR_PARAMETER;
     }
-    if code != OK {
+    if code != OK && !context::safe() {
         tracing::warn!(code, "ffxDispatch on the host DLL");
     }
     code
@@ -504,35 +648,83 @@ extern "system" fn ffxDispatch(context: *mut *mut c_void, desc: *mut u8) -> u32 
 ///
 /// # Safety
 /// `desc` is a dispatch description of type `ty`, its words aligned as the C
-/// structures are; `resources` are its texture slots.
+/// structures are.
 unsafe fn dispatch_on(
     api: &Api,
     context: *mut *mut c_void,
     desc: *mut u8,
     ty: u64,
-    resources: &[(usize, bool)],
     pass: &mut external::Pass,
     patches: &mut Patches,
+    call: &ProviderCall,
 ) -> u32 {
+    let resources: &[(usize, bool)] = if ty == DISPATCH_UPSCALE {
+        &UPSCALE
+    } else {
+        &REACTIVE_MASK
+    };
     // SAFETY: as the caller says.
     unsafe {
+        let list = desc.add(COMMAND_LIST).cast::<usize>().read_unaligned();
         patches.set(desc.add(COMMAND_LIST).cast(), pass.command_list() as usize);
-        for &(at, write) in resources {
-            let slot = desc.add(at).cast::<usize>();
-            let title = slot.read_unaligned();
-            if title == 0 {
-                continue;
-            }
-            let declared = desc.add(at + RESOURCE_STATE).cast::<u32>().read_unaligned();
-            match pass.texture(title as *const c_void, d3d12_state(declared), write) {
-                Some(host) => patches.set(slot, host as usize),
-                None => {
-                    tracing::warn!(slot = at, resource = title, "FidelityFX dispatch: not a texture of the title");
+        let mut states = StatePatches::default();
+        if context::safe() {
+            let mut textures = Vec::with_capacity(resources.len());
+            for &(at, write) in resources {
+                let title = desc.add(at).cast::<usize>().read_unaligned();
+                if title == 0 {
+                    if write || at == 24 || at == 72 || (ty == DISPATCH_UPSCALE && at == 120) {
+                        warn_skipped("a required texture is missing");
+                        return ERROR_PARAMETER;
+                    }
+                    continue;
+                }
+                let Some(texture) = external::ProviderTexture::resolve(title, write) else {
+                    warn_skipped(
+                        "a backing texture cannot supply the required shader read or unordered access",
+                    );
                     return ERROR_PARAMETER;
+                };
+                textures.push((at, write, texture));
+            }
+            if let Some((_, _, output)) = textures.last()
+                && textures
+                    .iter()
+                    .any(|(_, write, t)| !*write && t.address() == output.address())
+            {
+                warn_skipped("the output aliases a shader input");
+                return ERROR_PARAMETER;
+            }
+            for (at, write, texture) in textures {
+                pass.prepare(&texture);
+                patches.set(desc.add(at).cast(), texture.address());
+                states.set(
+                    desc.add(at + RESOURCE_STATE).cast(),
+                    if write { 2 } else { 4 },
+                );
+            }
+        } else {
+            for &(at, write) in resources {
+                let slot = desc.add(at).cast::<usize>();
+                let title = slot.read_unaligned();
+                if title == 0 {
+                    continue;
+                }
+                let declared = desc.add(at + RESOURCE_STATE).cast::<u32>().read_unaligned();
+                match pass.texture(title as *const c_void, d3d12_state(declared), write) {
+                    Some(host) => patches.set(slot, host as usize),
+                    None => {
+                        tracing::warn!(slot = at, resource = title, "FidelityFX dispatch: not a texture of the title");
+                        return ERROR_PARAMETER;
+                    }
                 }
             }
         }
-        let code = (api.dispatch)(context, desc);
+        call.keep(pass, list);
+        let code = call.trace(list, || (api.dispatch)(context, desc));
+        if code != OK && context::safe() {
+            warn_skipped("the provider returned an error");
+        }
         if code == OK && ty == DISPATCH_UPSCALE {
             // Its render and upscaled sizes (`ffxDispatchDescUpscale`'s words 4..8
             // from +360), for the bench card and the window's caption.
@@ -563,7 +755,14 @@ fn description_bytes(ty: u64) -> Option<usize> {
 /// on the host list the list is translated into, at its place among its
 /// calls. `OK` if so; `None` if it cannot be (switch off, not such a list, a
 /// description with more chained to it).
-fn dispatch_later(api: &'static Api, context: *mut *mut c_void, desc: *mut u8, ty: u64, list: usize) -> Option<u32> {
+fn dispatch_later(
+    api: &'static Api,
+    context: *mut *mut c_void,
+    desc: *mut u8,
+    ty: u64,
+    list: usize,
+    call: ProviderCall,
+) -> Option<u32> {
     let len = description_bytes(ty)?;
     if context.is_null() || !external::written_down(list as *const c_void) {
         return None;
@@ -582,16 +781,43 @@ fn dispatch_later(api: &'static Api, context: *mut *mut c_void, desc: *mut u8, t
     // SAFETY: a dispatch description of type `ty` is `len` bytes.
     unsafe { std::ptr::copy_nonoverlapping(desc, copy.as_mut_ptr().cast::<u8>(), len) };
     // SAFETY: the title's context variable, given non-null.
-    let handle = unsafe { context.read() } as usize;
-    let deferred = external::record_later(list as *const c_void, move |pass| {
+    let safe = call.turn.is_some();
+    let handle = if safe { 0 } else { key(context) };
+    let mut held = Vec::new();
+    if safe {
+        for &(at, _) in resources {
+            let title = copy[at / 8] as usize;
+            if title != 0 {
+                // SAFETY: the title supplied the slot for this dispatch and still
+                // owns it while enqueueing. Replay takes its own reference here.
+                let Some(reference) = (unsafe { external::TextureRef::acquire(title) }) else {
+                    warn_skipped("a resource is not a live texture");
+                    return Some(ERROR_PARAMETER);
+                };
+                held.push(reference);
+            }
+        }
+    }
+    let deferred = external::record_deferred(list as *const c_void, safe, move |pass| {
+        let _held = held;
         let mut copy = copy;
         let mut handle = handle as *mut c_void;
         let mut patches = Patches::default();
         // SAFETY: a copy of the description, aligned; the handle of the
         // title's context, which lives until the title destroys it.
-        let code = unsafe { dispatch_on(api, &mut handle, copy.as_mut_ptr().cast(), ty, resources, pass, &mut patches) };
+        let code = call.enter(list, &mut handle, |native| unsafe {
+            dispatch_on(
+                api,
+                native,
+                copy.as_mut_ptr().cast(),
+                ty,
+                pass,
+                &mut patches,
+                &call,
+            )
+        });
         drop(patches);
-        if code != OK {
+        if code != OK && !safe {
             tracing::warn!(code, "ffxDispatch on the host DLL (written down on a thin list)");
         }
     });

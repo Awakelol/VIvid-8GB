@@ -202,7 +202,7 @@ pub(crate) fn taken(copy: u64, from: usize, to: usize, numbers: Option<Vec<u64>>
 /// Whether host copy `copy` holds `[from, to)` as final: every chunk under it
 /// final, and taken by this copy at its present number over that part.
 pub(crate) fn known(copy: u64, from: usize, to: usize) -> bool {
-    if !final_on() {
+    if !final_on() || crate::finals::overlaps(from, to) {
         return false;
     }
     let Some((first, last)) = chunks_of(from as u64, to as u64) else { return false };

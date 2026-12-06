@@ -5,6 +5,9 @@
 //! writes it (view creation and descriptor copies) and again when a draw
 //! reads it through a table and finds the slot changed.
 
+mod show_new;
+pub(crate) use show_new::{Cutoff, line as show_new_line, poll_retired_textures, show_new_later};
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -142,6 +145,7 @@ pub(crate) struct HostHeap {
     written: Vec<std::sync::atomic::AtomicU32>,
     /// The record (view index and generation) each slot was last made from.
     made: Made,
+    new_textures: Mutex<show_new::PendingTextures>,
     /// The same for a slot whose descriptor is made and stays (else 0): what
     /// [`HostHeap::mirror`] asks first, without the lock. Changed under it.
     quick: Vec<std::sync::atomic::AtomicU64>,
@@ -2157,6 +2161,7 @@ impl HostHeap {
                 .map(|_| std::sync::atomic::AtomicU32::new(0))
                 .collect(),
             made: Made::new(count as usize),
+            new_textures: Mutex::default(),
             quick: (0..count).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),
             copied: Mutex::new(Vec::new()),
             waiting: Mutex::default(),
@@ -2784,8 +2789,7 @@ impl HostHeap {
             let Some(view) = view_at(key as u32, (key >> 32) as u32) else {
                 continue;
             };
-            if let Some(kept) = make(&view, self.at(slot)) {
-                self.put(slot);
+            if let Ok(Some(kept)) = self.write_title(slot, key, &view, show_new::Write::Remake) {
                 self.keep(slot, kept);
                 remade += 1;
             }
@@ -2831,6 +2835,9 @@ impl HostHeap {
                     return false;
                 }
             }
+        }
+        if show_new_later() {
+            self.cancel_new_texture(index);
         }
         self.unmake(index);
         STALE[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2882,7 +2889,7 @@ impl HostHeap {
             let Some(shown) = self.made.get(index) else {
                 return false;
             };
-            if shown == key {
+            if shown == key || (show_new_later() && self.upload_waits_for_publication(index, key)) {
                 return false;
             }
             // (As `mirror`.)
@@ -2892,7 +2899,9 @@ impl HostHeap {
                 Kin::Same => true,
                 kin => kin.kept(keep_shown()),
             });
-            if shown == 0 || !kept {
+            if show_new_later() {
+                self.cancel_new_texture(index);
+            } else if shown == 0 || !kept {
                 #[cfg(feature = "diagnostics")]
                 note_before(index, shown, "neutral");
                 self.quick_is(index, 0);
@@ -3065,8 +3074,7 @@ impl HostHeap {
                 return false;
             };
             let stale = self.note_buffer(index, Some(&view), true);
-            if let Some(kept) = make(&view, self.at(index)) {
-                self.put(index);
+            if let Ok(Some(kept)) = self.write_title(index, key, &view, show_new::Write::Uploaded) {
                 self.quick_is(index, 0);
                 self.clear_twin(index);
                 self.made.set(index, key);
@@ -3126,10 +3134,11 @@ impl HostHeap {
                     continue;
                 }
             }
-            if let Some(kept) = make(&view, self.at(f.index)) {
+            if let Ok(Some(kept)) =
+                self.write_title(f.index, f.key, &view, show_new::Write::Uploaded)
+            {
                 #[cfg(feature = "diagnostics")]
                 note_before(f.index, shown, if f.late.is_some() { "shown after its upload" } else { "flip" });
-                self.put(f.index);
                 #[cfg(feature = "diagnostics")]
                 let was = shown;
                 self.quick_is(f.index, 0);
@@ -3202,6 +3211,9 @@ impl HostHeap {
             }
             let _made = self.made.lock(slot);
             if self.made.get(slot) == Some(key) {
+                if show_new_later() {
+                    self.cancel_stale_texture(slot, key);
+                }
                 self.unmake(slot);
             }
         }
@@ -4005,6 +4017,9 @@ impl HostHeap {
 
     /// Slot `index` now views `resource` (or nothing of the host's).
     fn keep(&self, index: u32, resource: Option<ID3D12Resource>) {
+        if show_new_later() && index < self.count && !self.sampler {
+            self.release_tile_owner(index, resource.as_ref());
+        }
         let Some(slot) = self.kept.get(index as usize) else {
             return;
         };
@@ -4020,7 +4035,11 @@ impl HostHeap {
         // A running submission may still read the old resource through
         // this slot.
         if let Some(old) = old {
-            crate::host::retire_resource(old);
+            if show_new_later() && index < self.count && !self.sampler {
+                show_new::retire(old);
+            } else {
+                crate::host::retire_resource(old);
+            }
         }
     }
 
@@ -4363,6 +4382,9 @@ impl HostHeap {
         let shown = self.made.get(index).unwrap_or(0);
         let view = (tag == VIEW_TAG).then(|| view_at(i, generation)).flatten();
         let Some(view) = view else {
+            if show_new_later() {
+                self.cancel_new_texture(index);
+            }
             // Not a view of ours (never written, or of a resource the
             // title released): nothing to read.
             if shown != 0 {
@@ -4427,16 +4449,25 @@ impl HostHeap {
                 note_before(index, shown, if later { "null, waits" } else { "at once" });
             }
             self.quick_is(index, 0);
-            self.made.set(index, if later { 0 } else { key });
+            let shown = if later { 0 } else { key };
+            if !show_new_later() {
+                self.made.set(index, shown);
+            }
             let kept = if later {
                 None
             } else {
-                make_twinned(&view, self.at(index), self.twin(index))
+                let Ok(kept) = self.write_title(index, key, &view, show_new::Write::Mirror) else {
+                    drop(held);
+                    self.unmake_stale(index, stale);
+                    return Some(view);
+                };
+                kept
             };
+            if show_new_later() {
+                self.made.set(index, shown);
+            }
             if kept.is_none() && !self.sampler {
                 null_for(&view, self.at(index));
-            }
-            if kept.is_some() || !self.sampler {
                 self.put(index);
             }
             self.twin_made(index, kept.is_some() && twinned(&view));
@@ -5270,6 +5301,17 @@ fn make_twinned(
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
     twin: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
 ) -> Option<Kept> {
+    make_with_owner(view, at, twin, None)
+}
+
+/// Returns the exact sampled texture owner when requested. It carries the
+/// publication cutoff and owns any reserved tiles behind the descriptor.
+fn make_with_owner(
+    view: &View,
+    at: D3D12_CPU_DESCRIPTOR_HANDLE,
+    twin: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
+    owner: Option<&mut Option<std::sync::Arc<crate::resource::HostTexture>>>,
+) -> Option<Kept> {
     let host = host()?;
     let device = &host.device;
     match view {
@@ -5375,7 +5417,11 @@ fn make_twinned(
                 // (Fox draw-cost, `VICTORY_VIEWS_BY_CONTENT`) Made, or copied
                 // from one made from the same texture and description.
                 texture_srv(device, texture, copy.serial, desc.as_ref(), at);
-                Some(Some(texture.clone()))
+                let texture = texture.clone();
+                if let Some(owner) = owner {
+                    *owner = Some(copy);
+                }
+                Some(Some(texture))
             } else if let (Some((data, len)), Some(desc)) =
                 (crate::resource::buffer_bytes(resource), desc)
             {
@@ -5458,7 +5504,7 @@ fn make_twinned(
         }
         View::Placed(unordered, resource, desc) => {
             if let Some(view) = placed_texture(view) {
-                return make(&view, at);
+                return make_with_owner(&view, at, None, owner);
             }
             const BUFFER: u32 = 1;
             if resource[0] != BUFFER {
@@ -6051,7 +6097,7 @@ mod tests {
     }
 
     /// The table of the first review, plus the counterexample it found: 100
-    /// bytes of buffer, an offset of 112 — the clamp this replaced viewed bytes
+    /// bytes of buffer, an offset of 112 â€” the clamp this replaced viewed bytes
     /// 96 to 99, which the request had asked nothing about.
     #[test]
     fn the_range_stays_inside_the_buffer() {

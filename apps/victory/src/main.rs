@@ -5,6 +5,8 @@
 
 mod census;
 mod inspect;
+#[cfg(windows)]
+mod finals;
 mod klbf_defaults; // Launcher settings for bare starts
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
@@ -168,6 +170,15 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    let result = run_cli();
+    #[cfg(windows)]
+    if result.is_err() {
+        victory_hle::modules::fidelityfx::dump_provider_trace();
+    }
+    result
+}
+
+fn run_cli() -> Result<()> {
     // Keep help and parse errors deferred until the diagnostics audio child has checked its env.
     let mut cli = Cli::try_parse();
     let mut launch_console = None;

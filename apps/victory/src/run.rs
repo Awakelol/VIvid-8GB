@@ -262,6 +262,14 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
+    #[cfg(windows)]
+    if victory_core::env::var("VICTORY_FINALS").as_deref() == Ok("1") {
+        // SAFETY: this image is mapped and its code has not started.
+        match unsafe { crate::finals::install(&image, hash.as_str()) } {
+            Ok(()) => eprintln!("streamed buffers: tracking placements and releases"),
+            Err(error) => eprintln!("streamed buffers: hooks disabled ({error})"),
+        }
+    }
     victory_loader::report_crashes();
     // Beside the run logs when our launcher names their folder (KLBF_LOG_DIR).
     victory_loader::log_crashes_to(crashes_log(victory_core::env::var_os("KLBF_LOG_DIR"), &temp));
@@ -291,9 +299,9 @@ pub fn run(
     unsafe { victory_hle::lockhook::install(image.base()) };
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls)? };
-    let code = main
-        .join()
-        .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
+    let joined = main.join();
+    victory_hle::log_frame_quality_at_exit();
+    let code = joined.map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
     println!("title exited with {code}");
     Ok(())
 }

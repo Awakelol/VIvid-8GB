@@ -5,9 +5,136 @@
 //! title's.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::ffi::c_void;
-
 use crate::object::This;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Copy, Debug)]
+struct Event {
+    operation: &'static str,
+    list: usize,
+    generation: u64,
+    fence: u64,
+}
+
+static TRACE: Mutex<std::collections::VecDeque<Event>> =
+    Mutex::new(std::collections::VecDeque::new());
+
+pub fn provider_event(operation: &'static str, list: usize, generation: u64, fence: u64) {
+    let mut trace = TRACE.lock().unwrap_or_else(|e| e.into_inner());
+    if trace.len() == 256 {
+        trace.pop_front();
+    }
+    trace.push_back(Event {
+        operation,
+        list,
+        generation,
+        fence,
+    });
+}
+
+pub fn dump_provider_trace() {
+    let events = std::mem::take(&mut *TRACE.lock().unwrap_or_else(|e| e.into_inner()));
+    for Event {
+        operation,
+        list,
+        generation,
+        fence,
+    } in events
+    {
+        tracing::error!(
+            operation,
+            list,
+            generation,
+            fence,
+            "FidelityFX recording history"
+        );
+    }
+}
+
+pub(crate) struct ProviderUse {
+    list: usize,
+    generation: u64,
+    fence: Arc<AtomicU64>,
+    submission: AtomicU64,
+    owner: Option<Arc<dyn Send + Sync>>,
+}
+
+impl ProviderUse {
+    pub(crate) fn submitted(&self, fence: u64) {
+        self.submission.fetch_max(fence, Ordering::Relaxed);
+        self.fence.fetch_max(fence, Ordering::Relaxed);
+        provider_event("submission", self.list, self.generation, fence);
+    }
+}
+
+impl Drop for ProviderUse {
+    fn drop(&mut self) {
+        let required = *self.submission.get_mut();
+        if required == 0 || self.owner.is_none() {
+            return;
+        }
+        let completed = crate::host::provider_fence_completed();
+        if completed == u64::MAX || completed < required {
+            // A failed host wait can reach recycle. Keep the native owner alive
+            // even if the failure handler unwinds through this destructor.
+            std::mem::forget(self.owner.take());
+            crate::host::fail(format_args!(
+                "a recorded FidelityFX call was released before fence {required} completed (observed {completed})"
+            ));
+        }
+    }
+}
+
+/// Owns the title reference through replay, including cancellation.
+pub struct TextureRef(usize);
+
+impl TextureRef {
+    /// # Safety
+    /// The caller owns a live title reference if this address names a texture.
+    pub unsafe fn acquire(address: usize) -> Option<Self> {
+        if !is_title_texture(address as _) {
+            return None;
+        }
+        // The caller owns a live title reference during this call.
+        crate::object::add_ref(address as _);
+        Some(Self(address))
+    }
+}
+
+impl Drop for TextureRef {
+    fn drop(&mut self) {
+        crate::resource::resource_release(self.0 as _);
+    }
+}
+
+pub struct ProviderTexture {
+    title: usize,
+    copy: Arc<crate::resource::HostTexture>,
+    write: bool,
+}
+
+impl ProviderTexture {
+    /// # Safety
+    /// The caller keeps the title object alive through preparation on its recording.
+    pub unsafe fn resolve(title: usize, write: bool) -> Option<Self> {
+        if !is_title_texture(title as _) {
+            return None;
+        }
+        let copy = crate::resource::host_copy(title as _)?;
+        let required = if write { 0x8 } else { 0x40 };
+        (crate::host::legal_for(copy.flags(), required) == required).then_some(Self {
+            title,
+            copy,
+            write,
+        })
+    }
+
+    pub fn address(&self) -> usize {
+        windows::core::Interface::as_raw(&self.copy.texture) as usize
+    }
+}
 
 /// The host `ID3D12Device` (no reference taken), if there is a host GPU.
 pub fn host_device() -> Option<*mut c_void> {
@@ -45,6 +172,36 @@ pub struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    pub fn keep_provider(
+        &self,
+        list: usize,
+        generation: u64,
+        fence: Arc<AtomicU64>,
+        owner: Option<Arc<dyn Send + Sync>>,
+    ) {
+        self.list.keep_provider(ProviderUse {
+            list,
+            generation,
+            fence,
+            submission: AtomicU64::default(),
+            owner,
+        });
+    }
+
+    pub fn prepare(&mut self, texture: &ProviderTexture) {
+        let title = texture.title as _;
+        let host = &texture.copy.texture;
+        if !texture.write && crate::texture::title_written(host) {
+            crate::texture::upload(self.list, title, host);
+        }
+        self.list.twin_use(title, false, texture.write);
+        self.list
+            .settle(&texture.copy, if texture.write { 0x8 } else { 0x40 });
+        if texture.write && crate::texture::title_written(host) {
+            crate::texture::host_written(title);
+        }
+    }
+
     /// The host `ID3D12GraphicsCommandList` (no reference taken).
     pub fn command_list(&self) -> *mut c_void {
         windows::core::Interface::as_raw(&self.list.list)
@@ -97,12 +254,48 @@ pub fn written_down(list: *const c_void) -> bool {
 /// what the title may change after this call returns (copy it now). `false`
 /// if the switch is off or `list` is not such a list.
 pub fn record_later(list: *const c_void, f: impl FnOnce(&mut Pass) + Send + 'static) -> bool {
+    record_deferred(list, false, f)
+}
+
+pub fn record_deferred(
+    list: *const c_void,
+    publish: bool,
+    f: impl FnOnce(&mut Pass) + Send + 'static,
+) -> bool {
     crate::list::thin::defer_external(
         list.cast_mut().cast(),
+        publish,
         Box::new(move |back: This| {
             if !record(back.cast(), f) {
                 tracing::warn!("a PC library's work written down found no host list where it was translated: left out");
             }
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_submitted_recording_keeps_the_provider_until_completion() {
+        let Some(host) = crate::host::host() else {
+            return;
+        };
+        let list = host.new_list().unwrap();
+        let owner = Arc::new(());
+        let weak = Arc::downgrade(&owner);
+        let fence = Arc::new(AtomicU64::new(0));
+        Pass { list: &list }.keep_provider(1, 7, fence.clone(), Some(owner));
+        list.close();
+        assert!(weak.upgrade().is_some());
+        assert_eq!(fence.load(Ordering::Relaxed), 0);
+        host.execute_sync_internal(&list);
+        let required = fence.load(Ordering::Relaxed);
+        assert_ne!(required, 0);
+        assert!((required..u64::MAX).contains(&crate::host::provider_fence_completed()));
+        assert!(weak.upgrade().is_some());
+        list.reset();
+        assert!(weak.upgrade().is_none());
+    }
 }

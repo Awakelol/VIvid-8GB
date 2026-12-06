@@ -74,21 +74,21 @@ pub const KEYS: &[&str] = &[
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PanelMode {
     Off,
-    Mini,
+    Compact,
     #[default]
     Standard,
-    Expanded,
+    Detailed,
 }
 
 impl PanelMode {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Mini, Self::Standard, Self::Expanded];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Compact, Self::Standard, Self::Detailed];
 
     pub fn key(self) -> &'static str {
-        ["off", "mini", "standard", "expanded"][self as usize]
+        ["off", "compact", "standard", "detailed"][self as usize]
     }
 
     pub fn label(self) -> &'static str {
-        ["OFF", "MINI", "STANDARD", "EXPANDED"][self as usize]
+        ["OFF", "COMPACT", "STANDARD", "DETAILED"][self as usize]
     }
 
     pub fn step(self, step: isize) -> Self {
@@ -106,6 +106,12 @@ impl PanelMode {
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
+        // "mini" and "expanded" are the 0.3.0 names, still read from saved settings.
+        let key = match key {
+            "mini" => "compact",
+            "expanded" => "detailed",
+            key => key,
+        };
         Self::ALL.into_iter().find(|mode| mode.key() == key)
     }
 
@@ -134,11 +140,13 @@ mod panel_mode_tests {
     fn panel_mode_cycles_only_when_enabled() {
         use PanelMode::*;
         let mut mode = Off;
-        for expected in [Mini, Standard, Expanded, Off] {
+        for expected in [Compact, Standard, Detailed, Off] {
             mode = mode.f3(true);
             assert_eq!(mode, expected);
         }
-        assert_eq!(Off.step(-1), Expanded);
+        assert_eq!(Off.step(-1), Detailed);
+        assert_eq!(PanelMode::from_key("mini"), Some(Compact));
+        assert_eq!(PanelMode::from_key("expanded"), Some(Detailed));
         assert_eq!(Standard.f3(false), Off);
         assert_eq!(Off.f3(false), Standard);
     }

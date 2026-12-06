@@ -230,7 +230,7 @@ pub(super) fn client_pixels() -> bool {
     settings_menu::open()
         || (r3::enabled() && settings_menu::panel_mode() != PanelMode::Off)
         || (settings_menu::panel_modes_enabled()
-            && settings_menu::panel_mode() == PanelMode::Expanded)
+            && settings_menu::panel_mode() == PanelMode::Detailed)
 }
 
 fn pressed() -> bool {
@@ -1168,7 +1168,7 @@ impl Panel {
             return;
         }
         let modes = settings_menu::panel_modes_enabled();
-        let expanded = mode == PanelMode::Expanded;
+        let expanded = mode == PanelMode::Detailed;
         let drawn = crate::draw::drawn();
         let gpu = || {
             super::CARD_BUSY_US
@@ -1263,6 +1263,7 @@ impl Panel {
                 .map(|idle| 100.0 - idle);
             let skipped = f64::from_bits(SKIPPED_DRAWS.load(Ordering::Relaxed));
             self.details = modes::Details {
+                frame_quality: super::frame_quality::panel(),
                 longest,
                 upscaler,
                 gpu_wait: wait
@@ -1315,8 +1316,8 @@ impl Panel {
                 let now = Instant::now();
                 match mode {
                     PanelMode::Off => None,
-                    PanelMode::Mini => Some(r3::mini(stats, &self.recent, now, timing)),
-                    PanelMode::Standard | PanelMode::Expanded => Some(r3::full(
+                    PanelMode::Compact => Some(r3::mini(stats, &self.recent, now, timing)),
+                    PanelMode::Standard | PanelMode::Detailed => Some(r3::full(
                         stats,
                         &self.details,
                         self.specs.as_ref(),
@@ -1325,13 +1326,13 @@ impl Panel {
                         now,
                         commit,
                         timing,
-                        mode == PanelMode::Expanded,
+                        mode == PanelMode::Detailed,
                     )),
                 }
             } else {
                 match mode {
                     PanelMode::Off => None,
-                    PanelMode::Mini => Some(modes::mini(stats)),
+                    PanelMode::Compact => Some(modes::mini(stats)),
                     PanelMode::Standard if settings_menu::panel_modes_enabled() => {
                         Some(modes::standard(stats, commit, self.history.spark, groups))
                     }
@@ -1339,7 +1340,7 @@ impl Panel {
                         let full = layout(stats, commit, self.history.spark);
                         Some(panel_groups(full, groups))
                     }
-                    PanelMode::Expanded => Some(modes::expanded(
+                    PanelMode::Detailed => Some(modes::expanded(
                         stats,
                         &self.details,
                         self.specs.as_ref(),
@@ -1546,7 +1547,8 @@ impl Panel {
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_RENDER_TARGET,
             )]);
-            list.OMSetRenderTargets(1, Some(&rtv), false, None);
+            list.OMSetRenderTargets(1, Some(&rtv.handle()), false, None);
+            drop(rtv);
             list.SetGraphicsRootSignature(&bitmap.root);
             list.SetPipelineState(&bitmap.pipeline);
             list.SetGraphicsRootShaderResourceView(0, bitmap.card.GetGPUVirtualAddress());

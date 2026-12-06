@@ -96,6 +96,10 @@ fn place(near_to: usize, code: &[u8]) -> Result<usize> {
         bail!("hook thunk too large");
     }
     let page = crate::tls::near(near_to, 0)?;
+    finish_page(page, code)
+}
+
+fn finish_page(page: *mut u8, code: &[u8]) -> Result<usize> {
     // SAFETY: a fresh writable page of ours, 4096 bytes.
     unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), page, code.len()) };
     let mut old = 0;
@@ -103,6 +107,8 @@ fn place(near_to: usize, code: &[u8]) -> Result<usize> {
     if unsafe { VirtualProtect(page as _, 4096, PAGE_EXECUTE_READ, &mut old) } == 0 {
         bail!("VirtualProtect(hook thunk) failed: {}", std::io::Error::last_os_error());
     }
+    // SAFETY: our executable page now contains the generated instructions.
+    unsafe { FlushInstructionCache(GetCurrentProcess(), page as _, code.len()) };
     Ok(page as usize)
 }
 
@@ -176,6 +182,91 @@ pub unsafe fn hook_entry(entry: usize, prologue: &[u8], before: Before) -> Resul
     jump.resize(prologue.len(), 0x90);
     // SAFETY: the caller's promise.
     unsafe { write_code(entry, &jump) }
+}
+
+/// One entry in a group installed before execution. For a displaced RIP-relative
+/// operand, the four displacement bytes must end at the instruction boundary.
+pub struct EntryHook<'a> {
+    pub address: usize,
+    pub expected: &'a [u8],
+    pub displacement: Option<usize>,
+    pub before: Before,
+}
+
+// Prepared pages are ours until the entire group is installed.
+struct PendingPage(*mut u8);
+
+impl Drop for PendingPage {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+        // SAFETY: this is an unpublished page allocated with VirtualAlloc.
+        unsafe { VirtualFree(self.0.cast(), 0, MEM_RELEASE) };
+    }
+}
+
+/// Checks every entry before changing code. The caller installs release entries first.
+///
+/// # Safety
+/// The ranges are live, readable mapped code and idle until this returns. The
+/// expected bytes are whole instructions with only the specified relocation,
+/// and no branch targets the interior of any span.
+pub unsafe fn hook_entries(entries: &[EntryHook<'_>]) -> Result<()> {
+    for (i, e) in entries.iter().enumerate() {
+        let end = e
+            .address
+            .checked_add(e.expected.len())
+            .ok_or_else(|| anyhow::anyhow!("invalid entry"))?;
+        if !(5..=128).contains(&e.expected.len())
+            || entries[..i]
+                .iter()
+                .any(|p| p.address < end && e.address < p.address + p.expected.len())
+            || e.displacement.is_some_and(|n| n > e.expected.len() - 4)
+        {
+            bail!("invalid hook span");
+        }
+        // SAFETY: validated mapped span supplied by caller.
+        if unsafe { std::slice::from_raw_parts(e.address as *const u8, e.expected.len()) }
+            != e.expected
+        {
+            bail!("entry bytes differ");
+        }
+    }
+    let mut jumps = Vec::with_capacity(entries.len());
+    let mut pages = Vec::with_capacity(entries.len());
+    for e in entries {
+        let mut code = before_thunk(e.before as usize, e.expected, e.address + e.expected.len());
+        let page = crate::tls::near(e.address, 0)?;
+        pages.push(PendingPage(page));
+        if let Some(n) = e.displacement {
+            // The displaced instructions immediately precede the final absolute jump.
+            let offset = code.len() - 14 - e.expected.len() + n;
+            let old = i32::from_le_bytes(e.expected[n..n + 4].try_into()?);
+            let target = (e.address + n + 4)
+                .checked_add_signed(old as isize)
+                .ok_or_else(|| anyhow::anyhow!("invalid relative operand"))?;
+            code[offset..offset + 4].copy_from_slice(&rel32(page as usize + offset + 4, target)?);
+        }
+        let target = finish_page(page, &code)?;
+        let mut jump = vec![0xE9];
+        jump.extend(rel32(e.address + 5, target)?);
+        jump.resize(e.expected.len(), 0x90);
+        jumps.push(jump);
+    }
+    for (i, (entry, jump)) in entries.iter().zip(&jumps).enumerate() {
+        // SAFETY: idle mapped image, checked above.
+        if let Err(error) = unsafe { write_code(entry.address, jump) } {
+            for prior in entries[..i].iter().rev() {
+                // SAFETY: still idle. A failed rollback must prevent title execution.
+                unsafe { write_code(prior.address, prior.expected) }.expect("restore hook entry");
+            }
+            return Err(error);
+        }
+    }
+    // Installed entry jumps own their thunks for the lifetime of the image.
+    for page in pages {
+        std::mem::forget(page);
+    }
+    Ok(())
 }
 
 /// Writes `new` over the code at `at` if the bytes there are `expected`
@@ -305,6 +396,41 @@ mod tests {
         assert_eq!((seen[0].rcx, seen[0].rdx, seen[0].r8, seen[0].r9), (1, 2, 3, 4));
         assert_eq!(seen[0].ret as usize, site + 5);
         assert_eq!((seen[1].rcx, seen[1].r9), (5, 8));
+    }
+
+    #[test]
+    fn grouped_entry_preserves_a_relative_load() {
+        unsafe extern "C" fn observe(_: *mut Regs) {}
+        // mov eax,[rip+1]; ret; data dword
+        let code = [0x8b, 0x05, 1, 0, 0, 0, 0xc3, 42, 0, 0, 0];
+        let entry = code_page(observe as *const () as usize, &code);
+        let site = EntryHook {
+            address: entry,
+            expected: &code[..6],
+            displacement: Some(2),
+            before: observe,
+        };
+        // SAFETY: our idle executable page, one full instruction and its only relative operand.
+        unsafe {
+            hook_entries(&[site]).unwrap();
+            let f: extern "C" fn() -> u32 = std::mem::transmute(entry);
+            assert_eq!(f(), 42);
+        }
+    }
+
+    #[test]
+    fn mismatched_group_leaves_earlier_entries_untouched() {
+        let bytes = [0x90u8; 16];
+        let site = |offset, expected| EntryHook {
+            address: bytes.as_ptr() as usize + offset,
+            expected,
+            displacement: None,
+            before: record,
+        };
+        let entries = [site(0, &[0x90; 5]), site(8, &[0xcc; 5])];
+        // SAFETY: both spans are readable and idle. The mismatch prevents patching.
+        assert!(unsafe { hook_entries(&entries) }.is_err());
+        assert_eq!(bytes, [0x90; 16]);
     }
 
     #[test]

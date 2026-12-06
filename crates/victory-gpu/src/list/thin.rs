@@ -83,7 +83,7 @@ type External = Box<dyn FnOnce(This) + Send>;
 /// With [`external_on`]: `work` is written down in title list `this`'s stream
 /// and done on the list it is translated into, at its place. `false` if
 /// `this` is not a list whose calls are written down, or is not recording.
-pub(crate) fn defer_external(this: This, work: External) -> bool {
+pub(crate) fn defer_external(this: This, publish: bool, work: External) -> bool {
     if !external_on() || !super::is_thin(this) {
         return false;
     }
@@ -93,6 +93,9 @@ pub(crate) fn defer_external(this: This, work: External) -> bool {
     }
     EXTERNALS[0].fetch_add(1, Relaxed);
     front.put(EXTERNAL, &[Box::into_raw(Box::new(work)) as u64]);
+    if publish {
+        front.hand_over();
+    }
     true
 }
 
@@ -101,6 +104,7 @@ pub(crate) fn defer_external(this: This, work: External) -> bool {
 /// than they were begun in, and the most frames later.
 static EXTERNALS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static LATE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static RECLAIMED: AtomicU64 = AtomicU64::new(0);
 
 /// Whether it is asked for.
 pub(crate) fn wanted() -> bool {
@@ -133,7 +137,25 @@ impl Front {
         {
             recording.abandoned.store(true, Release);
         }
-        self.words.clear();
+        let mut words = std::mem::take(&mut self.words);
+        let mut reclaimed = 0;
+        for (op, args) in commands(&words) {
+            // SAFETY: only the front owns these words. Handoff moves the
+            // whole stream out, and only the translator reads those owners.
+            unsafe {
+                match op {
+                    EXTERNAL => drop(Box::from_raw(args[0] as *mut External)),
+                    UPLOAD => drop(Box::from_raw(args[0] as *mut Upload)),
+                    _ => continue,
+                }
+            }
+            reclaimed += 1;
+        }
+        words.clear();
+        self.words = words;
+        if reclaimed != 0 {
+            RECLAIMED.fetch_add(reclaimed, Relaxed);
+        }
     }
 
     /// Begins a recording, with `pipeline` bound.
@@ -331,6 +353,14 @@ impl Drop for Recording {
                 STATS[3].fetch_add(1, Relaxed);
                 super::close(inner.back as This);
             }
+            if self.abandoned.load(Acquire) {
+                // SAFETY: the final recording owner has exclusive access to this
+                // unsubmitted back list, including parts cut at waits.
+                let back = unsafe { &*(inner.back as *const List) };
+                for host in back.host.iter().chain(back.earlier.iter().map(|part| &part.host)) {
+                    host.release_providers();
+                }
+            }
             held(&BACKS).push(inner.back);
         }
     }
@@ -430,8 +460,9 @@ pub(crate) fn line(frames: f64) {
     let [written, done, dropped] = EXTERNALS.each_ref().map(|s| s.swap(0, Relaxed));
     tracing::info!(
         "thin lists: {late} recordings ended translation in a later frame than they began (at most {most} frames later); \
-         library work on lists (VICTORY_THIN_EXTERNAL={}): {written} written down, {done} done at their place, {dropped} dropped with a recording let go of",
-        u8::from(external_on())
+         library work on lists (VICTORY_THIN_EXTERNAL={}): {written} written down, {done} done at their place, {dropped} dropped with a recording let go of, {} payloads reclaimed before handoff",
+        u8::from(external_on()),
+        RECLAIMED.swap(0, Relaxed)
     );
 }
 
@@ -755,15 +786,22 @@ extern "system" fn copy_texture_region_x(
     copy_texture_region(this, dst, x, y, z, src, source_box);
 }
 
+/// The calls of a stream: each op with its arguments.
+fn commands(mut stream: &[u64]) -> impl Iterator<Item = (u64, &[u64])> {
+    std::iter::from_fn(move || {
+        let (&header, rest) = stream.split_first()?;
+        let (args, next) = rest.split_at((header >> 16) as usize);
+        stream = next;
+        Some((header & 0xffff, args))
+    })
+}
+
 /// Makes the calls of a stream on `list`: how many, and whether the last one
 /// closed it. Once `left` says so only what must not be lost is done.
 fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool) {
-    let (mut i, mut calls, mut closed) = (0, 0, false);
+    let (mut calls, mut closed) = (0, false);
     let mut skip = left();
-    while i < stream.len() {
-        let (op, len) = (stream[i] & 0xffff, (stream[i] >> 16) as usize);
-        let w = &stream[i + 1..i + 1 + len];
-        i += 1 + len;
+    for (op, w) in commands(stream) {
         calls += 1;
         if calls % 64 == 0 {
             skip = left();
@@ -1028,6 +1066,58 @@ mod tests {
         translate(list, &stream, || true);
         assert!(!ran.load(Relaxed));
         assert_eq!(dropped.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn resetting_and_releasing_reclaim_only_the_unpublished_tail() {
+        struct Count(Arc<AtomicU64>);
+        impl Drop for Count {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Relaxed);
+            }
+        }
+        let dropped = Arc::new(AtomicU64::new(0));
+        let done = Arc::new(AtomicU64::new(0));
+        let wrote = |f: &mut Front| {
+            let count = Count(dropped.clone());
+            let done = done.clone();
+            let work: External = Box::new(move |_| {
+                let _keep = &count;
+                done.fetch_add(1, Relaxed);
+            });
+            f.put(EXTERNAL, &[Box::into_raw(Box::new(work)) as u64]);
+            let upload = Upload::new(16).unwrap();
+            f.put(UPLOAD, &[Box::into_raw(Box::new(upload)) as u64]);
+        };
+
+        let reclaimed = RECLAIMED.load(Relaxed);
+        let mut f = Front::default();
+        f.begin(0, std::ptr::null());
+        for cycle in 0..4 {
+            let recording = f.recording.as_ref().unwrap().clone();
+            // Stand in for the scheduled translator so no worker races the test.
+            held(&recording.inner).scheduled = true;
+            wrote(&mut f);
+            f.hand_over();
+            wrote(&mut f);
+            f.begin(0, std::ptr::null());
+            assert!(recording.abandoned.load(Acquire));
+            assert_eq!(dropped.load(Relaxed), 2 * cycle + 1);
+
+            let chunk = held(&recording.inner).chunks.pop_front().unwrap();
+            let back = super::super::boxed(0, std::ptr::null(), false, false);
+            let list = std::ptr::from_ref(back.as_ref()).cast();
+            // Translate the payloads after the initial RESET, without a device.
+            assert_eq!(translate(list, &chunk[2..], || false), (2, false));
+            assert_eq!(held(&back.uploads).len(), 1);
+            assert_eq!(done.load(Relaxed), cycle + 1);
+            assert_eq!(dropped.load(Relaxed), 2 * cycle + 2);
+        }
+        wrote(&mut f);
+        drop(f);
+        assert_eq!(dropped.load(Relaxed), 9);
+        assert_eq!(done.load(Relaxed), 4);
+        assert!(RECLAIMED.load(Relaxed) >= reclaimed + 10);
     }
 
     /// A view's record is the one at the call, also if its slot is written

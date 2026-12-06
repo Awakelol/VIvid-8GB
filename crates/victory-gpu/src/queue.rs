@@ -53,7 +53,11 @@ enum Held {
     Value(crate::list::ValueWait),
     /// A submission: the lists' host sides, taken from the title's lists
     /// (which it may reset meanwhile), and the order they run in.
-    Run(Vec<crate::list::Detached>, Vec<usize>),
+    Run(
+        Vec<crate::list::Detached>,
+        Vec<usize>,
+        Option<std::sync::Arc<PublicationWork>>,
+    ),
     /// A signal of the queue's, due after what it holds before it.
     Signal(usize, u64),
 }
@@ -133,7 +137,7 @@ fn forces() -> bool {
 /// lists. [`release_held`] runs the queue's line as far as the values are
 /// there, now and whenever a submission has run.
 #[cfg(windows)]
-fn submit_cut(this: This, lists: &[This]) {
+fn submit_cut(this: This, lists: &[This], ticket: Option<std::sync::Arc<PublicationWork>>) {
     let Some(host) = crate::host::host() else {
         return;
     };
@@ -196,7 +200,7 @@ fn submit_cut(this: This, lists: &[This]) {
             let mut held = lock(&queue(this).held);
             for (waits, taken, order) in parts {
                 held.extend(waits.into_iter().map(Held::Value));
-                held.push(Held::Run(taken, order));
+                held.push(Held::Run(taken, order, ticket.clone()));
             }
         }
         let mut waiting = lock(&WAITING);
@@ -213,7 +217,7 @@ fn submit_cut(this: This, lists: &[This]) {
 /// shortcut: a wait still holds its whole list, not only the commands
 /// after it; and lists named twice among those held stay in one piece.
 #[cfg(windows)]
-fn submit_split(this: This, lists: &[This]) {
+fn submit_split(this: This, lists: &[This], ticket: Option<std::sync::Arc<PublicationWork>>) {
     let Some(host) = crate::host::host() else {
         return;
     };
@@ -277,7 +281,7 @@ fn submit_split(this: This, lists: &[This]) {
             let waits: Vec<crate::list::ValueWait> = by[from..to].concat();
             pieces.extend(waits.into_iter().map(Held::Value));
             let (taken, order) = crate::list::detach(&lists[from..to]);
-            pieces.push(Held::Run(taken, order));
+            pieces.push(Held::Run(taken, order, ticket.clone()));
             from = to;
         }
         lock(&queue(this).held).extend(pieces);
@@ -359,7 +363,7 @@ pub(crate) fn release_held(all: bool) {
                             }
                         }
                     }
-                    Held::Run(lists, order) => {
+                    Held::Run(lists, order, _publishing) => {
                         #[cfg(feature = "diagnostics")]
                         crate::capture::op(q, || {
                             format!(
@@ -467,6 +471,57 @@ pub(crate) fn no_drain_here() {
 #[cfg(windows)]
 pub(crate) fn queued() -> u64 {
     behind::queued()
+}
+
+/// A ticket stays live until every part of a queued submission has a host
+/// serial or was discarded. Split and thin lists share the original ticket.
+#[cfg(windows)]
+pub(crate) struct PublicationWork(u64);
+
+#[cfg(windows)]
+struct PublicationQueue {
+    last: u64,
+    active: std::collections::BTreeSet<u64>,
+}
+
+#[cfg(windows)]
+static PUBLICATION_QUEUE: std::sync::Mutex<PublicationQueue> =
+    std::sync::Mutex::new(PublicationQueue {
+        last: 0,
+        active: std::collections::BTreeSet::new(),
+    });
+
+#[cfg(windows)]
+impl PublicationWork {
+    pub(crate) fn track() -> Option<std::sync::Arc<Self>> {
+        if !crate::descriptor::host::show_new_later() {
+            return None;
+        }
+        let mut queue = lock(&PUBLICATION_QUEUE);
+        queue.last += 1;
+        let ticket = queue.last;
+        queue.active.insert(ticket);
+        Some(std::sync::Arc::new(Self(ticket)))
+    }
+
+    pub(crate) fn queued_through() -> Option<u64> {
+        let queue = lock(&PUBLICATION_QUEUE);
+        (!queue.active.is_empty()).then_some(queue.last)
+    }
+
+    pub(crate) fn handed_off(through: u64) -> bool {
+        lock(&PUBLICATION_QUEUE)
+            .active
+            .first()
+            .is_none_or(|&oldest| oldest > through)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PublicationWork {
+    fn drop(&mut self) {
+        lock(&PUBLICATION_QUEUE).active.remove(&self.0);
+    }
 }
 
 /// For the frame-rate line.
@@ -594,16 +649,17 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+        let ticket = PublicationWork::track();
         if behind::on() && !this.is_null() {
-            behind::submit(this, lists);
+            behind::submit(this, lists, ticket);
             return;
         }
         if cuts() && !this.is_null() {
-            submit_cut(this, lists);
+            submit_cut(this, lists, ticket);
             return;
         }
         if waits() && split() && !this.is_null() {
-            submit_split(this, lists);
+            submit_split(this, lists, ticket);
             return;
         }
         // A list that waits for a memory value not there yet: the queue
@@ -624,7 +680,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         }
         let kept = hold(this, || {
             let (taken, order) = crate::list::detach(lists);
-            Held::Run(taken, order)
+            Held::Run(taken, order, ticket.clone())
         });
         // Diagnostics: the order submissions are made in, next to the
         // commands of the frame's `ops` file (which are in recording order).

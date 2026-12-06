@@ -242,12 +242,21 @@ pub extern "system" fn OutputDebugStringW(text: *const u16) {
 pub extern "C" fn exit(code: i32) -> ! {
     tracing::warn!(code, from = %host::callers(), "title exits");
     super::gameinput::stop_rumble();
+    #[cfg(windows)]
+    {
+        victory_gpu::log_frame_quality_at_exit();
+        if code != 0 {
+            super::fidelityfx::dump_provider_trace();
+        }
+    }
     host::exit(code)
 }
 
 /// The CRT's `abort` (also reached from `terminate`): logged like [`exit`].
 pub extern "C" fn abort() -> ! {
     tracing::error!(from = %host::callers(), "title aborts");
+    #[cfg(windows)]
+    super::fidelityfx::dump_provider_trace();
     host::abort()
 }
 
@@ -255,12 +264,16 @@ pub extern "C" fn abort() -> ! {
 /// the host's `abort`.
 pub extern "C" fn terminate() -> ! {
     tracing::error!(from = %host::callers(), "title calls terminate");
+    #[cfg(windows)]
+    super::fidelityfx::dump_provider_trace();
     host::abort()
 }
 
 /// See [`terminate`].
 pub extern "C" fn _invalid_parameter_noinfo_noreturn() -> ! {
     tracing::error!(from = %host::callers(), "title passed an invalid parameter");
+    #[cfg(windows)]
+    super::fidelityfx::dump_provider_trace();
     host::abort()
 }
 
@@ -274,6 +287,8 @@ pub extern "system" fn SetUnhandledExceptionFilter(filter: usize) -> usize {
 }
 
 extern "system" fn report_unhandled(info: *const c_void) -> i32 {
+    #[cfg(windows)]
+    super::fidelityfx::dump_provider_trace();
     host::report_unhandled(info);
     match TITLE_FILTER.load(std::sync::atomic::Ordering::Acquire) {
         0 => 0, // EXCEPTION_CONTINUE_SEARCH
@@ -291,6 +306,13 @@ pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 
     if process as isize == -1 {
         tracing::warn!(code, from = %host::callers(), "title terminates the process");
         super::gameinput::stop_rumble();
+        #[cfg(windows)]
+        {
+            victory_gpu::log_frame_quality_at_exit();
+            if code != 0 {
+                super::fidelityfx::dump_provider_trace();
+            }
+        }
     }
     host::terminate_process(process, code)
 }

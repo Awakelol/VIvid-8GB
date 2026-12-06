@@ -2634,13 +2634,15 @@ impl State {
         self.host_targets = Some(now);
         let rtvs: Vec<_> = views.iter().map(|(texture, desc)| host.rtv(*texture, desc.as_ref())).collect();
         let dsv = dsv.map(|(texture, record)| host.dsv(texture, record.depth_desc().as_ref()));
+        let handles: Vec<_> = rtvs.iter().map(crate::host::CpuView::handle).collect();
+        let depth_handle = dsv.as_ref().map(crate::host::CpuView::handle);
         // SAFETY: an open list; the views were just made.
         unsafe {
             list.list.OMSetRenderTargets(
-                rtvs.len() as u32,
-                (!rtvs.is_empty()).then_some(rtvs.as_ptr()),
+                handles.len() as u32,
+                (!handles.is_empty()).then_some(handles.as_ptr()),
                 false,
-                dsv.as_ref().map(std::ptr::from_ref),
+                depth_handle.as_ref().map(std::ptr::from_ref),
             )
         };
     }

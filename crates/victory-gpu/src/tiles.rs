@@ -198,6 +198,33 @@ pub(crate) fn given_total() -> u64 {
     STATS[2].load(Ordering::Relaxed)
 }
 
+pub(crate) fn ledger() -> [u64; 3] {
+    let pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+    let capacity = pool.iter().flatten().count() as u64 * u64::from(HEAP_TILES) * TILE;
+    let free = pool
+        .iter()
+        .flatten()
+        .map(|heap| u64::from(heap.free_tiles()) * TILE)
+        .sum();
+    [capacity, capacity - free, free]
+}
+
+pub(crate) fn release_empty(limit: usize) -> usize {
+    let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut released = 0;
+    for heap in &mut *pool {
+        if released == limit {
+            break;
+        }
+        if heap.as_ref().is_some_and(|h| h.free_tiles() == HEAP_TILES) {
+            *heap = None;
+            STATS[3].fetch_sub(u64::from(HEAP_TILES) * TILE, Ordering::Relaxed);
+            released += 1;
+        }
+    }
+    released
+}
+
 /// One heap of the pool and its free runs of tiles (first tile, tiles), in
 /// order, no two touching.
 struct Heap {
@@ -241,14 +268,19 @@ fn take(device: &ID3D12Device, count: u32) -> Option<(ID3D12Heap, usize, Vec<(u3
                 Alignment: 0,
                 Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES,
             };
-            let mut made: Option<ID3D12Heap> = None;
-            // SAFETY: plain creation; the out pointer is ours.
-            if let Err(e) = unsafe { device.CreateHeap::<ID3D12Heap>(&raw const desc, &raw mut made) } {
-                tracing::warn!(error = %e, "no heap for texture levels given on demand: those levels stay empty");
-                return None;
-            }
+            let heap = crate::card_memory::grow(desc.SizeInBytes, || {
+                let mut made: Option<ID3D12Heap> = None;
+                // SAFETY: plain creation; the out pointer is ours.
+                if let Err(e) =
+                    unsafe { device.CreateHeap::<ID3D12Heap>(&raw const desc, &raw mut made) }
+                {
+                    tracing::warn!(error = %e, "no heap for texture levels given on demand: those levels stay empty");
+                    return None;
+                }
+                made
+            })?;
             let fresh = Heap {
-                heap: made?,
+                heap,
                 free: vec![(0, HEAP_TILES)],
             };
             STATS[3].fetch_add(u64::from(HEAP_TILES) * TILE, Ordering::Relaxed);

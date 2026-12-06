@@ -152,6 +152,7 @@ impl Handoff {
         if let Some(heaps) = self.heaps.take() {
             drop(heaps);
             crate::descriptor::make_waiting();
+            crate::descriptor::publish_new_textures();
         }
         if let Some(slots) = self.slots.take() {
             slots.write(true);

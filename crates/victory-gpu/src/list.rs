@@ -465,6 +465,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
     }
     keep_idle(
         lists.into_iter().map(|Detached { host, _uploads, _state }| {
+            host.release_providers();
             // The descriptor slots and the upload memory its commands named.
             drop(_state);
             drop(_uploads);
@@ -487,6 +488,7 @@ pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
 #[cfg(windows)]
 pub(crate) fn recycle_landed(lists: Vec<Detached>, ran: &[usize]) {
     let hosts = lists.into_iter().map(|Detached { host, _uploads, _state }| {
+        host.release_providers();
         crate::host::retire((_state, _uploads, host.take_held()));
         host
     });
@@ -1700,7 +1702,7 @@ extern "system" fn clear_rtv(
                     State(RENDER_TARGET as i32),
                 )]);
             }
-            list.list.ClearRenderTargetView(rtv, color, rects);
+            list.list.ClearRenderTargetView(rtv.handle(), color, rects);
         }
     }
     #[cfg(not(windows))]
@@ -1748,8 +1750,13 @@ extern "system" fn clear_dsv(
         let dsv = host.dsv(texture, record.depth_desc().as_ref());
         // SAFETY: an open list, a fresh view of a live texture.
         unsafe {
-            list.list
-                .ClearDepthStencilView(dsv, D3D12_CLEAR_FLAGS(flags as i32 & 3), depth, stencil, rects)
+            list.list.ClearDepthStencilView(
+                dsv.handle(),
+                D3D12_CLEAR_FLAGS(flags as i32 & 3),
+                depth,
+                stencil,
+                rects,
+            )
         };
     }
     #[cfg(not(windows))]

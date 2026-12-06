@@ -1,4 +1,4 @@
-//! The stats panel (Mini, Standard, Expanded) and the settings menu, drawn from the design in
+//! The stats panel (Compact, Standard, Detailed) and the settings menu, drawn from the design in
 //! `spec.rs`: each surface starts as the design's element list and only the live parts (values,
 //! colours, bar widths, graph points, focus) are filled in here. `paint.rs` draws the result.
 
@@ -463,7 +463,20 @@ pub(super) fn full(
         return finish(p);
     }
 
-    // Expanded.
+    // Detailed.
+    if let Some((low, over100)) = d.frame_quality {
+        fitted(
+            &mut p,
+            "frame_quality",
+            &[&format!(
+                "1 MIN   0.1% LOW {} FPS   >100 MS: {over100}",
+                fps_text(low)
+            )],
+            TEXT_SECONDARY,
+        );
+    } else {
+        p.hide("frame_quality");
+    }
     let worst = data.worst();
     p.text(
         "worst_value",

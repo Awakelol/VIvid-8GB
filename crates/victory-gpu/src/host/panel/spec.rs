@@ -1335,6 +1335,23 @@ pub(super) static EXPANDED: Surface = Surface {
             },
         },
         Element {
+            id: "frame_quality",
+            x: 16.0,
+            y: 80.0,
+            w: 348.0,
+            h: 14.0,
+            colour: 0x9FB0C0,
+            glow: false,
+            shape: Shape::Text {
+                text: "",
+                font: Font::Regular,
+                size: 10.0,
+                align: Align::Left,
+                spacing: 0.0,
+                baseline: 90.0,
+            },
+        },
+        Element {
             id: "graph_33ms",
             x: 16.0,
             y: 144.7,

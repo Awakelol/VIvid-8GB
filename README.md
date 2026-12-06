@@ -22,7 +22,7 @@ You bring your own legally obtained copy of the game; nothing from the game is i
    .\scripts\play.ps1 -Community -Exe '<your game folder>'
    ```
 
-3. In game, press **F1** for the settings menu and **F3** for the stats panel.
+3. In game, press **F1** for the settings menu. **F3** shows the stats panel; press it again to switch between Compact, Standard, Detailed and Off.
 
 Community launchers work too: add this repository as a custom runner and pick Series X or Series S. The [tester guide](docs/TESTING.md) covers every option, including the optional DirectX 12 Agility SDK and AMD FSR.
 
@@ -37,7 +37,7 @@ Every default can be changed in the **F1** menu, which has presets from Ultra Pe
 
 ## Stats panel
 
-**F3** cycles the stats panel through Off, Mini, Standard and Expanded; the **Stats panel** page of the F1 menu picks the one shown at start. Mini is one line with FPS, 1% low, frame time and whether the GPU or the CPU is holding the frame rate back. Standard adds the frame-time graph, stutters, GPU, CPU, VRAM and RAM load and the active picture settings. Expanded adds where each frame's time goes, memory details, your PC's parts and two minutes of history. The panel sits at the top-left corner and scales with the window height.
+**F3** cycles the stats panel through Off, Compact, Standard and Detailed; the **Stats panel** page of the F1 menu picks the one shown at start. Compact is one line with FPS, 1% low, frame time and whether the GPU or the CPU is holding the frame rate back. Standard adds the frame-time graph, stutters, GPU, CPU, VRAM and RAM load and the active picture settings. Detailed adds where each frame's time goes, memory details, your PC's parts and two minutes of history. The panel sits at the top-left corner and scales with the window height.
 
 ## Performance
 

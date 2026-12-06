@@ -48,6 +48,7 @@ fn metric_colour(status: u32, accent: u32) -> u32 {
 
 #[derive(Default)]
 pub(super) struct Details {
+    pub frame_quality: Option<(f64, u64)>,
     pub longest: f64,
     pub upscaler: String,
     pub gpu_wait: Option<f64>,
@@ -517,7 +518,7 @@ pub(super) fn expanded(
 ) -> Layout {
     let mut panel = Layout::compact(EXPANDED_WIDTH);
     panel.pixel_sharp = true;
-    panel.pair("VIvid", "EXPANDED", TURQUOISE_SEA);
+    panel.pair("VIvid", "DETAILED", TURQUOISE_SEA);
     if perf {
         panel.section();
         let rate = fps(s);
@@ -541,6 +542,10 @@ pub(super) fn expanded(
             &format!("{} ms", decimal(d.longest)),
             frame_colour(d.longest),
         );
+        if let Some((low, over100)) = d.frame_quality {
+            panel.pair("0.1% LOW (1 MIN)", &decimal(low), fps_colour(low));
+            panel.pair("FRAMES >100 MS (1 MIN)", &over100.to_string(), NORMAL);
+        }
     }
     if profile {
         panel.section();
@@ -704,6 +709,7 @@ mod tests {
             stutters: 1000,
         };
         let details = Details {
+            frame_quality: None,
             longest: 650.0,
             upscaler: "FSR Ultra Perf".into(),
             gpu_wait: Some(55.0),

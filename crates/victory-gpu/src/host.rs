@@ -38,6 +38,96 @@ pub(crate) fn texture_state(state: u32) -> u32 {
 /// ring of host descriptors is enough.
 const RTV_RING: u32 = 1024;
 
+struct ViewRing {
+    next: AtomicU32,
+    live: Mutex<[usize; RTV_RING as usize]>,
+}
+
+impl ViewRing {
+    fn new() -> Self {
+        Self {
+            next: AtomicU32::new(0),
+            live: Mutex::new([0; RTV_RING as usize]),
+        }
+    }
+
+    fn reserve(&self) -> (ViewSlot<'_>, bool) {
+        // Choose the old ring's slot in the same critical section that marks
+        // it live. Even overflow views count against their original slot.
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = self.next.fetch_add(1, Ordering::Relaxed) % RTV_RING;
+        let count = &mut live[slot as usize];
+        let occupied = *count != 0;
+        *count += 1;
+        (ViewSlot { ring: self, slot }, occupied)
+    }
+}
+
+struct ViewSlot<'a> {
+    ring: &'a ViewRing,
+    slot: u32,
+}
+
+impl Drop for ViewSlot<'_> {
+    fn drop(&mut self) {
+        self.ring.live.lock().unwrap_or_else(|e| e.into_inner())[self.slot as usize] -= 1;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_slow_recorder_keeps_its_view_through_ring_wrap() {
+    let ring = ViewRing::new();
+    let (slow, occupied) = ring.reserve();
+    assert!(!occupied);
+    let overflow = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                for slot in 1..RTV_RING {
+                    let (view, occupied) = ring.reserve();
+                    assert_eq!(view.slot, slot);
+                    assert!(!occupied);
+                }
+                let (view, occupied) = ring.reserve();
+                assert_eq!(view.slot, slow.slot);
+                assert!(occupied);
+                view
+            })
+            .join()
+            .unwrap()
+    });
+    drop(slow);
+    for _ in 1..RTV_RING {
+        assert!(!ring.reserve().1);
+    }
+    assert!(ring.reserve().1);
+    drop(overflow);
+    for _ in 1..RTV_RING {
+        assert!(!ring.reserve().1);
+    }
+    assert!(!ring.reserve().1);
+}
+
+pub(crate) struct CpuView<'a> {
+    handle: D3D12_CPU_DESCRIPTOR_HANDLE,
+    _slot: Option<ViewSlot<'a>>,
+    _overflow: Option<ID3D12DescriptorHeap>,
+}
+
+impl CpuView<'_> {
+    pub(crate) fn handle(&self) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+        self.handle
+    }
+}
+
+static VIEW_REUSES: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+fn view_lease_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| victory_core::env::var_os("VICTORY_VIEW_LEASE").is_some_and(|v| v == "1"))
+}
+
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
     queue: ID3D12CommandQueue,
@@ -51,11 +141,11 @@ pub(crate) struct Host {
     /// A ring of depth views, used as `rtvs`.
     dsvs: ID3D12DescriptorHeap,
     dsv_size: u32,
-    next_dsv: AtomicU32,
+    dsv_ring: ViewRing,
     /// With `VICTORY_D3D12_DEBUG` set (diagnostics builds): the debug
     /// layer's messages.
     messages: Option<ID3D12InfoQueue>,
-    next_rtv: AtomicU32,
+    rtv_ring: ViewRing,
     presenter: Mutex<Option<Presenter>>,
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
@@ -598,14 +688,16 @@ fn sweep(aside: bool) {
         trim_spare_chunks_to(spare_under_pressure());
     }
     emergency_reclaim();
-    crate::pool::room(host().and_then(|h| h.video_memory()));
+    let memory = host().and_then(|h| h.video_memory());
+    crate::card_memory::sample(|| memory);
+    crate::pool::room(memory);
     crate::pipeline::trim_library();
     {
         let _looks = SWEEP_LOOKS.lock().unwrap_or_else(|e| e.into_inner());
         crate::shadow::let_go_idle();
         crate::texture::let_go_idle();
         crate::pool::trim();
-        crate::resource::let_go_idle();
+        crate::resource::let_go_idle_at_rest();
     }
     // (`VICTORY_LIST_POOL_IDLE_S`) Idle host lists and their allocators.
     crate::list::let_go_idle_lists();
@@ -633,7 +725,9 @@ fn recycle_aside() -> bool {
 }
 
 fn check_cleanup_wait(result: windows::Win32::Foundation::WAIT_EVENT, work: &str) {
-    if result != windows::Win32::Foundation::WAIT_OBJECT_0 && recycle_aside() {
+    if result != windows::Win32::Foundation::WAIT_OBJECT_0
+        && (recycle_aside() || crate::descriptor::host::show_new_later())
+    {
         fail(format_args!(
             "the event wait for {work} failed ({result:?})"
         ));
@@ -748,6 +842,7 @@ pub(crate) fn retire_resource(object: ID3D12Resource) {
         return;
     }
     RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
+    crate::card_memory::pending(&object);
     crate::drawmeter::lock(crate::drawmeter::L::Retired, retired_part()).push_back((started, Retired::Resource(object)));
 }
 
@@ -931,7 +1026,11 @@ pub(crate) fn removal_context() -> String {
 /// host device removed.
 pub(crate) fn log_removal_context() {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !(trail_on() || dred_any()) || SAID.swap(true, Ordering::Relaxed) {
+    if SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    crate::external::dump_provider_trace();
+    if !(trail_on() || dred_any()) {
         return;
     }
     tracing::error!("when the host device went: {}", removal_context());
@@ -1303,6 +1402,7 @@ pub fn on_failure(report: fn(&str) -> !) {
 /// the debug layer's first error, if any (`VICTORY_D3D12_DEBUG=1` in a
 /// diagnostics build names the command).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
+    crate::external::dump_provider_trace();
     let mut text = what.to_string();
     if let Some(host) = host() {
         // SAFETY: a plain query.
@@ -1334,6 +1434,12 @@ static HOST: OnceLock<Option<Host>> = OnceLock::new();
 #[cfg(feature = "diagnostics")]
 pub(crate) fn made_host() -> Option<&'static Host> {
     HOST.get()?.as_ref()
+}
+
+/// Completion on the direct queue that submits external provider recordings.
+pub(crate) fn provider_fence_completed() -> u64 {
+    // SAFETY: an existing provider recording owns a list from this host.
+    host().map_or(0, |host| unsafe { host.fence.GetCompletedValue() })
 }
 
 /// The host GPU, created on first use; `None` without one (a run then
@@ -1546,9 +1652,9 @@ fn create() -> windows::core::Result<Host> {
             rtv_size,
             dsvs,
             dsv_size,
-            next_dsv: AtomicU32::new(0),
+            dsv_ring: ViewRing::new(),
             messages,
-            next_rtv: AtomicU32::new(0),
+            rtv_ring: ViewRing::new(),
             presenter: Mutex::new(None),
             adapter,
             fallback_view: OnceLock::new(),
@@ -1775,6 +1881,7 @@ pub(crate) struct HostList {
     pub(crate) list: ID3D12GraphicsCommandList,
     /// Work for submission time, in recorded order.
     deferred: Mutex<Deferred>,
+    has_provider: std::sync::atomic::AtomicBool,
     /// Upload memory for data the list's draws make (expanded vertices),
     /// reused after a reset.
     scratch: Mutex<Scratch>,
@@ -2399,7 +2506,8 @@ fn record_plane_pass(
                 list.SetGraphicsRootSignature(&root);
                 list.SetPipelineState(&pipeline);
                 list.SetGraphicsRootDescriptorTable(0, gpu);
-                list.OMSetRenderTargets(0, None, false, Some(&target));
+                list.OMSetRenderTargets(0, None, false, Some(&target.handle()));
+                drop(target);
                 list.RSSetViewports(&[D3D12_VIEWPORT {
                     TopLeftX: 0.0,
                     TopLeftY: 0.0,
@@ -3178,6 +3286,7 @@ enum Step {
 /// the upload buffers its GPU commands read, kept until the list is reset.
 #[derive(Default)]
 struct Deferred {
+    providers: Vec<crate::external::ProviderUse>,
     /// Destination, source, bytes.
     copies: Vec<Step>,
     uploads: Vec<ID3D12Resource>,
@@ -5321,6 +5430,7 @@ pub(crate) mod aside;
 pub(crate) mod awake;
 pub(crate) mod heap_order;
 mod card_steps;
+pub(crate) mod frame_quality;
 pub(crate) mod indirects;
 mod panel;
 mod place;
@@ -5741,6 +5851,7 @@ impl Host {
                 allocator,
                 list,
                 deferred: Mutex::default(),
+                has_provider: Default::default(),
                 scratch: Mutex::default(),
                 fills: Mutex::new(None),
                 states: Mutex::default(),
@@ -7097,7 +7208,7 @@ impl Host {
                             stood(waiting);
                             working(true);
                         }
-                        Err(e) if recycle_aside() => {
+                        Err(e) if recycle_aside() || crate::descriptor::host::show_new_later() => {
                             fail(format_args!("submissions sent ahead not waited for ({e})"))
                         }
                         Err(e) => {
@@ -7247,6 +7358,7 @@ impl Host {
         late: bool,
         publish: bool,
     ) -> Option<(std::sync::MutexGuard<'a, u64>, Sent)> {
+        let publishing = crate::queue::PublicationWork::track();
         #[cfg(feature = "diagnostics")]
         let called = std::time::Instant::now();
         #[cfg(feature = "diagnostics")]
@@ -7384,11 +7496,13 @@ impl Host {
             }
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
+        crate::card_memory::sample(|| self.video_memory());
         let behind = late && flying();
         stage.next("submit: gathering what to ask about");
         #[cfg(feature = "diagnostics")]
         idle.at("submit: gathering what to ask about");
         let this_submission = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
+        drop(publishing);
         // The ranges shaders write are counted for it (with the relay).
         crate::shadow::preparing(this_submission);
         let started = std::time::Instant::now();
@@ -7578,6 +7692,7 @@ impl Host {
         // lists that may read them run.
         if !publish {
             crate::descriptor::make_waiting();
+            crate::descriptor::publish_new_textures();
         }
         // (`VICTORY_FILL_ASIDE`) The lists' table slots made by threads of ours.
         if crate::descriptor::fill::mode() != 0 {
@@ -7607,6 +7722,9 @@ impl Host {
         let sending = crate::timeline::ticks();
         if late {
             *submitted += 1;
+            for list in runs {
+                list.provider_submission(*submitted);
+            }
             #[cfg(feature = "diagnostics")]
             if let Some([front, behind]) = self.span_lists() {
                 trailing += 1;
@@ -7681,6 +7799,10 @@ impl Host {
         #[cfg(not(feature = "diagnostics"))]
         let groups = [&lists[..]];
         submitting(2, runs.len());
+        for (i, list) in runs.iter().enumerate() {
+            let fence = *submitted + if groups.len() > 1 { i as u64 + 1 } else { 1 };
+            list.provider_submission(fence);
+        }
         for (i, group) in groups.iter().enumerate() {
             *submitted += 1;
             let started = std::time::Instant::now();
@@ -7706,7 +7828,7 @@ impl Host {
                         stood(started);
                         working(true);
                     }
-                    Err(e) if recycle_aside() => {
+                    Err(e) if recycle_aside() || crate::descriptor::host::show_new_later() => {
                         fail(format_args!("host submission not waited for ({e})"))
                     }
                     Err(e) => tracing::warn!(error = %e, "host submission not waited for"),
@@ -7739,8 +7861,11 @@ impl Host {
             let _ = (i, started);
         }
         let _ = &firsts;
-        FINISHED.store(this_submission, Ordering::Release);
-        bury(this_submission);
+        let publish_after_device_check = crate::descriptor::host::show_new_later();
+        if !publish_after_device_check {
+            FINISHED.store(this_submission, Ordering::Release);
+            bury(this_submission);
+        }
         let gpu = prepared.elapsed();
         submission_us(0, (prepared - started).as_micros() as u64);
         submission_us(1, gpu.as_micros() as u64);
@@ -7769,6 +7894,11 @@ impl Host {
                 self.removal_data(runs),
                 last_notes(runs)
             ));
+        }
+        // A device-removal wake is not a successful publication fence.
+        if publish_after_device_check {
+            FINISHED.store(this_submission, Ordering::Release);
+            bury(this_submission);
         }
         submitting(3, runs.len());
         stage.next("submit: copying back");
@@ -8009,39 +8139,99 @@ impl Host {
         first_error
     }
 
-    /// A host render target view of `resource`, valid until it is recorded.
+    fn cpu_view<'a>(
+        &self,
+        ring: &'a ViewRing,
+        heap: &ID3D12DescriptorHeap,
+        step: u32,
+        kind: D3D12_DESCRIPTOR_HEAP_TYPE,
+    ) -> CpuView<'a> {
+        let (slot, lease, overflow) = if view_lease_on() {
+            let (lease, occupied) = ring.reserve();
+            if occupied {
+                VIEW_REUSES[usize::from(kind == D3D12_DESCRIPTOR_HEAP_TYPE_DSV)]
+                    .fetch_add(1, Ordering::Relaxed);
+                // SAFETY: a CPU-only descriptor heap of the requested type.
+                let overflow = unsafe {
+                    self.device
+                        .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                            Type: kind,
+                            NumDescriptors: 1,
+                            ..Default::default()
+                        })
+                }
+                .expect("could not make a CPU descriptor heap for a leased view");
+                (0, Some(lease), Some(overflow))
+            } else {
+                (lease.slot, Some(lease), None)
+            }
+        } else {
+            (
+                ring.next.fetch_add(1, Ordering::Relaxed) % RTV_RING,
+                None,
+                None,
+            )
+        };
+        // SAFETY: both heaps are live and the offset is within the selected heap.
+        let mut handle = unsafe {
+            overflow
+                .as_ref()
+                .unwrap_or(heap)
+                .GetCPUDescriptorHandleForHeapStart()
+        };
+        handle.ptr += (slot * step) as usize;
+        CpuView {
+            handle,
+            _slot: lease,
+            _overflow: overflow,
+        }
+    }
+
+    /// A host render target view of `resource`. Keep it through the recording call.
     pub(crate) fn rtv(
         &self,
         resource: Option<&ID3D12Resource>,
         desc: Option<&D3D12_RENDER_TARGET_VIEW_DESC>,
-    ) -> D3D12_CPU_DESCRIPTOR_HANDLE {
-        let slot = self.next_rtv.fetch_add(1, Ordering::Relaxed) % RTV_RING;
+    ) -> CpuView<'_> {
+        let view = self.cpu_view(
+            &self.rtv_ring,
+            &self.rtvs,
+            self.rtv_size,
+            D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+        );
         // SAFETY: a slot of our heap and a live resource, or none with a
         // description (a typed null view).
         unsafe {
-            let mut handle = self.rtvs.GetCPUDescriptorHandleForHeapStart();
-            handle.ptr += (slot * self.rtv_size) as usize;
-            self.device
-                .CreateRenderTargetView(resource, desc.map(|d| d as *const _), handle);
-            handle
+            self.device.CreateRenderTargetView(
+                resource,
+                desc.map(|d| d as *const _),
+                view.handle(),
+            );
         }
+        view
     }
 
-    /// A host depth view of `resource`, valid until it is recorded.
+    /// A host depth view of `resource`. Keep it through the recording call.
     pub(crate) fn dsv(
         &self,
         resource: &ID3D12Resource,
         desc: Option<&D3D12_DEPTH_STENCIL_VIEW_DESC>,
-    ) -> D3D12_CPU_DESCRIPTOR_HANDLE {
-        let slot = self.next_dsv.fetch_add(1, Ordering::Relaxed) % RTV_RING;
+    ) -> CpuView<'_> {
+        let view = self.cpu_view(
+            &self.dsv_ring,
+            &self.dsvs,
+            self.dsv_size,
+            D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+        );
         // SAFETY: a slot of our heap and a live resource.
         unsafe {
-            let mut handle = self.dsvs.GetCPUDescriptorHandleForHeapStart();
-            handle.ptr += (slot * self.dsv_size) as usize;
-            self.device
-                .CreateDepthStencilView(resource, desc.map(|d| d as *const _), handle);
-            handle
+            self.device.CreateDepthStencilView(
+                resource,
+                desc.map(|d| d as *const _),
+                view.handle(),
+            );
         }
+        view
     }
 
     /// 1-descriptor shader-visible CBV/SRV/UAV fallback heap for directly-indexed root signatures.
@@ -8341,6 +8531,7 @@ impl HostList {
         if let Some(fills) = self.fills.lock().unwrap_or_else(|e| e.into_inner()).take() {
             fills.wait(0);
         }
+        self.release_providers();
         *self.deferred() = Deferred::default();
         // Cleared, a table keeps the room of the list's biggest recording;
         // `KLBF_SHRINK_KEPT=1` makes one that only a burst needed anew.
@@ -8471,7 +8662,7 @@ impl HostList {
     /// as [`HostList::transition`] does a title resource's host copy, and
     /// records the barrier: for textures that are not a title resource's
     /// host copy (colour twins) and for the copies between the two.
-    fn settle(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) {
+    pub(crate) fn settle(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) {
         let wanted = legal_for(copy.flags(), wanted);
         self.changed_something();
         let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
@@ -8931,6 +9122,27 @@ impl HostList {
             deferred.kept.push(root.clone().into());
         }
         self.used_pipeline(name);
+    }
+
+    pub(crate) fn keep_provider(&self, provider: crate::external::ProviderUse) {
+        self.deferred().providers.push(provider);
+        self.has_provider.store(true, Ordering::Release);
+    }
+
+    /// The caller has discarded this recording or observed its final fence.
+    pub(crate) fn release_providers(&self) {
+        if self.has_provider.swap(false, Ordering::AcqRel) {
+            let uses = std::mem::take(&mut self.deferred().providers);
+            drop(uses);
+        }
+    }
+
+    fn provider_submission(&self, fence: u64) {
+        if self.has_provider.load(Ordering::Acquire) {
+            for provider in &self.deferred().providers {
+                provider.submitted(fence);
+            }
+        }
     }
 
     fn deferred(&self) -> std::sync::MutexGuard<'_, Deferred> {
@@ -11613,6 +11825,9 @@ fn copy_sizes_line(frames: f64) {
 }
 
 pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: bool) {
+    if title_dst {
+        crate::finals::written(dst as usize, len);
+    }
     if !title_dst
         && let Some((min, piece)) = wide_copy()
         && len >= min
@@ -11850,7 +12065,7 @@ pub(crate) fn read_there(src: *const u8, dst: &mut [u8]) -> usize {
 
 /// Copies `len` bytes from `src` to `dst` unless a source page is not
 /// readable.
-fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
+pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
     let _kinds = crate::pagekinds::Timed::new(crate::pagekinds::Work::CopyFromTitle, src as usize, len);
     crate::pagekinds::our_read(src as usize, len);
     // (V2, `VICTORY_SOFT_VIEWS`) Views the runtime keeps in its books alone
@@ -11926,6 +12141,7 @@ fn direct_writes() -> bool {
 /// Copies host memory into title memory after a submission (what shaders
 /// wrote), leaving pages that are not mapped alone.
 pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) {
+    crate::finals::written(dst as usize, len);
     use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // (V2, `VICTORY_SOFT_VIEWS`) Views in the runtime's books alone under the
@@ -12028,6 +12244,17 @@ impl Host {
                 &mut buffer,
             )
         };
+        if made.is_ok()
+            && let Some(buffer) = &buffer
+        {
+            crate::card_memory::committed(
+                &self.device,
+                buffer,
+                &desc,
+                &heap,
+                crate::card_memory::Purpose::Transfer,
+            );
+        }
         match made {
             Ok(()) => buffer,
             Err(e) => {
@@ -12038,11 +12265,19 @@ impl Host {
     }
 
     pub(crate) fn upload_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+        self.upload_allocation(size, false)
+    }
+
+    pub(crate) fn upload_allocation(
+        &self,
+        size: u64,
+        pooled: bool,
+    ) -> Option<(ID3D12Resource, *mut u8)> {
         // (KLBF_REBAR_UPLOAD) Straight into the card's memory when the CPU can map it; the upload heap otherwise.
         if rebar_upload()
             && self.mapped_card_memory()
             && card_upload_fits(size, self.video_memory())
-            && let Some(made) = self.mapped_card_buffer(size, false)
+            && let Some(made) = self.mapped_card_allocation(size, false, pooled)
         {
             return Some(made);
         }
@@ -12090,6 +12325,18 @@ impl Host {
         {
             crate::book::made(b, || "an upload buffer".into());
             crate::holders::mapped(b, data.cast(), size, "an upload buffer");
+        }
+        if !pooled
+            && made.is_ok()
+            && let Some(buffer) = &buffer
+        {
+            crate::card_memory::committed(
+                &self.device,
+                buffer,
+                &desc,
+                &heap,
+                crate::card_memory::Purpose::Transfer,
+            );
         }
         match made {
             Ok(()) => Some((buffer?, data.cast())),
@@ -12145,6 +12392,7 @@ struct Presenter {
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
 struct Meter {
+    finals_frames: u64,
     since: std::time::Instant,
     frames: u32,
     #[cfg(feature = "diagnostics")]
@@ -12162,10 +12410,10 @@ struct Meter {
 /// by a thread of ours ("victory-meter"), in order; their counters are read a
 /// moment later than the frames they are divided by (only logged). Unset or
 /// `0`: on the presenting thread, as before.
-fn meter_lines(lines: impl FnOnce() + Send + 'static) {
+fn meter_lines(started: std::time::Instant, lines: impl FnOnce() + Send + 'static) {
     static ON: OnceLock<bool> = OnceLock::new();
     let on = *ON.get_or_init(|| victory_core::env::var("VICTORY_METER_THREAD").is_ok_and(|v| v.trim() == "1"));
-    type Lines = Box<dyn FnOnce() + Send>;
+    type Lines = Box<dyn FnOnce(bool) + Send>;
     static TO: OnceLock<Option<Mutex<std::sync::mpsc::Sender<Lines>>>> = OnceLock::new();
     let to = on.then(|| {
         TO.get_or_init(|| {
@@ -12174,7 +12422,7 @@ fn meter_lines(lines: impl FnOnce() + Send + 'static) {
                 .name("victory-meter".into())
                 .spawn(move || {
                     for lines in from {
-                        lines();
+                        lines(true);
                     }
                 })
                 .ok()
@@ -12184,12 +12432,32 @@ fn meter_lines(lines: impl FnOnce() + Send + 'static) {
     });
     match to.flatten() {
         Some(to) => {
-            let lines: Lines = Box::new(lines);
-            if let Err(back) = to.lock().unwrap_or_else(|e| e.into_inner()).send(lines) {
-                (back.0)();
+            let present_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let lines: Lines = Box::new(move |worker| {
+                let work = std::time::Instant::now();
+                lines();
+                let work_ms = work.elapsed().as_secs_f64() * 1000.0;
+                if worker {
+                    tracing::info!(
+                        "frame meter work: {present_ms:.2} ms on the present thread, {work_ms:.2} ms on the meter thread"
+                    );
+                } else {
+                    let present_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    tracing::info!(
+                        "frame meter work: {present_ms:.2} ms on the present thread (meter thread unavailable)"
+                    );
+                }
+            });
+            let sent = to.lock().unwrap_or_else(|e| e.into_inner()).send(lines);
+            if let Err(back) = sent {
+                (back.0)(false);
             }
         }
-        None => lines(),
+        None => {
+            lines();
+            let present_ms = started.elapsed().as_secs_f64() * 1000.0;
+            tracing::info!("frame meter work: {present_ms:.2} ms on the present thread");
+        }
     }
 }
 
@@ -12197,6 +12465,7 @@ impl Meter {
     fn new() -> Self {
         let now = std::time::Instant::now();
         Meter {
+            finals_frames: 0,
             since: now,
             frames: 0,
             #[cfg(feature = "diagnostics")]
@@ -12212,6 +12481,7 @@ impl Meter {
     fn frame(&mut self, hwnd: HWND) {
         #[cfg(feature = "diagnostics")]
         tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), "present");
+        crate::descriptor::publish_new_textures();
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         self.frames += 1;
@@ -12220,12 +12490,15 @@ impl Meter {
             self.copy_stats_frames += 1;
         }
         let now = std::time::Instant::now();
+        frame_quality::present(now);
         self.frame_ms.push(now.duration_since(self.last).as_secs_f64() * 1000.0);
         self.last = now;
         let elapsed = now.duration_since(self.since);
         if elapsed < std::time::Duration::from_secs(1) {
             return;
         }
+        let started = std::time::Instant::now();
+        self.finals_frames += u64::from(self.frames);
         self.frame_ms.sort_by(f64::total_cmp);
         let low1 = crate::klbf_bench::low_pct_fps(&self.frame_ms, 0.01);
         self.frame_ms.clear();
@@ -12235,6 +12508,15 @@ impl Meter {
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
+        if view_lease_on() {
+            let [rtv, dsv] = VIEW_REUSES
+                .each_ref()
+                .map(|count| count.swap(0, Ordering::Relaxed));
+            tracing::info!(
+                "CPU views leased through recording (VICTORY_VIEW_LEASE=1): the old rings would have reused {rtv} live render target slots and {dsv} live depth slots in the last {:.1} s",
+                elapsed.as_secs_f64()
+            );
+        }
         // Of a frame, ms preparing submissions and ms waiting for the GPU.
         let [cpu, gpu] = [0, 1].map(|i| {
             SUBMISSION_US[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames
@@ -12259,6 +12541,9 @@ impl Meter {
         );
         crate::draw::wide_groups_line(frames);
         crate::shadow::exact_line(frames);
+        if crate::descriptor::host::show_new_later() {
+            crate::descriptor::host::show_new_line();
+        }
         crate::descriptor::sync_line(frames);
         late_line(frames);
         crate::queue::behind_line(frames);
@@ -12369,6 +12654,7 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            crate::finals::report(std::mem::take(&mut self.finals_frames));
             #[cfg(feature = "diagnostics")]
             let pipeline_drops = crate::pipeline::drop_report::take();
             #[cfg(feature = "diagnostics")]
@@ -12547,7 +12833,7 @@ impl Meter {
                 crate::pipeline::pending_report(frames);
             }
             };
-            meter_lines(lines);
+            meter_lines(started, lines);
         }
         // (ours) The caption the player sees (`klbf_bench::caption`, 27/11): "VIvid | F FPS [(base real)] | 1% L |
         // M ms | D draws | <profile and upscaler> | VRAM | RAM", fields at ' | ' as tools/*.sh split them.
@@ -12558,7 +12844,7 @@ impl Meter {
         static SETTER: std::sync::Once = std::sync::Once::new();
         // A benchmark run owns the title meanwhile (no figures during it).
         if !crate::klbf_bench::holds_title() {
-            // While pipelines are being made: "· compiling N shaders" (the frame line's counter).
+            // While pipelines are being made: "Â· compiling N shaders" (the frame line's counter).
             // (30 Nov, user) While our in-game panel is on screen it shows the figures: the title keeps only
             // the name (and the shader counter), never a second set. With the panel off (F3) the figures return here.
             let caption = crate::settings_menu::visuals().caption().unwrap_or_else(|| !panel::showing());
@@ -12660,7 +12946,7 @@ impl Host {
         let state_u32 = state;
         let p = presenter.as_mut()?;
         // DXGI stretches a back buffer that differs from the client area.
-        // Scale the scene first so the Expanded panel is blended in client pixels.
+        // Scale the scene first so the Detailed panel is blended in client pixels.
         let client = client_pixels.then(|| client_size(p.hwnd)).flatten();
         let scaled_scene = client
             .filter(|&size| size != source_size)
@@ -13225,6 +13511,17 @@ impl Host {
             crate::book::made(b, || "a shared buffer".into());
             crate::holders::mapped(b, data.cast(), size, "a shared buffer");
         }
+        if made.is_ok()
+            && let Some(buffer) = &buffer
+        {
+            crate::card_memory::committed(
+                &self.device,
+                buffer,
+                &desc,
+                &heap,
+                crate::card_memory::Purpose::Copies,
+            );
+        }
         match made {
             Ok(()) => Some((buffer?, data.cast())),
             Err(e) => {
@@ -13261,6 +13558,15 @@ impl Host {
     /// (with `written`) may write. The CPU should only write it: a read of the
     /// mapping crosses the bus a few bytes at a time.
     pub(crate) fn mapped_card_buffer(&self, size: u64, written: bool) -> Option<(ID3D12Resource, *mut u8)> {
+        self.mapped_card_allocation(size, written, false)
+    }
+
+    fn mapped_card_allocation(
+        &self,
+        size: u64,
+        written: bool,
+        pooled: bool,
+    ) -> Option<(ID3D12Resource, *mut u8)> {
         if !self.mapped_card_memory() {
             return None;
         }
@@ -13314,6 +13620,22 @@ impl Host {
         {
             crate::holders::mapped(b, data.cast(), size, "a buffer in card memory the CPU maps");
         }
+        if !pooled
+            && made.is_ok()
+            && let Some(buffer) = &buffer
+        {
+            crate::card_memory::committed(
+                &self.device,
+                buffer,
+                &desc,
+                &heap,
+                if written {
+                    crate::card_memory::Purpose::Copies
+                } else {
+                    crate::card_memory::Purpose::Transfer
+                },
+            );
+        }
         match made {
             Ok(()) => Some((buffer?, data.cast())),
             Err(e) => {
@@ -13362,7 +13684,22 @@ impl Host {
         if let Some(b) = &buffer {
             crate::book::made(b, || "an unordered access buffer".into());
         }
-        let made = made.and_then(|()| buffer.as_ref().map_or(Ok(()), |b| short_wait(&self.device, b, true)));
+        let made = made.and_then(|()| {
+            buffer
+                .as_ref()
+                .map_or(Ok(()), |b| short_wait(&self.device, b, true))
+        });
+        if made.is_ok()
+            && let Some(buffer) = &buffer
+        {
+            crate::card_memory::committed(
+                &self.device,
+                buffer,
+                &desc,
+                &heap,
+                crate::card_memory::Purpose::Buffers,
+            );
+        }
         match made {
             Ok(()) => buffer,
             Err(e) => {

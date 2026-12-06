@@ -43,6 +43,7 @@ pub(crate) struct Shadow {
     /// Per page of title memory from `start`'s on: the write-watch asking
     /// after which it was last copied (0: never).
     copied: Mutex<Vec<u64>>,
+    finals: Mutex<crate::finals::Held>,
     /// Two ranges of title memory taken whole, the last one and the longest,
     /// and the asking after which each was ([`Shadow::copy_stale`]). A page
     /// a range holds in part cannot say so in `copied`. Locked inside
@@ -457,6 +458,22 @@ fn reserve_card_bytes(bytes: &AtomicU64, size: u64, most: u64) -> bool {
         .is_ok()
 }
 
+fn optional_card_copy<T>(
+    host: &crate::host::Host,
+    size: u64,
+    make: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if crate::card_memory::copy_admission_enabled() {
+        let alignment = u64::from(
+            windows::Win32::Graphics::Direct3D12::D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
+        );
+        let bytes = size.max(1).checked_next_multiple_of(alignment)?;
+        crate::card_memory::admit_copy(bytes, || host.video_memory(), make)
+    } else {
+        make()
+    }
+}
+
 /// [`card_for`] in the card's own memory.
 fn card_room_for(size: u64) -> Option<ID3D12Resource> {
     if !cards() {
@@ -479,7 +496,8 @@ fn card_room_for(size: u64) -> Option<ID3D12Resource> {
     // (With `card_room_kept_on` the texture queue kept this copy's room
     // free, and the copy may go up to the queue's own line.)
     let hundredths = if card_room_kept_on() { 97 } else { 80 };
-    if let Some([budget, used, ..]) = card_budget_refusal(
+    if !crate::card_memory::copy_admission_enabled()
+        && let Some([budget, used, ..]) = card_budget_refusal(
         card_buffers_first(),
         || host.video_memory(),
         size,
@@ -510,8 +528,10 @@ fn card_room_for(size: u64) -> Option<ID3D12Resource> {
     if !reserve_card_bytes(&CARD_BYTES[0], size, most) {
         return None;
     }
-    let buffer = host.uav_buffer(size);
-    if buffer.is_none() {
+    let buffer = optional_card_copy(host, size, || host.uav_buffer(size));
+    if let Some(buffer) = &buffer {
+        crate::card_memory::copy_buffer(buffer);
+    } else {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
     }
     buffer
@@ -599,7 +619,8 @@ fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         return None;
     }
     let host = host()?;
-    if let Some([budget, used, ..]) = host.video_memory()
+    if !crate::card_memory::copy_admission_enabled()
+        && let Some([budget, used, ..]) = host.video_memory()
         && used + size > budget / 10 * 8
     {
         return None;
@@ -608,7 +629,7 @@ fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         WINDOW_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
         return None;
     }
-    let made = host.mapped_card_buffer(size, true);
+    let made = optional_card_copy(host, size, || host.mapped_card_buffer(size, true));
     if made.is_none() {
         WINDOW_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
     }
@@ -635,7 +656,8 @@ fn window_room_for(size: u64) -> Option<ID3D12Resource> {
     if !host.card_ready() {
         return None;
     }
-    if let Some([budget, used, ..]) = host.video_memory()
+    if !crate::card_memory::copy_admission_enabled()
+        && let Some([budget, used, ..]) = host.video_memory()
         && used + size > budget / 10 * 8
     {
         return None;
@@ -644,8 +666,10 @@ fn window_room_for(size: u64) -> Option<ID3D12Resource> {
         WINDOW_CARD_BYTES.fetch_sub(size, Ordering::Relaxed);
         return None;
     }
-    let buffer = host.uav_buffer(size);
-    if buffer.is_none() {
+    let buffer = optional_card_copy(host, size, || host.uav_buffer(size));
+    if let Some(buffer) = &buffer {
+        crate::card_memory::copy_buffer(buffer);
+    } else {
         WINDOW_CARD_BYTES.fetch_sub(size, Ordering::Relaxed);
     }
     buffer
@@ -3815,6 +3839,7 @@ impl Shadow {
         LIVE[0].fetch_add(1, Ordering::Relaxed);
         LIVE[1].fetch_add(len, Ordering::Relaxed);
         Shadow {
+            finals: Mutex::default(),
             landings: Mutex::default(),
             landing: Default::default(),
             width: Default::default(),
@@ -3866,6 +3891,7 @@ impl Shadow {
     /// before the submission (a copy per declared range and submission);
     /// a GPU-side dirty mask would save that if big ranges make it slow.
     pub(crate) fn gpu_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
+        crate::finals::written(address as usize, len.min(self.left(address)) as usize);
         // In place the shaders write title memory itself: no snapshot, no
         // compare, nothing to copy back, and no wait on its account.
         // shortcut: another host copy of the same bytes (a title buffer
@@ -3888,6 +3914,7 @@ impl Shadow {
     /// memory (fresh snapshots cost ~2.3 million page faults per world
     /// frame).
     pub(crate) fn writing(&self, address: usize, len: usize) {
+        crate::finals::written(address, len);
         if self.place.is_some() {
             return;
         }
@@ -4688,6 +4715,15 @@ impl Shadow {
         if from >= to {
             return true;
         }
+        let watch = self.watched.load(Ordering::Relaxed);
+        if let Some(known) = crate::finals::known(&self.finals, from, to, (watch != NOT_WATCHED, watch == GUARDED)) {
+            return known;
+        }
+        self.nothing_new_plain(from, to)
+    }
+
+    fn nothing_new_plain(&self, from: usize, to: usize) -> bool {
+        let start = self.start as usize;
         if !matches!(self.watched.load(Ordering::Relaxed), 1 | GUARDED) {
             return false;
         }
@@ -4741,6 +4777,32 @@ impl Shadow {
     /// [`Shadow::update`] of `[from, to)` (inside the buffer) where no
     /// shader writes.
     fn update_free(&self, from: usize, to: usize) -> usize {
+        let Some(registry) = crate::finals::registry() else { return self.update_plain(from, to) };
+        let watch = self.watched.load(Ordering::Relaxed);
+        crate::finals::refresh(
+            registry, &self.finals, from, to, (watch != NOT_WATCHED, watch == GUARDED),
+            |at, published| self.apply_final(at, published),
+            |a, b| if self.nothing_new_plain(a, b) { 0 } else { self.update_plain(a, b) },
+        ).unwrap_or_else(|| self.update_plain(from, to))
+    }
+
+    pub(super) fn apply_final(&self, at: usize, published: &[u8]) -> usize {
+        let offset = at - self.start as usize;
+        // SAFETY: update_now clipped this span to the shadow and excluded pending
+        // shader writes. Only the submission/refresh path writes the mapped copy.
+        let held = unsafe { std::slice::from_raw_parts_mut(self.data.add(offset), published.len()) };
+        let runs = changed_runs(published, held);
+        let mut copied = 0;
+        for &(a, len) in &runs {
+            held[a..a + len].copy_from_slice(&published[a..a + len]);
+            self.changed(offset + a, offset + a + len);
+            copied += len;
+        }
+        self.card_changed_runs(runs.into_iter().map(|(a, len)| (offset + a, offset + a + len)));
+        copied
+    }
+
+    fn update_plain(&self, from: usize, to: usize) -> usize {
         let filter = crate::knownwrites::filter_on();
         if self.watched.load(Ordering::Relaxed) != NOT_WATCHED {
             // (Coder J, `VICTORY_KNOWN_WRITES=1`) Pages the ledger answers are left out of the asking.

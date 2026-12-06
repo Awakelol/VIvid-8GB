@@ -297,7 +297,8 @@ pub(crate) fn draw_flash(host: &crate::host::Host, list: &ID3D12GraphicsCommandL
     let rtv = host.rtv(Some(back), None);
     // SAFETY: an open list; our live back buffer in the render target state.
     unsafe {
-        list.OMSetRenderTargets(1, Some(&rtv), false, None);
+        list.OMSetRenderTargets(1, Some(&rtv.handle()), false, None);
+        drop(rtv);
         list.SetGraphicsRootSignature(root);
         list.SetPipelineState(pso);
         list.SetGraphicsRoot32BitConstant(0, alpha.to_bits(), 0);

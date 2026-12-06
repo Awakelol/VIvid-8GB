@@ -62,6 +62,7 @@ pub mod device;
 mod draw;
 pub mod dxgi;
 pub mod fence;
+pub mod finals;
 pub mod frame;
 pub mod chunks; // F21 arena chunk meter (VICTORY_CHUNK_METER)
 #[cfg(windows)] pub mod framelog; // (fox port A) frame log, VICTORY_FRAME_LOG
@@ -77,6 +78,8 @@ mod book;
 mod holders; // (fox F) VICTORY_HOLDERS: which buffer of ours lies where in the PC's memory
 #[cfg(windows)]
 mod host;
+#[cfg(windows)]
+pub use host::frame_quality::log_run as log_frame_quality_at_exit;
 #[cfg(windows)]
 mod indirect;
 #[cfg(windows)]
@@ -116,6 +119,8 @@ mod sampler;
 pub mod shader_cache;
 #[cfg(windows)]
 mod memory;
+#[cfg(windows)]
+mod card_memory;
 #[cfg(windows)]
 mod shadow;
 // (Fox T) VICTORY_REFRESH_STALE=verify: the stale-page refresh's verify harness (W's hook calls it)
