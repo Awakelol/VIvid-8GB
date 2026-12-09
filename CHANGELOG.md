@@ -1,204 +1,127 @@
 # Changelog
 
-Changes by release. Every switch below is an environment variable; "off" means it changes nothing unless set.
+Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Next release
+## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 
-- The stats panel modes are now called Compact, Standard and Detailed (were Mini and Expanded). Saved settings carry over.
-- README: the stats panel is one line in the quick start.
-- The handler for AMD-only console instructions is rewritten from the instruction specification.
-- New experimental switches for card memory, frame quality logging and FSR, all off by default.
+Test build for AMD Radeon RX 6000 (RDNA 2), on top of 2026.12.05-amd-4.2. Shader recompile: yes.
 
-## v0.3.0 (5 Dec 2026)
+### Fixed
+- RX 6000: the AMD crash fix (`heap_first_lane`) only in pixel shaders; in compute shaders the first
+  thread's texture index went to every thread (crashes with damage effects and in cutscenes, #13;
+  probably the green water and lights) (5d7f95f).
+- RX 6000: compute 3e28ebd6128bd351 (first-cutscene crash) has its heap indices marked non-uniform,
+  on by default on RX 6000; `LARP_HEAP_NONUNIFORM` / `heap_nonuniform` to change the list (39da78c).
+- A second descriptor heap keeps its table until the GPU has run the list (22dd01b, from
+  gamingwithhomie/larp a3eef66).
+- Unfilled indirect draw and mesh records run empty; direct mesh dispatches are capped (e670613,
+  from gamingwithhomie/larp 037e2b7).
+- Boat mission: no hang after the binoculars scene (a128ae1, from gamingwithhomie/larp PR #103).
+- Pipeline wait no longer drops one-time colour-table and skin draws (fea84bb, from
+  gamingwithhomie/larp c048b3a, #335).
+- The device-removed data is logged before a crash stops the game (464871e).
 
-### Stats panel (F3)
-- New look for all three modes, drawn with smooth edges in Inter and JetBrains Mono and sized to the window height (720p is 1x), at the top-left corner.
-- Mini: FPS, 1% low, frame time, a small frame-time graph, and whether the GPU or the CPU is holding the frame rate back.
-- Standard: frame-time graph of the last 5 seconds with stutters (frames over 80 ms) marked, GPU, CPU, VRAM and RAM bars, a GPU-bound or CPU-bound box with the measured times, and the active picture settings.
-- Expanded: where each frame's time goes (GPU busy and GPU waiting on the CPU), load, render and memory details, your CPU, GPU and RAM, and two minutes of history for FPS, CPU, game RAM and VRAM.
-- `VICTORY_PANEL_R3=0` brings back the previous panel and menu.
+### Added
+- First-person view: F7 or the F10 menu (1337ebc, from gamingwithhomie/larp PR #86).
+- F10 menu: mouse and keyboard (Darner) on and off (464871e).
+- Frame generation without the HUD in the generated frames (d2a20de, from gamingwithhomie/larp
+  PR #84); off by default in the package (`fg_hudless`) after a crash report (#56).
+- `LARP_DSP_GAIN` and `LARP_DSP_CONVOLVE=0` against crackling sound (e49298a).
+- Package: launcher options Pipeline wait, CPU cores, Shader compile threads; `options.ini` keys
+  `pipeline_wait`, `cpu_cores`, `compile_threads`, `heap_nonuniform`, `fg_hudless`, `leave_out`.
 
-### Settings menu (F1)
-- Redesigned to match the panel: the preset card on top, one page at a time with its name and position, scrolling rows with LIVE badges for settings that change at once, help for the selected row, and four buttons (Close, Save for next start, Save and restart now, Save and close game).
-- Left and Right move between the two buttons of a line; restart-only rows are hidden when a restart is not possible.
-- Fixed: the menu no longer disappears a moment after it opens.
-- On for players: `scripts/play.ps1 -Community` now starts with the menu available (F1) and F3 cycling all panel modes.
+## [2026.12.05-amd-4.2] – 2026-12-05
 
-### Name and release
-- The project is now VIvid-8GB (github.com/Awakelol/VIvid-8GB); old links redirect.
-- The inherited branding is gone: window title, log lines, launcher texts and the release zip say VIvid. The save and cache folder is now Saved Games\VIvid; an existing older folder is still used, nothing is moved.
-- Releases are published only by hand.
+Back to the base that worked: **2026.12.05-amd-3 with the RX 6000 fix of test build 3**. amd-4 and
+amd-4.1 (upstream v1.1.0 merged) left characters drawn as their hair alone for some players and are
+withdrawn; their changes come back one at a time once that is found. Built on gamingwithhomie/larp
+v1.0.10.
 
-### Known issues
-- Long free-roam sessions on an 8 GB card can crash after 10 to 15 minutes, when video memory runs close to its limit. It happens with the stats panel off too.
+### Fixed
+- **AMD Radeon RX 6000 (RDNA 2) crash** ("device removed", exit -2005270523) a few seconds after
+  entering the world: descriptor heap indices are read as one value for the wave before their handle
+  is made (`heap_first_lane`, `LARP_HEAP_FIRST_LANE`). On by default on RX 6000 (AMD cards without
+  byte offset views); `on` in `options.ini` (or the launcher) also on other AMD cards, which helped an
+  RX 9000 that crashed at the gun shop. Found and measured on an RX 6750 XT by a tester.
 
-## v0.2.3 (5 Dec 2026)
+### Added
+- **Launcher** (`launcher.cmd`): a window to pick the console, frame rate, the AMD crash fix, mouse and
+  keyboard, shader wave width, FSR frame generation version and GPU crash data, then start the game;
+  it can also zip the logs for a bug report. Everything is kept in `options.ini`.
+- `logs\system.log` at each start: graphics card and driver, CPU, RAM, Windows (no user names).
+- `mesh_counts = exact` (`LARP_MESH_COUNTS`), a test switch ported from Darner; off, it did not fix
+  the RX 6000 crash.
 
-### Repository
-- Internal and outdated files are no longer part of the public repository: the instructions for AI coding agents, the team's internal findings log, the old milestone list, two start scripts tuned for other people's PCs, the old developer start script, and the ray-tracing, frame-replay and historical-reference notes. Measurements are summarised in this changelog.
+## [2026.12.05-amd-3] – 2026-12-05
 
-## v0.2.2 (5 Dec 2026)
+Same `larp.exe` as 2026.12.05-amd-2; the package changes.
 
-### Documentation
-- README: the version line is now just the current version and a link to this changelog.
-- README: a note for NVIDIA and Intel card owners (untested so far) and an open invitation to send test reports.
+### Added
+- **`gpu_debug = on`** in `options.ini` (`LARP_D3D12_DRED=1`): for each list of commands the runtime
+  keeps how far the card came and the shader programs it ran, so a crash ("device removed",
+  "device hung") names them in `logs\play.log` instead of "no breadcrumbs". Costs some speed;
+  turn it on only to send a log of a crash. Off by default.
 
-## v0.2.1 (5 Dec 2026)
+## [2026.12.05-amd-2] – 2026-12-05
 
-### Documentation and tidy
-- README rewritten for players and testers: requirements, quick start, the two profiles, one performance table, known issues and how to report them. Technical measurements stay in this changelog.
-- Known faults updated to version 0.2.0.
-- Removed files that were outdated or confusing for testers: the old product page, the parked launcher's page, a developer start shortcut, and a second findings page whose name differed only in capitals (a Windows checkout could not hold both). The agent instructions moved to `docs/AGENTS.md`; the contributor checks moved to the build guide.
+Based on gamingwithhomie/larp up to **v1.0.10**.
 
-## v0.2.0 (4 Dec 2026)
+### Added
+- **Darner mouse and keyboard** as an option (`darner_mouse = on` in `options.ini`, or `LARP_MNK=1`):
+  the mouse turns the camera 1:1 instead of emulating the right stick; mouse buttons follow the seat
+  (on foot, driving, flying). Click into the window to capture the mouse, **F6** lets it go and takes it
+  back, **[** and **]** change the sensitivity. Off by default; when on, the built-in mouse and keyboard
+  is not used. Port by IndianStalker of Darner's code (GPL-3.0).
+- **`bindings.ini`** beside `series-x.cmd` is read for the Darner keys without a switch
+  (`LARP_MNK_BINDINGS` still wins). The package ships one with Darner's defaults.
+- **Borderless fullscreen** in the F10 menu (on/off, takes effect at once, `LARP_BORDERLESS`).
+  Alt+Enter still switches.
+- **FSR frame generation version** can be pinned: `fsr_fg_version = 3.1 | 4.0` in `options.ini`
+  (`LARP_FSR_FG_VERSION`). A pin the runtime refuses falls back to its own pick.
+- **`LARP_FSR_VERSION=3`** pins the FSR upscaler to 3.1.6 (from gamingwithhomie's `amd-test`).
+- `options.ini`: `wave_lanes`, `darner_mouse`, `fsr_fg_version`.
+- The pipeline progress panel says that you can continue once the pipelines are compiled.
 
-### Speed
-- Thin lists draw the world with the title's upscaler on: the upscale dispatch is recorded with the list and run where it is
-  translated (`VICTORY_THIN_EXTERNAL=1`). Optional and off: `VICTORY_THIN_UPLOAD_ORDER=1`, `VICTORY_THIN_HEAP_ORDER=1` order a
-  frame's texture and heap-buffer passes ahead of the submissions that read them.
-- Series S profile: thin lists on by default (house walk 14.2 vs 10.1 fps, boat 16.0 vs 13.5 on an RX 7600 + Ryzen 7 5700X).
+### Changed
+- **English is the default language.** The OS language only when asked for (`LARP_LANGUAGE=auto`);
+  any language can still be picked in F10.
+- Merged gamingwithhomie/larp v1.0.7 to v1.0.10: water surface mosaic fix, letterbox/pillarbox on
+  16:10, 21:9 and 32:9 monitors, faster pipeline prewarm, indexed DirectStorage checks, phone call
+  audio, custom resolution fix, 7 UI languages, smoother built-in mouse look, stable shader cache keys
+  across line endings.
 
-### Interface
-- In-game settings menu (`VICTORY_SETTINGS=1`, F1): nine pages, presets from Ultra Performance to Ultra, help for every row,
-  save and close, save and restart; only changed values are saved.
-- The stats panel scales with the output height by default (`VICTORY_PANEL_SCALE=0` for the old fixed size).
+### Fixed (AMD Radeon)
+- **Faces and water:** compute programs that a card with 64-lane waves refused to translate (they were
+  dropped, 14 dispatches per frame) are now tried without their early-outs and skips, and, if still
+  refused, translated with the forms for 32-lane waves that are tested on NVIDIA. Every program that
+  translated before stays as it was.
+- Four replacement shaders made for 32-lane waves declare `WaveSize(32)`, so an AMD card runs them as
+  NVIDIA does.
+- **BVH builder atomic UAV fences** on AMD (`LARP_BVH_FENCES=0|1` overrides; from gamingwithhomie's
+  `amd-test`, a port of VIctory-Belobug-AMD / Darner).
 
-## v26.11.5 (28 Nov 2026)
+### Notes
+- Use the **complete ZIP**: `bin\larp.exe` belongs to the `bin\shader-replace` of the same package.
+- The first start translates every shader once (20 to 30 minutes).
+- Known: with frame generation on as a Series X, the HUD wobbles (it goes through the interpolation);
+  as a Series S it does not.
+- Tested on an AMD Radeon RX 7800 XT (RDNA 3) with ray tracing on.
 
-### Build and runtime options
-- Optional mimalloc allocator (`--features mimalloc`) and the `diagfast` profile; descriptor fills on our own threads
-  (`VICTORY_FILL_ASIDE=1`); guards without their lock (`VICTORY_GUARDS_FAST=1`); memory leak fixes
-  (`VICTORY_PLACED_PAD_IGNORE=1`, `VICTORY_OWNERLESS_VIEWS`, `VICTORY_LISTS_OPEN=1`, `VICTORY_BATCH_KEEP=1`);
-  physical pages in smaller sections (`VICTORY_SECTION_PAGES`); texture recheck (`VICTORY_TEX_RECHECK=1`);
-  audio DSP convolution (`VICTORY_DSP_CONVOLVE=1`; our phone-voice passthrough stays the default).
-  Keyboard and mouse, FSR upscaling, ambient lighting and water reflections remain available. The DLSS 1440p path is unavailable.
+## [2026.12.05-amd-fix] – 2026-12-05
 
-### Rendering
-- Trees, foliage, fences, wooden posts and signs no longer vanish or turn black: the raw views of buffers
-  that do not begin on 16 bytes, made for a list's own views, were set to null (372 to 575 a frame); they are
-  now moved to their bytes as the staged ones were. On by default; `KLBF_RAW_VIEW_FIX=0` turns it off.
-  Tracked in #142, #145.
+Based on gamingwithhomie/larp `1c2a608` with its changes up to `d5656ef3`.
 
-### Memory (off by default, Experimental tab)
-- `KLBF_8GB_SAFE=1`: texture uploads stop at 65 % of the card's budget instead of 90 %, for 8 GB cards
-  whose live budget drops once the world is up.
-- `KLBF_EMERGENCY_RECLAIM=1`: with under 2.5 GB of free commit, or the shared GPU memory at 88 % of its
-  budget, idle command memory and spare chunks are freed at once, before an allocation can fail with
-  0x8007000E.
+### Fixed (AMD Radeon)
+- **Black picture:** the descriptor heap is 1,000,000 views on every card, as on NVIDIA. On AMD it was
+  2,097,152, while the replacement shaders have the slots of a 1,000,000-view heap built in (the null
+  slots 606,782 and 999,999 and the heap view at 606,783): lighting and ray-traced shadows read other
+  views and the picture came out black. `LARP_VIEW_HEAP=uncapped` keeps the larger heap.
 
-### Stutter and memory (all off: set the switch to try)
-- `KLBF_SAMPLER_ORDER=1`: static samplers get the same place in the driver's table at every start, so the
-  driver's shader cache answers instead of compiling hundreds of pipelines again after each start.
-- `KLBF_PIPELINE_NOBLOCK=1`: a pipeline off the screen still being built is waited for 80 ms a frame, not
-  500, and not again until it is built (`VICTORY_PIPELINE_WAIT_MS` still sets the wait).
-- `KLBF_LIST_LAZY=1`: our command lists hold a driver list only while they record.
-- `KLBF_SHRINK_KEPT=1`: room only a burst needed is given back.
-- `KLBF_POOL_DISCARD_FRESH=1`, `KLBF_POOL_DISCARD_SOFT=1`: two finer rules for pool pages given back.
+### Added
+- `LARP_HOST_MAX_WAVE` (32 or 64): the wave width the shader translator assumes; the card's widest by
+  default.
 
-## v26.11.4 (27 Nov 2026)
-
-### Stability
-- The game no longer ends with "write to 0x0 at +0x2215c35" (or "+0x23cf683") a minute or two in, during the
-  opening movies: that was the title's own hang watchdog, set off while shaders were still being built. It is
-  now off; `KLBF_TITLE_WATCHDOG=1` keeps it. See #69 and #116.
-- crashes.log now names a refused graphics memory reservation (the cause behind the stop at +0x19f4f58).
-  See #136.
-
-### Download
-- The download archive extracts into one folder. Automatic updates use a flat archive with the same files.
-- Prefer to build it yourself? See the [build guide](docs/BUILD.md).
-- When a newer version is out, the big Play button becomes Update: one click updates and reopens the launcher.
-
-### Bench
-- Bench wherever you like: any save, any place. An optional "Where were you?" note (e.g. city driving) goes
-  on the card, in the result file and in the text to share; no fixed scene name any more.
-- The card shows a Save ID (a short fingerprint of the save it loaded): same ID, same starting point.
-- The card no longer lists the launcher itself among the experimental switches.
-- After a bench, Play in the reopened Settings window starts a normal game again: the bench switches now
-  reach only the benched game, not the launcher that stays open. See #147.
-
-### Controls
-- Keyboard and mouse: a click in the game takes the mouse for the camera (F9 or leaving the window lets it go);
-  keys by position, usual PC defaults, works beside a controller. New Controls tab in Settings: on/off,
-  sensitivity, invert, keys.
-- Rumble stops when the game loses focus or closes, and never runs more than 1 s without a refresh.
-  `KLBF_RUMBLE=0` turns it off.
-
-### Picture
-- Faces: no pipeline skipped for good while shaders are still compiling.
-- Trees and plants that flicker: `KLBF_TREE_FIX=1` (off by default) gives each list a larger budget.
-
-### Game window
-- The game window takes the keyboard focus at the start: F8, F10, F11 and Alt+F4 work without a click
-  first (the launcher lets it take the foreground; the log says "game window has the keyboard focus").
-- Borderless fullscreen: the black backdrop always stays behind the game (it could cover the picture).
-- F8: a short white flash and "Screenshot saved" in the caption, or "Screenshot failed: <reason>" in the
-  caption and the log. Never silent.
-- VRAM in the caption and on the bench card: used / installed as sold ("VRAM 10.6/16 GB"); DXGI's budget
-  only in the JSON.
-
-### Launcher
-- Every run's log in the launcher's logs folder under Saved Games (run-<date>.log, the last 10 kept) with crashes.log;
-  "Report a bug" points there, the user's profile hidden.
-- Beside the version: "Up to date", "Update available: ..." or "Couldn't check for updates".
-- The first-run desktop shortcut offer says whether the shortcut was created, and asks again after a failure.
-- The README says what to do if it doesn't start (Unblock the zip, or play.ps1 with PowerShell). The launcher
-  unblocks its own files.
-- A failed start is never silent: any launcher error is shown in a message box in front of everything and
-  written to `logs\launcher-error.txt`
-  (PowerShell version, execution policy, language mode, files still marked as downloaded).
-- The pipelines step runs only when runs wrote down new pipelines: the bench no longer prepares again.
-- Updates: the window reopens after an update, and the backup stays inside the build folder.
-- The settings window opens even when Windows blocks its helpers (screens, Add-Type).
-
-## v26.11.3 (27 Nov 2026)
-
-- The launcher moved from a VBScript starter to a command script after a Windows Defender false positive. An existing desktop shortcut is repaired automatically.
-
-## v26.11.2 (27 Nov 2026)
-
-- Hotfix: the launcher opened nothing on PCs where the small screen helper is blocked (antivirus, restricted Windows); it now opens with a fallback.
-
-## v26.11.1 (27 Nov 2026)
-
-Versions follow YY.MM.N (year, month, release of the month), like AMD's drivers.
-
-### Launcher settings
-- Version at the bottom left; when a newer release is out, "Update available" beside it: one click
-  downloads it, checks the zip and every file (SHA-256), swaps the files (put back on any failure) and
-  reopens Settings. Saves and settings are never touched.
-- Settings window on first start: profile X / S, AMD FSR 4 (RDNA 4) or FSR 3.1 (other cards) or the built-in
-  upscaler, presets Quality / Balanced / Performance / Ultra Performance, output size, frame generation (FG x2),
-  display (which monitor), window or borderless fullscreen, saved profiles.
-- Default for every PC: Profile X, FSR Ultra Performance, 3840x2160 output, no frame generation.
-  If FSR cannot start, the built-in upscaler is used.
-- "Your PC" panel: GPU generation, VRAM, RAM, screen, with a verdict per line.
-- Shaders prepared before the first start, with one progress bar from 0 to 100 %; the game never starts
-  without them. Cancel stops everything.
-- First start downloads the official Microsoft Agility SDK and AMD FidelityFX DLLs, checked by SHA-256.
-- Saves tab (slots, names hidden by default), backups before every launch and bench, copy / restore.
-- Data in the launcher's folder under Saved Games (saves, shader cache, settings); a one-time copy from older folders.
-- Quick tab: last bench card (copy image / copy text), shortcuts, desktop shortcut.
-- Paths, user and PC names are never shown unless "Show" is pressed.
-
-### In game
-- F8 screenshot (game image only, small watermark with the stats), F10 settings, F11 restart,
-  Alt+Enter borderless fullscreen (16:9 kept, black bars on wider screens).
-- Caption: `<launcher name> | 34 FPS (base 17) | 1% | ms | draws | profile, upscaler (render -> output) | VRAM | RAM (resident + shared)`.
-
-### Bench (BM-v1)
-- The card shows every launcher setting, the real FSR version, frames shown with frame generation
-  and the real ones ("base"), installed RAM, the save slot number.
-- A fade to black after lit frames is left out of the black-frame count (#124).
-
-### Fixes
-- RX 6000 (RDNA 2): the 2 GB aperture segment no longer fills (device loss at world load), see #127.
-- RX 9070 XT: AMD compiler crash at amdxc64.dll+0x861b9f fixed.
-- High-performance GPU chosen on laptops with two GPUs (#47).
-
-### Other launchers (victory.exe started directly)
-- Our universal defaults apply; F10 / F11 are left to the game; F8 and Alt+Enter stay.
-
-### Experimental switches (off)
-`KLBF_NIGHT_LIGHTS`, `KLBF_PORT_ALL`, `KLBF_BUFFER_NO_WAIT`, `KLBF_PRIORITY`, `KLBF_FPS_CAP=<fps>`,
-`KLBF_TEX_FIFO`, `KLBF_TEX_CAP`.
+### Notes
+- The first start translates every shader once.
+- Tested on an AMD Radeon RX 7800 XT (RDNA 3) with ray tracing on.
