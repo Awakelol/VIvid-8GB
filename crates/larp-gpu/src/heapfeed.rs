@@ -152,6 +152,14 @@ fn parse_direct(value: Option<&str>) -> u8 {
 /// where the card buffer has no mapping.
 static DIRECT: AtomicU8 = AtomicU8::new(0);
 
+/// Whether the fed graphics heap is written straight into the card buffer
+/// (mode 1 or 2 in effect: the start line's "1 in effect"), not what
+/// `LARP_HEAP_DIRECT` asked; false before the heap is fed and where no
+/// mapping could be had.
+pub fn direct_in_effect() -> bool {
+    DIRECT.load(Ordering::Acquire) != 0
+}
+
 /// Whether an announcement of `event` is written straight into the card
 /// buffer under mode `mode` ([`direct_asked`]).
 fn direct_for(mode: u8, event: Event) -> bool {

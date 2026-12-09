@@ -20,7 +20,27 @@ pub fn run(
 
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
+    // `console = ...` in vivid.ini takes the place of `--console`.
+    let console = match larp_core::vivid_ini::console().as_deref() {
+        None => console,
+        Some("series-s") => {
+            tracing::info!("vivid.ini: console = series-s, in place of --console");
+            Console::SeriesS
+        }
+        Some("series-x") => {
+            tracing::info!("vivid.ini: console = series-x, in place of --console");
+            Console::SeriesX
+        }
+        Some(other) => {
+            tracing::warn!(
+                "vivid.ini: console = {other} is neither series-s nor series-x; --console stays"
+            );
+            console
+        }
+    };
     let cfg = larp_core::Config::load()?;
+    // Caches the settings menu asked to clear, before any is opened.
+    larp_hle::modules::lifecycle::clear_pending_caches(&cfg.cache_dir);
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = larp_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();

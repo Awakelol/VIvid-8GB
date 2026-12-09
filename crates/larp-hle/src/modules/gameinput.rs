@@ -249,18 +249,21 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     }
 }
 
-/// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
-/// press shows or hides the panel. The title is not given the key.
+/// The performance panel's keys ([`PERF_KEYS`], `larp_gpu::overlay::perf`):
+/// each press of either shows or hides the panel. The title is not given
+/// them.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
-    const F9: u8 = 0x78;
     static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let held = keys.iter().any(|k| k.virtual_key == F9);
+    let held = keys.iter().any(|k| PERF_KEYS.contains(&k.virtual_key));
     if HELD.swap(held, Ordering::Relaxed) != held && held {
         larp_gpu::overlay::perf::toggle();
     }
-    keys.retain(|k| k.virtual_key != F9);
+    keys.retain(|k| !PERF_KEYS.contains(&k.virtual_key));
     keys
 }
+
+/// The performance panel's keys: F3 (VIvid's), and F9 as before.
+const PERF_KEYS: [u8; 2] = [0x72, 0x78];
 
 /// Diagnostics: F7 captures the next frame with its targets
 /// (`larp_gpu::capture::key`); F8, while the pass recorder is on
@@ -293,8 +296,10 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 /// the title gets pads at rest and no keys.
 fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<PadState>; PADS], Vec<KeyState>) {
     use crate::settings as menu;
-    // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
-    const KEYS: [(u8, u32); 11] = [
+    // Virtual keys: F1 (VIvid's) and F10, F7, the arrows, Enter, Escape,
+    // Tab, Page Up, Page Down.
+    const KEYS: [(u8, u32); 12] = [
+        (0x70, menu::TOGGLE),
         (0x79, menu::TOGGLE),
         (0x76, menu::FIRST_PERSON),
         (0x26, menu::UP),

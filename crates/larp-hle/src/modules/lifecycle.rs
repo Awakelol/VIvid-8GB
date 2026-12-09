@@ -74,6 +74,8 @@ pub extern "system" fn CreateWindowExW(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    // A top-level window is named VIvid, not with the title's own text.
+    let name = if parent.is_null() { w!("VIvid") } else { name };
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExW(
@@ -100,6 +102,8 @@ pub extern "system" fn CreateWindowExA(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    // A top-level window is named VIvid, not with the title's own text.
+    let name = if parent.is_null() { c"VIvid".as_ptr().cast() } else { name };
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExA(
@@ -323,6 +327,11 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
     let spawned = std::env::current_exe().and_then(|exe| {
         let mut command = std::process::Command::new(exe);
         command.args(&args);
+        // What vivid.ini put into this process's environment: the new
+        // process reads the file again, with the menu's changes.
+        for name in larp_core::vivid_ini::loaded() {
+            command.env_remove(name);
+        }
         if duplicated {
             command.env(RELAUNCHED_FROM, (me as usize).to_string());
         }
@@ -352,6 +361,104 @@ pub fn wait_for_previous() {
     unsafe {
         WaitForSingleObject(handle, 30_000);
         CloseHandle(handle);
+    }
+}
+
+/// The settings menu's "Save and restart": the title is suspended and
+/// ended as when it quits, and `larp` starts again with this run's
+/// arguments ([`relaunch`], which leaves out what vivid.ini set, so the new
+/// process reads the file again). Returns at once.
+pub fn restart_game() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    end_title("settings menu: restart", Box::new(move || relaunch(args)));
+}
+
+/// The settings menu's "Save and close game": the title is suspended and
+/// ended as when its window closes. Returns at once.
+pub fn close_game() {
+    end_title("settings menu: close game", Box::new(|| {}));
+}
+
+/// The settings menu's "Open settings folder": Explorer on the folder of
+/// the title's `settings.ini`; that file's path and vivid.ini's are
+/// logged.
+pub fn open_settings_folder() -> std::io::Result<()> {
+    let file = crate::runtime::title().settings_file();
+    let folder = file
+        .parent()
+        .filter(|f| f.is_dir())
+        .ok_or_else(|| std::io::Error::other(format!("no folder for {}", file.display())))?
+        .to_path_buf();
+    let vivid =
+        larp_core::vivid_ini::path().map_or("not known".to_owned(), |p| p.display().to_string());
+    tracing::info!(settings = %file.display(), vivid_ini = %vivid, "settings menu: the settings folder opened");
+    std::process::Command::new("explorer.exe").arg(&folder).spawn().map(drop).inspect_err(|e| {
+        tracing::warn!(%e, folder = %folder.display(), "settings menu: the settings folder could not be opened");
+    })
+}
+
+/// The mark in the cache's folder that asks the next start to set the
+/// translated shaders and the compiled pipelines aside: the folders still
+/// to move, one a line.
+const CLEAR_MARK: &str = "clear-shaders.pending";
+/// The cache's folders "Clear shaders" sets aside.
+const CLEARED: [&str; 2] = ["shaders", "pipelines"];
+
+/// The settings menu's "Clear shaders and restart": marks the cache so that
+/// the next start moves its `shaders` and `pipelines` folders aside
+/// ([`clear_pending_caches`]), then restarts ([`restart_game`]). Nothing
+/// is moved while this process runs: it holds those files open, and its
+/// end writes the compiled pipelines once more. Not restarted when the
+/// mark cannot be written.
+pub fn clear_shaders_and_restart() -> std::io::Result<()> {
+    let cfg = larp_core::Config::load().map_err(std::io::Error::other)?;
+    let mark = cfg.cache_dir.join(CLEAR_MARK);
+    std::fs::write(&mark, CLEARED.join("\n") + "\n").inspect_err(|e| {
+        tracing::warn!(%e, mark = %mark.display(), "settings menu: clear shaders: the mark could not be written; no restart");
+    })?;
+    tracing::info!(mark = %mark.display(), "settings menu: clear shaders: the next start sets them aside");
+    restart_game();
+    Ok(())
+}
+
+/// At the start, before the caches are opened: the folders a
+/// "Clear shaders" asked for are renamed `<name>.old-<seconds since 1970>`
+/// in the cache's folder (kept, not deleted: the user deletes them). A
+/// folder that cannot be renamed (another process still has a file of it
+/// open) stays in use for this run and stays in the mark, so the next
+/// start tries again; the mark goes once all are moved.
+pub fn clear_pending_caches(cache_dir: &std::path::Path) {
+    let mark = cache_dir.join(CLEAR_MARK);
+    let Ok(text) = std::fs::read_to_string(&mark) else {
+        return;
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut left = Vec::new();
+    for name in text.lines().map(str::trim).filter(|n| CLEARED.contains(n)) {
+        let from = cache_dir.join(name);
+        if !from.exists() {
+            continue;
+        }
+        let to = cache_dir.join(format!("{name}.old-{stamp}"));
+        match std::fs::rename(&from, &to) {
+            Ok(()) => {
+                tracing::info!(from = %from.display(), to = %to.display(), "clear shaders: set aside")
+            }
+            Err(e) => {
+                tracing::warn!(%e, folder = %from.display(), "clear shaders: could not be set aside (in use?); kept for this run, tried again at the next start");
+                left.push(name);
+            }
+        }
+    }
+    let done = if left.is_empty() {
+        std::fs::remove_file(&mark)
+    } else {
+        std::fs::write(&mark, left.join("\n") + "\n")
+    };
+    if let Err(e) = done {
+        tracing::warn!(%e, mark = %mark.display(), "clear shaders: the mark could not be updated");
     }
 }
 

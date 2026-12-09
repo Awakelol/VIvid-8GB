@@ -13334,8 +13334,6 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
-    /// The caption the window had, once read.
-    caption: Option<Vec<u16>>,
     plots: Plots,
 }
 
@@ -13351,7 +13349,6 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
-            caption: None,
             plots: Plots::new(),
         }
     }
@@ -13513,7 +13510,7 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
+        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb, draws);
         crate::hostmem::second();
         crate::heapfeed::line(frames);
         copy_line(frames);
@@ -13579,6 +13576,7 @@ impl Meter {
             self.logged = std::time::Instant::now();
             self.intervals_line();
             crate::reflex::line();
+            crate::dlss::render_line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
@@ -13705,17 +13703,9 @@ impl Meter {
                 }
             }
         }
-        if self.caption.is_none() {
-            // The window's own text, read without a message.
-            let mut buffer = vec![0u16; 512];
-            // SAFETY: a window handle and a buffer of that length.
-            let n = unsafe { InternalGetWindowText(hwnd, &mut buffer) };
-            buffer.truncate(n.max(0) as usize);
-            self.caption = Some(buffer);
-        }
-        let Some(caption) = &self.caption else { return };
-        let text = format!(" | larp {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
-        let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
+        // VIvid's name, not the title's own window text.
+        let text = format!("VIvid | {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let mut text: Vec<u16> = text.encode_utf16().collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
         // which may not pump for a while), so a thread of ours does it and

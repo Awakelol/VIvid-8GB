@@ -25,6 +25,8 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+mod v2;
+
 /// Toggles of the panel so far, odd while it shows; [`UNREAD`] until the
 /// environment was read.
 static TOGGLES: AtomicU32 = AtomicU32::new(UNREAD);
@@ -41,12 +43,44 @@ fn toggles() -> u32 {
     TOGGLES.load(Ordering::Acquire)
 }
 
-/// Shows the panel if it is hidden, hides it if it shows.
+/// The VIvid panel's size while it shows: 0 Mini, 1 Standard, 2 Expanded;
+/// [`UNREAD`] until `LARP_PANEL_SIZE` was read.
+static SIZE: AtomicU32 = AtomicU32::new(UNREAD);
+
+/// [`SIZE`], read from the environment the first time.
+fn size_step() -> u32 {
+    let s = SIZE.load(Ordering::Acquire);
+    if s != UNREAD {
+        return s;
+    }
+    let first = match v2::size_from_env() {
+        crate::overlay::vivid::Size::Mini => 0,
+        crate::overlay::vivid::Size::Standard => 1,
+        crate::overlay::vivid::Size::Expanded | crate::overlay::vivid::Size::Settings => 2,
+    };
+    let _ = SIZE.compare_exchange(UNREAD, first, Ordering::AcqRel, Ordering::Acquire);
+    SIZE.load(Ordering::Acquire)
+}
+
+/// The panel key. The VIvid panel steps Off, Mini, Standard, Expanded and
+/// back to Off; the classic panel (`LARP_PERF_CLASSIC=1`) shows or hides.
 pub fn toggle() {
     toggles();
+    size_step();
     // Under the sampler's lock, so that a panel being made as it is hidden
     // is not shown after.
-    let _sampler = sampler::lock();
+    let mut sampler = sampler::lock();
+    let shows = TOGGLES.load(Ordering::Acquire) % 2 == 1;
+    if !classic() {
+        if shows && SIZE.load(Ordering::Acquire) < 2 {
+            SIZE.fetch_add(1, Ordering::AcqRel);
+            sampler::redraw(&mut sampler);
+            return;
+        }
+        if !shows {
+            SIZE.store(0, Ordering::Release);
+        }
+    }
     if TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1) % 2 == 0 {
         super::hide_corner();
     }
@@ -54,6 +88,33 @@ pub fn toggle() {
 
 /// Swap chain presents so far, on either path (the title's frames, and
 /// frame generation's own with them).
+/// The panel's mode: 0 off, then 1 Mini (Compact), 2 Standard, 3 Expanded
+/// (Detailed).
+pub fn mode() -> u32 {
+    let shows = toggles() % 2 == 1;
+    if shows { size_step() + 1 } else { 0 }
+}
+
+/// Sets the panel's mode ([`mode`]) from the next drawing on.
+pub fn set_mode(mode: u32) {
+    toggles();
+    size_step();
+    let mut sampler = sampler::lock();
+    let shows = TOGGLES.load(Ordering::Acquire) % 2 == 1;
+    if mode == 0 {
+        if shows {
+            TOGGLES.fetch_add(1, Ordering::AcqRel);
+            super::hide_corner();
+        }
+        return;
+    }
+    SIZE.store(mode.min(3) - 1, Ordering::Release);
+    if !shows {
+        TOGGLES.fetch_add(1, Ordering::AcqRel);
+    }
+    sampler::redraw(&mut sampler);
+}
+
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
 /// A swap chain present was made.
@@ -66,11 +127,21 @@ pub(crate) fn presented() {
 /// memory a frame copied.
 static BUSY: AtomicU32 = AtomicU32::new(u32::MAX);
 static COPIED: AtomicU32 = AtomicU32::new(u32::MAX);
+/// The draws a frame made in the frame line's last second (f32 bits).
+static DRAWS: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// The frame line's figures of the second just counted (`host`'s meter).
-pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
+pub(crate) fn second(busy_percent: f64, copied_mb: f64, draws: f64) {
     BUSY.store((busy_percent as f32).to_bits(), Ordering::Relaxed);
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
+    DRAWS.store((draws as f32).to_bits(), Ordering::Relaxed);
+}
+
+/// Whether the corner shows the rows panel of before the VIvid panel
+/// (`LARP_PERF_CLASSIC=1`).
+fn classic() -> bool {
+    static CLASSIC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CLASSIC.get_or_init(|| std::env::var("LARP_PERF_CLASSIC").is_ok_and(|v| !matches!(v.trim(), "" | "0")))
 }
 
 pub(crate) use sampler::frame;
@@ -82,7 +153,7 @@ mod sampler {
 
     use super::super::{Band, Panel, Row, Span, Tone};
     use crate::hostmem::{Place, Pool};
-    use super::{BUSY, COPIED, Ordering, PRESENTS, TOGGLES, toggles};
+    use super::{AtomicU32, BUSY, COPIED, DRAWS, Ordering, PRESENTS, TOGGLES, classic, toggles};
 
     /// The panel's width in characters, enough for "resolution" and a
     /// render and output size of 4K. The graph has a bar for each three
@@ -145,12 +216,21 @@ mod sampler {
         /// the dispatches of the layer's upscaler.
         rt: Seen,
         upscales: Seen,
+        /// The VIvid panel's own figures.
+        v2: super::v2::Tracker,
     }
 
     static SAMPLER: Mutex<Option<Sampler>> = Mutex::new(None);
 
     pub(super) fn lock() -> MutexGuard<'static, Option<Sampler>> {
         SAMPLER.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Makes the panel again at the next frame (its size changed).
+    pub(super) fn redraw(held: &mut Option<Sampler>) {
+        if let Some(s) = held.as_mut() {
+            s.refreshed = None;
+        }
     }
 
     /// One of the title's frames reached the host's present (on either
@@ -176,6 +256,7 @@ mod sampler {
                 presents: VecDeque::with_capacity(PRESENT_SAMPLES + 1),
                 rt: Seen::new(crate::rt::activity().0),
                 upscales: Seen::new(crate::dlss::last_upscale().0),
+                v2: super::v2::Tracker::new(now),
             });
         }
         let s = held.as_mut().expect("made above");
@@ -190,6 +271,7 @@ mod sampler {
             while s.minute.len() > 1 && s.minute_ms - s.minute[0] >= LOWS_OVER_MS {
                 s.minute_ms -= s.minute.pop_front().unwrap_or(0.0);
             }
+            s.v2.frame(now, ms);
         }
         s.last = now;
         if s.refreshed.is_some_and(|at| now.duration_since(at) < REFRESH) {
@@ -200,8 +282,13 @@ mod sampler {
         if s.presents.len() > PRESENT_SAMPLES {
             s.presents.pop_front();
         }
-        let panel = s.panel(now);
-        super::super::show_in_corner(panel);
+        if classic() {
+            let panel = s.panel(now);
+            super::super::show_in_corner(panel);
+        } else {
+            let drawing = s.vivid(now);
+            super::super::show_vivid_in_corner(drawing);
+        }
     }
 
     fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
@@ -487,6 +574,61 @@ mod sampler {
     }
 
     impl Sampler {
+        /// The VIvid panel's drawing ([`super::v2`]).
+        fn vivid(&mut self, now: Instant) -> super::super::vivid::Drawing {
+            let (mut n, mut sum) = (0u32, 0.0f32);
+            for &ms in self.times.iter().rev() {
+                if sum >= RATE_OVER_MS {
+                    break;
+                }
+                (n, sum) = (n + 1, sum + ms);
+            }
+            let mut slowest: Vec<f32> = self.minute.iter().copied().collect();
+            slowest.sort_by(|a, b| b.total_cmp(a));
+            let low = (slowest.len() >= LOWS_LEAST).then(|| {
+                let k = ((slowest.len() as f32 * 0.01).ceil() as usize).max(1);
+                1000.0 / (slowest[..k].iter().sum::<f32>() / k as f32).max(0.001)
+            });
+            let f32_of = |v: &AtomicU32| Some(f32::from_bits(v.load(Ordering::Relaxed))).filter(|v| !v.is_nan());
+            let (builds, _) = crate::rt::activity();
+            let rt_on = self.rt.live(builds, now);
+            let (dispatches, kind, [rw, rh, ow, oh]) = crate::dlss::last_upscale();
+            let upscaling = self.upscales.live(dispatches, now);
+            let upscaler = upscaling.then(|| {
+                let name = match kind {
+                    crate::dlss::DLSS => "DLSS",
+                    crate::dlss::FSR => "FSR",
+                    _ => "Game's own",
+                };
+                match mode_key(rw, ow) {
+                    Some(key) => format!("{name} {}", larp_core::i18n::text(key)),
+                    None => name.to_owned(),
+                }
+            });
+            let render = (upscaling && rw > 0 && ow > 0).then_some((rw, rh, ow, oh));
+            let fg = crate::xefg::status().is_some()
+                || (crate::dlssfg::running().is_some() && crate::dlssfg::generated_each() > 0);
+            let [_, _, _, waiting] = crate::pipeline::host_counts();
+            let inputs = super::v2::Inputs {
+                fps: (n > 0).then(|| n as f32 * 1000.0 / sum),
+                low,
+                frame_ms: (n > 0).then(|| sum / n as f32),
+                busy_percent: f32_of(&BUSY),
+                draws: f32_of(&DRAWS),
+                installed: ram().map_or(0, |r| r.2),
+                game_ram: crate::host::private_resident(),
+                groups: crate::host::host().and_then(|h| h.video_memory_groups()),
+                rt_on,
+                upscaler,
+                render,
+                fg,
+                cpu_name: cpu_name(),
+                gpu_name: gpu_name(),
+                shaders: waiting,
+            };
+            self.v2.drawing(now, &inputs)
+        }
+
         fn panel(&mut self, now: Instant) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain

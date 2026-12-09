@@ -15,9 +15,11 @@
 
 mod font;
 pub mod perf;
+pub mod vivid;
+mod vivid_spec;
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +104,15 @@ const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
 /// more at each show, over all places).
 struct Slot {
     shown: AtomicBool,
-    panel: Mutex<Option<(u64, Panel)>>,
+    panel: Mutex<Option<(u64, Content)>>,
+}
+
+/// What a place shows: rows of text, or the VIvid stats panel
+/// ([`vivid`]), drawn at the output's height over 720.
+#[derive(Debug, Clone, PartialEq)]
+enum Content {
+    Rows(Panel),
+    Vivid(vivid::Drawing),
 }
 
 static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
@@ -113,7 +123,7 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 static CHANGING: Mutex<()> = Mutex::new(());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
-fn put(place: Place, panel: Panel) {
+fn put(place: Place, panel: Content) {
     let slot = &SLOTS[place as usize];
     let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
     *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, panel));
@@ -131,7 +141,70 @@ fn take_away(place: Place) {
 /// Shows `panel` in the middle from the next present on, in place of the
 /// one shown there.
 pub fn show(panel: Panel) {
-    put(Place::Middle, panel);
+    put(Place::Middle, Content::Rows(panel));
+}
+
+/// Shows the VIvid settings menu, docked at the output's top left, from the
+/// next present on, in place of the menu shown; the stats panel is not drawn
+/// while it shows.
+pub fn show_vivid_menu(drawing: vivid::Drawing) {
+    put(Place::Middle, Content::Vivid(drawing));
+}
+
+/// Whether the middle holds the docked VIvid menu, which covers the corner.
+fn menu_docked() -> bool {
+    SLOTS[Place::Middle as usize].shown.load(Ordering::Acquire)
+        && matches!(
+            SLOTS[Place::Middle as usize].panel.lock().unwrap_or_else(|e| e.into_inner()).as_ref(),
+            Some((_, Content::Vivid(_)))
+        )
+}
+
+/// Not read yet, for the panel's size and corner.
+const UNSET: u32 = u32::MAX;
+static PANEL_SCALE: AtomicU32 = AtomicU32::new(UNSET);
+static PANEL_CORNER: AtomicU32 = AtomicU32::new(UNSET);
+
+/// The stats panel's size, a multiple of its 1080p size: `LARP_PANEL_SCALE`
+/// (0.5 to 3, 1 unless set) until [`set_panel_scale`].
+pub fn panel_scale() -> f32 {
+    let bits = PANEL_SCALE.load(Ordering::Acquire);
+    if bits != UNSET {
+        return f32::from_bits(bits);
+    }
+    let v = std::env::var("LARP_PANEL_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(1.0, |v| v.clamp(0.5, 3.0));
+    let _ = PANEL_SCALE.compare_exchange(UNSET, v.to_bits(), Ordering::AcqRel, Ordering::Acquire);
+    f32::from_bits(PANEL_SCALE.load(Ordering::Acquire))
+}
+
+/// Sets the stats panel's size from the next present on.
+pub fn set_panel_scale(scale: f32) {
+    PANEL_SCALE.store(scale.clamp(0.5, 3.0).to_bits(), Ordering::Release);
+}
+
+/// The stats panel's corner: 0 top left, 1 top right, 2 bottom left, 3
+/// bottom right; `LARP_PANEL_CORNER` until [`set_panel_corner`].
+pub fn panel_corner() -> u32 {
+    let c = PANEL_CORNER.load(Ordering::Acquire);
+    if c != UNSET {
+        return c;
+    }
+    let v = std::env::var("LARP_PANEL_CORNER")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|&v| v < 4)
+        .unwrap_or(0);
+    let _ = PANEL_CORNER.compare_exchange(UNSET, v, Ordering::AcqRel, Ordering::Acquire);
+    PANEL_CORNER.load(Ordering::Acquire)
+}
+
+/// Sets the stats panel's corner from the next present on.
+pub fn set_panel_corner(corner: u32) {
+    PANEL_CORNER.store(corner.min(3), Ordering::Release);
 }
 
 /// Shows no panel in the middle from the next present on.
@@ -142,7 +215,13 @@ pub fn hide() {
 /// Shows `panel` in the top left corner from the next present on, in place
 /// of the one shown there.
 pub(crate) fn show_in_corner(panel: Panel) {
-    put(Place::Corner, panel);
+    put(Place::Corner, Content::Rows(panel));
+}
+
+/// Shows the VIvid stats panel in the top left corner from the next
+/// present on, in place of what is shown there.
+pub(crate) fn show_vivid_in_corner(drawing: vivid::Drawing) {
+    put(Place::Corner, Content::Vivid(drawing));
 }
 
 /// Shows no panel in the corner from the next present on.
@@ -153,7 +232,7 @@ pub(crate) fn hide_corner() {
 /// Shows `panel` in the middle of the top from the next present on, in
 /// place of the one shown there.
 pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, panel);
+    put(Place::Top, Content::Rows(panel));
 }
 
 /// Shows no panel at the top from the next present on.
@@ -516,22 +595,41 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
-/// The panel to draw at `place`: its number, its picture and the look it
-/// was drawn with (`look_of` gives it, or none if the panel does not fit),
-/// unless it is the one numbered `drawn`. Drawn outside the place's lock,
-/// which [`show`] takes.
-fn picture(place: Place, drawn: u64, look_of: impl FnOnce(&Panel) -> Option<Look>) -> Option<(u64, Picture, Look)> {
-    let (number, panel) = {
+/// The panel to draw at `place`: its number, its picture and how far it
+/// stands in from the output's edges (`look_of` gives a row panel's look
+/// and inset, `vivid_scale` the VIvid panel's scale; none if it does not
+/// fit), unless it is the one numbered `drawn`. Drawn outside the place's
+/// lock, which [`show`] takes.
+fn picture(
+    place: Place,
+    drawn: u64,
+    look_of: impl FnOnce(&Panel) -> Option<(Look, u32)>,
+    vivid_scale: f32,
+    menu_scale: f32,
+) -> Option<(u64, Picture, u32)> {
+    let (number, content) = {
         let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
-        let (number, panel) = panel.as_ref()?;
+        let (number, content) = panel.as_ref()?;
         if *number == drawn {
             return None;
         }
-        (*number, panel.clone())
+        (*number, content.clone())
     };
-    let look = look_of(&panel)?;
-    Some((number, raster(&panel, look), look))
+    match content {
+        Content::Rows(panel) => {
+            let (look, inset) = look_of(&panel)?;
+            Some((number, raster(&panel, look), inset))
+        }
+        Content::Vivid(drawing) => {
+            let scale = if drawing.size == vivid::Size::Settings { menu_scale } else { vivid_scale };
+            let picture = vivid::raster(&drawing, scale);
+            Some((number, picture, (VIVID_INSET * scale).round() as u32))
+        }
+    }
 }
+
+/// Between the VIvid panel and the output's edges, in its layout pixels.
+const VIVID_INSET: f32 = 12.0;
 
 pub(crate) use copy::{PreparedPanels, prepare, record};
 
@@ -544,12 +642,24 @@ mod copy {
 
     use super::{Look, PLACES, Panel, Place, SLOTS, Texel, encode, picture, scale, size};
 
+    /// The VIvid panel's scale: 1x at a 1080-row output, as the earlier VIvid
+    /// panel was, times the panel size ([`super::panel_scale`]).
+    fn vivid_scale(height: u32) -> f32 {
+        (height as f32 / 1080.0 * super::panel_scale()).max(0.5)
+    }
+
+    /// The VIvid menu's scale: 1x at a 1080-row output.
+    fn menu_scale(height: u32) -> f32 {
+        (height as f32 / 1080.0).max(0.5)
+    }
+
     /// A place's drawn panel: an upload buffer laid out as a texture of the
     /// back buffer's format, for one output, and the number of the panel in
     /// it. A changed panel is drawn into a new buffer; the one before lives
     /// on with the lists that copy from it.
     struct Drawn {
-        output: (u32, u32, i32),
+        /// The output's width, height and format, and the panel size's bits.
+        output: (u32, u32, i32, u32),
         buffer: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
         number: u64,
         /// How far the picture stands in from the output's edges (the
@@ -654,6 +764,8 @@ mod copy {
         let panels: Vec<_> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
+            // The docked menu covers a panel in a left corner.
+            .filter(|&&place| place != Place::Corner || !super::menu_docked() || super::panel_corner() % 2 == 1)
             .filter_map(|&place| prepare_one(host, format, texel, width, height, place))
             .collect();
         (!panels.is_empty()).then_some(PreparedPanels(panels))
@@ -669,7 +781,7 @@ mod copy {
         place: Place,
     ) -> Option<PanelCopy> {
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
-        let output = (width, height, format.0);
+        let output = (width, height, format.0, super::panel_scale().to_bits());
         if drawn.as_ref().is_some_and(|d| d.output != output) {
             *drawn = None;
         }
@@ -677,15 +789,16 @@ mod copy {
         let look_of = |panel: &Panel| match place {
             Place::Middle => {
                 let s = scale(panel, width, height);
-                (s > 0).then(|| Look::menu(s))
+                (s > 0).then(|| (Look::menu(s), 0))
             }
             Place::Corner | Place::Top => {
                 let look = Look::corner(corner_scale(height));
                 let (w, h) = size(panel, &look);
-                (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
+                (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height)
+                    .then(|| (look, look.px(CORNER_INSET)))
             }
         };
-        if let Some((number, picture, look)) = picture(place, d.number, look_of) {
+        if let Some((number, picture, inset)) = picture(place, d.number, look_of, vivid_scale(height), menu_scale(height)) {
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
@@ -704,7 +817,9 @@ mod copy {
             unsafe { encode(&picture, texel, data, pitch as usize) };
             d.buffer = Some((resource, footprint));
             d.number = number;
-            d.inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+            // Row panels in the middle stand in by 0 and are centred; the
+            // VIvid menu there stands in by its inset and is docked left.
+            d.inset = inset;
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
@@ -713,8 +828,14 @@ mod copy {
             return None;
         }
         let offset = match place {
+            Place::Middle if inset > 0 => [inset, inset],
             Place::Middle => [(width - f.Width) / 2, (height - f.Height) / 2],
-            Place::Corner => [inset, inset],
+            Place::Corner => match super::panel_corner() {
+                1 => [width - f.Width - inset, inset],
+                2 => [inset, height - f.Height - inset],
+                3 => [width - f.Width - inset, height - f.Height - inset],
+                _ => [inset, inset],
+            },
             Place::Top => [(width - f.Width) / 2, inset],
         };
         Some(PanelCopy { buffer: buffer.clone(), footprint: *footprint, offset })

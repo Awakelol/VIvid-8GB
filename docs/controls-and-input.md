@@ -8,7 +8,7 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 
 ### Capturing & Releasing the Mouse
 - **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (when no controller is active, or anytime when `LARP_CONTROLS=mnk`).
-- **Release mouse:** Press **`F10`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
+- **Release mouse:** Press **`F1`** or **`F10`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
 
 ### Default PC Keyboard & Mouse Bindings
 
@@ -32,8 +32,8 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Phone / D-Pad** | `1` `2` `3` `4` *(or Arrow Keys)* | D-Pad Up / Down / Left / Right |
 | **Camera Mode / View** | `V` | View / Select |
 | **Pause / Map** | `Esc` / `P` / `M` | Menu / Start |
-| **Larp Settings Menu** | **`F10`** | — |
-| **Larp Performance Overlay** | **`F9`** | — |
+| **Larp Settings Menu** | **`F1`** (or **`F10`**) | — |
+| **Larp Performance Overlay** | **`F3`** (or **`F9`**) | — |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
 
 ### Customizing Keybinds & Sensitivity (`controls.ini`)

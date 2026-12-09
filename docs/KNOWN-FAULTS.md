@@ -1,4 +1,4 @@
-# Known issues (new base, 9 Dec snapshot)
+# Known faults
 
 - **Blue outlines at night (under investigation).** Bright blue edges can show around objects against the
   night sky or far shores. The cause is not known yet. If you see it, try `LARP_HEAP_DIRECT=0`, which turns

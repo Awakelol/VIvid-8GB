@@ -481,8 +481,9 @@ pub fn handle_window_message(
             false
         }
         wm::WM_KEYDOWN => {
-            // Alt+M or F10 releases mouse capture cleanly
-            if wparam == 0x79 /* VK_F10 */ {
+            // F1 or F10 (VK 0x70, 0x79: the settings menu's keys) releases
+            // mouse capture cleanly
+            if wparam == 0x70 || wparam == 0x79 {
                 set_capture(hwnd, false);
             }
             false

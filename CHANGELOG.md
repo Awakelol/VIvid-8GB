@@ -3,6 +3,18 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## VIvid 1.0.0 - 2026-12-09
+
+VIvid moves onto the community `larp` runtime (AMD 4.6.1 line). The entries below this one are the base's own.
+
+### Added
+- The per-frame graphics data is written straight into video memory instead of being copied each frame
+  (on by default; `LARP_HEAP_DIRECT=0` turns it off). Median on the scripted walk: 26.4 -> 30.9 fps.
+- Ports from the community forks that cut video memory use by about 1 GB on an 8 GB card.
+
+### Known issues
+- See docs/KNOWN-ISSUES.md.
+
 ## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 
 Test build for AMD Radeon RX 6000 (RDNA 2), on top of 2026.12.05-amd-4.2. Shader recompile: yes.

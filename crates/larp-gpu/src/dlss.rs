@@ -850,6 +850,93 @@ static LAST_KIND: AtomicU32 = AtomicU32::new(OWN);
 pub(crate) fn last_upscale() -> (u64, u32, [u32; 4]) {
     (DISPATCHES.load(Relaxed), LAST_KIND.load(Relaxed), SIZES.each_ref().map(|s| s.load(Relaxed)))
 }
+
+/// The render size the title passed to its last upscaler dispatch (DLSS or
+/// FSR alike), and the output size it asked of it; none before the first.
+/// What the title really renders at, not the size it was told to make
+/// ([`render_size`]) nor the most its context allows.
+pub fn rendered() -> Option<((u32, u32), (u32, u32))> {
+    if DISPATCHES.load(Relaxed) == 0 {
+        return None;
+    }
+    let [rw, rh, ow, oh] = SIZES.each_ref().map(|s| s.load(Relaxed));
+    Some(((rw, rh), (ow, oh)))
+}
+
+/// The upscaler dispatches since the last render-size line
+/// ([`render_line`]): how many, the least and most render size passed (by
+/// pixels), and the output size of the last.
+struct Period {
+    dispatches: u64,
+    least: [u32; 2],
+    most: [u32; 2],
+    output: [u32; 2],
+}
+static PERIOD: Mutex<Option<Period>> = Mutex::new(None);
+/// Whether the last render-size line found no dispatch (said once until
+/// dispatches come again).
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+fn pixels(size: [u32; 2]) -> u64 {
+    u64::from(size[0]) * u64::from(size[1])
+}
+
+/// Counts a dispatch of `render` upscaled to `output` into the period.
+fn into_period(period: &mut Option<Period>, render: [u32; 2], output: [u32; 2]) {
+    match period {
+        Some(p) => {
+            p.dispatches += 1;
+            if pixels(render) < pixels(p.least) {
+                p.least = render;
+            }
+            if pixels(render) > pixels(p.most) {
+                p.most = render;
+            }
+            p.output = output;
+        }
+        None => {
+            *period = Some(Period {
+                dispatches: 1,
+                least: render,
+                most: render,
+                output,
+            })
+        }
+    }
+}
+
+/// The render-size line (all builds, at each report): the size the title
+/// passed to its last upscaler dispatch, the least and most since the last
+/// line, and the output size. A period without dispatches is said once.
+pub(crate) fn render_line() {
+    let period = PERIOD.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(p) = period else {
+        if DISPATCHES.load(Relaxed) > 0 && !QUIET.swap(true, Relaxed) {
+            tracing::info!(
+                "render size: no upscaler dispatch this period (said once until they come again)"
+            );
+        }
+        return;
+    };
+    QUIET.store(false, Relaxed);
+    let [rw, rh, ..] = SIZES.each_ref().map(|s| s.load(Relaxed));
+    let kind = if LAST_KIND.load(Relaxed) == FSR {
+        "FSR"
+    } else {
+        "DLSS"
+    };
+    tracing::info!(
+        "render size: {rw}x{rh} this period, min {}x{} max {}x{}, output {}x{} ({kind}, {} dispatches; the size the \
+         title passed to the upscaler)",
+        p.least[0],
+        p.least[1],
+        p.most[0],
+        p.most[1],
+        p.output[0],
+        p.output[1],
+        p.dispatches,
+    );
+}
 /// The jitter passed since the last report: x and y, least and most.
 static JITTER: Mutex<Option<[f32; 4]>> = Mutex::new(None);
 /// Diagnostics: the pre-exposure passed since the last report, least and
@@ -1288,6 +1375,11 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     }
     LAST_KIND.store(if ctx.fsr.is_some() { FSR } else { DLSS }, Relaxed);
     DISPATCHES.fetch_add(1, Relaxed);
+    into_period(
+        &mut PERIOD.lock().unwrap_or_else(|e| e.into_inner()),
+        render,
+        upscale,
+    );
     {
         let mut j = JITTER.lock().unwrap_or_else(|e| e.into_inner());
         let j = j.get_or_insert([f32::MAX, f32::MIN, f32::MAX, f32::MIN]);
@@ -1504,4 +1596,23 @@ pub(crate) fn report(frames: f64) {
         RELEASED.load(Relaxed),
         FORCED.load(Relaxed),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_period_keeps_the_least_and_most_render_by_pixels() {
+        let mut period = None;
+        into_period(&mut period, [1280, 720], [1920, 1080]);
+        into_period(&mut period, [960, 540], [1920, 1080]);
+        into_period(&mut period, [1440, 810], [2560, 1440]);
+        into_period(&mut period, [1280, 720], [2560, 1440]);
+        let p = period.expect("counted");
+        assert_eq!(p.dispatches, 4);
+        assert_eq!(p.least, [960, 540]);
+        assert_eq!(p.most, [1440, 810]);
+        assert_eq!(p.output, [2560, 1440]);
+    }
 }

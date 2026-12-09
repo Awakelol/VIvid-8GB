@@ -167,7 +167,12 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // `vivid.ini`'s variables, before anything reads one (logging included).
+    let vivid = larp_core::vivid_ini::load_into_env();
     larp_core::logging::init();
+    if let Some(vivid) = &vivid {
+        tracing::info!("{}", vivid.line());
+    }
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::parse();
