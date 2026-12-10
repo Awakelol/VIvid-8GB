@@ -431,18 +431,18 @@ impl Tracker {
                 0.0
             };
             v.meters.push(("vram_cells", share, load_colour(share)));
-            // Standard has room for "G", Expanded for "GiB".
-            let unit = if size == Size::Expanded { "GiB" } else { "G" };
+            // GB as Windows shows it (units of 1024 MB); every box has room
+            // for "10.5 / 16.0 GB".
             text(
                 &mut v,
                 "vram_value",
-                format!("{:.1} / {:.1} {unit}", gib(used), gib(budget)),
+                format!("{:.1} / {:.1} GB", gib(used), gib(budget)),
                 None,
             );
             text(
                 &mut v,
                 "shared_value",
-                format!("{:.1} GiB", gib(g[1][1])),
+                format!("{:.1} GB", gib(g[1][1])),
                 None,
             );
         }
@@ -452,7 +452,7 @@ impl Tracker {
             text(
                 &mut v,
                 "ram_value",
-                format!("{:.1} / {:.0} G", gib(i.game_ram), gib(i.installed)),
+                format!("{:.1} / {:.0} GB", gib(i.game_ram), gib(i.installed)),
                 None,
             );
         }
@@ -527,15 +527,15 @@ impl Tracker {
         text(
             &mut v,
             "game_ram_value",
-            format!("{:.1} GiB", gib(i.game_ram)),
+            format!("{:.1} GB", gib(i.game_ram)),
             None,
         );
         if let Some((free, commit_left)) = memory() {
-            text(&mut v, "free_value", format!("{:.1} GiB", gib(free)), None);
+            text(&mut v, "free_value", format!("{:.1} GB", gib(free)), None);
             text(
                 &mut v,
                 "commit_value",
-                format!("{:.1} GiB", gib(commit_left)),
+                format!("{:.1} GB", gib(commit_left)),
                 None,
             );
         }
@@ -551,14 +551,14 @@ impl Tracker {
             text(
                 &mut v,
                 "sys_gpu_value",
-                format!("{} \u{b7} {:.0} GiB", clean(name), gib(vram)),
+                format!("{} \u{b7} {:.0} GB", clean(name), gib(vram)),
                 None,
             );
         }
         text(
             &mut v,
             "sys_ram_value",
-            format!("{:.0} GiB", gib(i.installed)),
+            format!("{:.0} GB", gib(i.installed)),
             None,
         );
 
@@ -602,11 +602,12 @@ impl Tracker {
         text(
             &mut v,
             "h_ram_value",
-            format!("{:.1} G", gib(i.game_ram)),
+            format!("{:.1} GB", gib(i.game_ram)),
             None,
         );
-        text(&mut v, "h_vram_value", format!("{vram_used:.1} G"), None);
+        text(&mut v, "h_vram_value", format!("{vram_used:.1} GB"), None);
 
+        v.cut = cut_bands(size, crate::overlay::panel_shows);
         Drawing { size, values: v }
     }
 }
@@ -621,6 +622,41 @@ fn group_thousands(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+
+/// The layout's bands (top, bottom) of each section of
+/// [`crate::overlay::PANEL_PARTS`] in `size`, as the design lays them out
+/// (`docs/panel-v2/spec`): a section's band runs from its first row to the
+/// next section's. The compact panel has no sections.
+fn bands(size: Size) -> [&'static [(f32, f32)]; 5] {
+    match size {
+        Size::Standard => [
+            &[(30.0, 104.0)],
+            &[(104.0, 254.0)],
+            &[(254.0, 291.0)],
+            &[(291.0, 328.0)],
+            &[(328.0, 402.0)],
+        ],
+        Size::Expanded => [
+            &[(26.0, 90.0)],
+            &[(90.0, 218.0)],
+            &[(218.0, 336.0), (351.0, 370.0)],
+            &[(336.0, 351.0), (459.0, 519.0)],
+            &[(370.0, 459.0)],
+        ],
+        Size::Mini | Size::Settings | Size::PipelineProgress => [&[]; 5],
+    }
+}
+
+/// The bands of the sections `shows` says are hidden, in `size`.
+pub(in crate::overlay) fn cut_bands(size: Size, shows: impl Fn(usize) -> bool) -> Vec<(f32, f32)> {
+    bands(size)
+        .iter()
+        .enumerate()
+        .filter(|&(part, _)| !shows(part))
+        .flat_map(|(_, b)| b.iter().copied())
+        .collect()
 }
 
 #[cfg(test)]

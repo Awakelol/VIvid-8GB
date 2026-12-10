@@ -82,6 +82,20 @@ groupshared uint largest_asked;
 groupshared uint all_asked;
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
+    // Bit 4: the watch of one dispatch record (`record_watch`): its three group counts as given,
+    // the program's tag and a mark into the five words at u0. Nothing else is read or written
+    // (the whole group returns: the bit is the same for every thread).
+    if ((has_count & 16u) != 0) {
+        if (id.x == 0) {
+            uint w = args_offset / 4u;
+            dst_args[0] = src_args[w];
+            dst_args[1] = src_args[w + 1u];
+            dst_args[2] = src_args[w + 2u];
+            dst_args[3] = count_offset;
+            dst_args[4] = 0x5741u;
+        }
+        return;
+    }
     uint eff_count = records;
     // Bit 3: the check of one dispatch record executed as made (one group,
     // diagnostics): budget word 7 counts a record that asks more than
@@ -431,6 +445,169 @@ const IN_PARTS: u32 = 4;
 /// The check of a record executed as made ([`record_check`]).
 #[cfg(feature = "diagnostics")]
 const CHECK: u32 = 8;
+/// The watch of a record ([`record_watch`]).
+const WATCH: u32 = 16;
+
+/// How many records [`record_watch`] watches in a run: the first indirect dispatches of programs
+/// that trace, which come at the world's first frames (three programs a frame on the boat).
+const WATCHED: usize = 64;
+/// The bytes of one watched record's entry: x, y, z, the program's tag, the mark the card
+/// writes last ([`WATCH_MARK`]), three unused.
+const WATCH_ENTRY: u64 = 32;
+const WATCH_MARK: u32 = 0x5741;
+
+/// The watch's buffer: in memory the CPU reads and the card writes, so that what the card
+/// wrote before a removal can still be read in its report.
+struct Watch {
+    #[allow(dead_code)]
+    buffer: ID3D12Resource,
+    data: usize,
+    gpu: u64,
+}
+
+// SAFETY: D3D12 objects are free-threaded; `data` is the buffer's mapping, read by address.
+unsafe impl Send for Watch {}
+// SAFETY: as above.
+unsafe impl Sync for Watch {}
+
+fn watch() -> Option<&'static Watch> {
+    static WATCH_BUFFER: std::sync::OnceLock<Option<Watch>> = std::sync::OnceLock::new();
+    WATCH_BUFFER
+        .get_or_init(|| {
+            let (buffer, data) =
+                host()?.shared_buffer(crate::hostmem::Pool::Bind, WATCHED as u64 * WATCH_ENTRY)?;
+            // SAFETY: the buffer's own mapping, of its size; nothing reads it yet.
+            unsafe { std::ptr::write_bytes(data, 0, WATCHED * WATCH_ENTRY as usize) };
+            // SAFETY: a live buffer.
+            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+            Some(Watch {
+                buffer,
+                data: data as usize,
+                gpu,
+            })
+        })
+        .as_ref()
+}
+
+/// Per entry given out ([`record_watch`]): the program's hash, and whether its line was said.
+static WATCH_GIVEN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// In `list`, before the indirect execution of the record at `src` of a program that traces
+/// (`hash`), while fewer than [`WATCHED`] were: one group of the clamp's pipeline that copies the
+/// record's group counts, as the card reads them there, into an entry of the watch's buffer
+/// ([`watch_lines`], [`watch_report`]). Ordered after the record's writer as the clamp's read
+/// is (the title's barrier to execute-indirect, widened, `crate::barriers` `Read::widen`).
+/// Binds its own compute pipeline and root (callers bind theirs after). False, with nothing
+/// recorded, past the first [`WATCHED`] or without the clamp or the buffer.
+pub(crate) fn record_watch(
+    list: &HostList,
+    (src, src_offset): (&ID3D12Resource, u64),
+    hash: &str,
+) -> bool {
+    if validate_layout((2, 12, 1), src_offset, None).is_none() {
+        return false;
+    }
+    let (Some(c), Some(w)) = (clamp(), watch()) else {
+        return false;
+    };
+    let k = {
+        let mut given = WATCH_GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+        if given.len() >= WATCHED {
+            return false;
+        }
+        given.push((hash.to_owned(), false));
+        given.len() - 1
+    };
+    // SAFETY: a live D3D12 buffer resource.
+    let base = unsafe { src.GetGPUVirtualAddress() };
+    let (src_gpu, args_offset) = match src_offset
+        .checked_add(12)
+        .filter(|&end| end <= u64::from(u32::MAX))
+    {
+        Some(_) => (base, src_offset as u32),
+        None => (base + src_offset, 0),
+    };
+    let tag = hash
+        .get(..8)
+        .and_then(|h| u32::from_str_radix(h, 16).ok())
+        .unwrap_or(u32::MAX);
+    let entry = w.gpu + k as u64 * WATCH_ENTRY;
+    #[cfg(feature = "diagnostics")]
+    list.note_op(|| {
+        "watch (ours, a tracing program's record's group counts, copied for the log)".to_owned()
+    });
+    let constants = [2u32, 12, 1, args_offset, WATCH, tag];
+    // SAFETY: an open list; our root signature and pipeline; the record's buffer and the
+    // watch's entry, live (the watch's buffer for the process). Nothing is written but the
+    // entry's five words.
+    unsafe {
+        let l = &list.list;
+        l.SetComputeRootSignature(&c.root);
+        l.SetPipelineState(&c.pso);
+        l.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
+        l.SetComputeRootShaderResourceView(1, src_gpu);
+        l.SetComputeRootShaderResourceView(2, src_gpu);
+        l.SetComputeRootUnorderedAccessView(3, entry);
+        // Not read in the watch mode.
+        l.SetComputeRootUnorderedAccessView(4, entry);
+        l.Dispatch(1, 1, 1);
+    }
+    true
+}
+
+/// The entry `k` of the watch's buffer: x, y, z, tag, and whether the card wrote it.
+fn watch_entry(w: &Watch, k: usize) -> ([u32; 3], bool) {
+    let at = (w.data + k * WATCH_ENTRY as usize) as *const u32;
+    // SAFETY: the buffer's mapping, of WATCHED entries of WATCH_ENTRY bytes; `k < WATCHED`, so
+    // its five words lie in it, aligned; the card's writes are read as they are.
+    let read = |i: usize| unsafe { at.add(i).read_volatile() };
+    ([read(0), read(1), read(2)], read(4) == WATCH_MARK)
+}
+
+/// Says each watched record the card has written since the last call, once (from [`second`]).
+fn watch_lines() {
+    let Some(w) = watch() else { return };
+    let mut given = WATCH_GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    for (k, (hash, said)) in given.iter_mut().enumerate() {
+        if *said {
+            continue;
+        }
+        let ([x, y, z], written) = watch_entry(w, k);
+        if !written {
+            continue;
+        }
+        *said = true;
+        tracing::info!(
+            entry = k,
+            program = %hash,
+            groups = %format!("{x} x {y} x {z}"),
+            "indirect: a tracing program's dispatch record as the card read it before running it (the first {WATCHED} \
+             of the run, one line each)"
+        );
+    }
+}
+
+/// For a removal's report: the watched records given out and not said yet, with their group
+/// counts where the card wrote them before it stopped, else that it had not.
+pub(crate) fn watch_report() -> String {
+    let Some(w) = watch() else {
+        return String::new();
+    };
+    let given = WATCH_GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut text = String::new();
+    for (k, (hash, said)) in given.iter().enumerate() {
+        if *said {
+            continue;
+        }
+        let ([x, y, z], written) = watch_entry(w, k);
+        text.push_str(&if written {
+            format!("; watched record {k} of {hash}: {x} x {y} x {z} groups")
+        } else {
+            format!("; watched record {k} of {hash}: not reached by the card")
+        });
+    }
+    text
+}
 
 /// Why an indirect dispatch of a program with a group base is executed as
 /// the title made it, not in parts ([`bounded`]): what keeps its record at
@@ -619,6 +796,55 @@ pub(crate) fn record_check(list: &HostList, (src, src_offset): (&ID3D12Resource,
 pub(crate) static EXEMPT_ASKED: [std::sync::atomic::AtomicU64; 3] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// Since the last line ([`second`]): indirect executions as the title made
+/// them (no clamp: `crate::draw`), executions in parts behind a clamp, the
+/// clamps recorded (each followed by a global barrier, [`clamp_into_at`]),
+/// and executions refused for want of a clamp. Counted in every build; the
+/// clamps are never left out for them.
+pub(crate) const AS_MADE: usize = 0;
+pub(crate) const RUN_IN_PARTS: usize = 1;
+const CLAMPS: usize = 2;
+pub(crate) const REFUSED: usize = 3;
+static INDIRECT_COUNTS: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// Counts one of [`AS_MADE`], [`RUN_IN_PARTS`], [`REFUSED`].
+pub(crate) fn count(what: usize) {
+    INDIRECT_COUNTS[what].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Once a second (`crate::hostmem::second`): every 30 s the indirect
+/// executions and their clamps since the last line, when there were any.
+pub(crate) fn second() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    watch_lines();
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs();
+    let last = LAST.load(Relaxed);
+    if now < last + 30 {
+        return;
+    }
+    LAST.store(now, Relaxed);
+    let [as_made, in_parts, clamps, refused] =
+        std::array::from_fn(|i| INDIRECT_COUNTS[i].swap(0, Relaxed));
+    if as_made + in_parts + clamps + refused == 0 {
+        return;
+    }
+    let s = (now - last).max(1) as f64;
+    tracing::info!(
+        "indirect executions in {} s: {as_made} as the title made them, no clamp ({:.1} a second); {in_parts} in parts \
+         behind a clamp; clamps recorded {clamps} ({:.1} a second), each followed by a global barrier; refused for \
+         want of a clamp {refused}",
+        now - last,
+        as_made as f64 / s,
+        clamps as f64 / s,
+    );
+}
+
 /// The clamp into `list`'s scratch buffer `dst` from `at` bytes on, a place
 /// no earlier clamp of the recording wrote (`HostList::indirect_slot`):
 /// the scratch stays common, nothing orders the clamp's write after earlier
@@ -638,6 +864,7 @@ fn clamp_into_at(
     let recorded = record_clamp_at(c, &list.list, (dst, at), budget, src, count, spec, how);
     if recorded {
         crate::barriers::wait(list, crate::barriers::Wait::ClampAfter);
+        INDIRECT_COUNTS[CLAMPS].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     recorded
 }

@@ -171,6 +171,11 @@ pub fn run() -> Result<()> {
         }
     }
 
+    // 2b. vivid.ini: the next-start switches of the settings menu.
+    if let Some(p) = larp_core::vivid_ini::path().filter(|p| p.is_file()) {
+        add_file(larp_core::vivid_ini::FILE.to_owned(), &p);
+    }
+
     // 3. data\*\crashes.log & settings.ini
     let data_dir = std::env::var_os("LARP_DATA_DIR")
         .map(PathBuf::from)

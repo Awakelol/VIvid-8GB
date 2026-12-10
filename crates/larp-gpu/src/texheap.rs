@@ -59,6 +59,9 @@ unsafe extern "C" {
     ) -> HRESULT;
     fn larp_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
     fn larp_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
+    fn larp_d3d12ma_count_heaps(on: i32);
+    fn larp_d3d12ma_piece_of(texture: *mut c_void, heap: *mut *mut c_void, size: *mut u64) -> i32;
+    fn larp_d3d12ma_heap_taken(heap: *mut c_void) -> u64;
 }
 
 /// The size of a heap of the pools': textures of up to this are cut from
@@ -105,6 +108,9 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
                         .EnumAdapterByLuid(host.device.GetAdapterLuid())?;
                     let mut allocator = std::ptr::null_mut();
                     larp_d3d12ma_create(host.device.as_raw(), adapter.as_raw(), block(), &mut allocator).ok()?;
+                    // Before the first texture: whether pieces count their
+                    // bytes by heap ([`piece_of`]).
+                    larp_d3d12ma_count_heaps(crate::mips::kept_by_heap().into());
                     Ok(Allocator(allocator))
                 })()
             };
@@ -193,6 +199,23 @@ pub(crate) fn bytes() -> Option<[u64; 2]> {
     // SAFETY: the allocator is live for the run; the out pointers are ours.
     unsafe { larp_d3d12ma_bytes(allocator.0, &mut heaps, &mut taken) };
     Some([heaps, taken])
+}
+
+/// The heap a texture placed here lies in (an address, a name only) and
+/// its piece's bytes, where pieces count by heap (`LARP_KEPT_BY_HEAP`);
+/// `None` for any other texture.
+pub(crate) fn piece_of(texture: &ID3D12Resource) -> Option<(usize, u64)> {
+    let (mut heap, mut size) = (std::ptr::null_mut(), 0u64);
+    // SAFETY: a live texture; the out pointers are ours.
+    let found = unsafe { larp_d3d12ma_piece_of(texture.as_raw(), &mut heap, &mut size) } != 0;
+    (found && !heap.is_null()).then_some((heap as usize, size))
+}
+
+/// The bytes of pieces taken now in the heap [`piece_of`] named (0: none,
+/// or a heap that is gone).
+pub(crate) fn heap_taken(heap: usize) -> u64 {
+    // SAFETY: the heap is only a key of the shim's table; it is not used.
+    unsafe { larp_d3d12ma_heap_taken(heap as *mut c_void) }
 }
 
 /// The pools' heaps, their count and bytes, and the bytes of all the

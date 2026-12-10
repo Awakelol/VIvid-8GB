@@ -6,13 +6,13 @@
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
-//! A panel is opaque. It is drawn into pixels on the processor once per
-//! change of its content, into an upload buffer of its own, and each
-//! present while it shows copies that buffer into the back buffer
-//! (`CopyTextureRegion`). AMD's swap chain composites the same prepared
-//! panels over both the real and the interpolated frame. With none shown,
-//! the present reads one flag and nothing else is done.
+//! A panel is drawn on the processor when its content changes. Each
+//! present copies the upload into the back buffer or blends the stats
+//! panel's background with the frame. AMD's swap chain draws the same
+//! prepared panels over both the real and interpolated frames. With none
+//! shown, the present reads one flag and nothing else is done.
 
+mod blend;
 mod font;
 pub mod perf;
 pub mod vivid;
@@ -107,8 +107,7 @@ struct Slot {
     panel: Mutex<Option<(u64, Content)>>,
 }
 
-/// What a place shows: rows of text, or the VIvid stats panel
-/// ([`vivid`]), drawn at the output's height over 720.
+/// What a place shows: rows of text or a VIvid drawing.
 #[derive(Debug, Clone, PartialEq)]
 enum Content {
     Rows(Panel),
@@ -151,6 +150,24 @@ pub fn show_vivid_menu(drawing: vivid::Drawing) {
     put(Place::Middle, Content::Vivid(drawing));
 }
 
+/// Where the docked VIvid menu was last drawn: the output's width and
+/// height, the menu's top left corner in output pixels and its scale.
+static MENU_AT: Mutex<Option<(u32, u32, u32, u32, f32)>> = Mutex::new(None);
+
+/// A point of the output (back buffer pixels) as a point of the docked
+/// menu's layout (its 1x pixels from its top left corner), if the menu was
+/// drawn; with the output's size, to map a window's points onto it.
+pub fn menu_point(client: (u32, u32), point: (i32, i32)) -> Option<(f32, f32)> {
+    let (w, h, x, y, scale) = (*MENU_AT.lock().unwrap_or_else(|e| e.into_inner()))?;
+    if client.0 == 0 || client.1 == 0 || scale <= 0.0 {
+        return None;
+    }
+    // The back buffer is stretched over the window's client area.
+    let px = point.0 as f32 * w as f32 / client.0 as f32;
+    let py = point.1 as f32 * h as f32 / client.1 as f32;
+    Some(((px - x as f32) / scale, (py - y as f32) / scale))
+}
+
 /// Whether the middle holds the docked VIvid menu, which covers the corner.
 fn menu_docked() -> bool {
     SLOTS[Place::Middle as usize].shown.load(Ordering::Acquire)
@@ -160,10 +177,57 @@ fn menu_docked() -> bool {
         )
 }
 
-/// Not read yet, for the panel's size and corner.
+/// Not read yet, for the panel's size, corner and opacity.
 const UNSET: u32 = u32::MAX;
 static PANEL_SCALE: AtomicU32 = AtomicU32::new(UNSET);
 static PANEL_CORNER: AtomicU32 = AtomicU32::new(UNSET);
+static PANEL_OPACITY: AtomicU32 = AtomicU32::new(UNSET);
+
+/// The stats panel's default background opacity, in percent.
+pub const DEFAULT_PANEL_OPACITY: u32 = 90;
+
+fn clamp_panel_opacity(value: i64) -> u32 {
+    value.clamp(0, 100) as u32
+}
+
+fn parse_panel_opacity(value: &str) -> u32 {
+    value
+        .trim()
+        .parse::<i64>()
+        .map_or(DEFAULT_PANEL_OPACITY, clamp_panel_opacity)
+}
+
+/// The stats panel's background opacity as a percent, from `LARP_PANEL_OPACITY`
+/// until changed with [`set_panel_opacity`].
+pub fn panel_opacity() -> u32 {
+    let value = PANEL_OPACITY.load(Ordering::Acquire);
+    if value != UNSET {
+        return value;
+    }
+    let value = std::env::var("LARP_PANEL_OPACITY")
+        .as_deref()
+        .map_or(DEFAULT_PANEL_OPACITY, parse_panel_opacity);
+    let _ = PANEL_OPACITY.compare_exchange(UNSET, value, Ordering::AcqRel, Ordering::Acquire);
+    PANEL_OPACITY.load(Ordering::Acquire)
+}
+
+/// Sets the stats panel's background opacity from the next present on.
+pub fn set_panel_opacity(value: u32) {
+    PANEL_OPACITY.store(clamp_panel_opacity(i64::from(value)), Ordering::Release);
+}
+
+#[cfg(test)]
+#[test]
+fn opacity_defaults_and_clamps() {
+    assert_eq!(parse_panel_opacity(""), 90);
+    assert_eq!(parse_panel_opacity("auto"), 90);
+    assert_eq!(parse_panel_opacity(" 25 "), 25);
+    assert_eq!(parse_panel_opacity("-1"), 0);
+    assert_eq!(parse_panel_opacity("0"), 0);
+    assert_eq!(parse_panel_opacity("100"), 100);
+    assert_eq!(parse_panel_opacity("101"), 100);
+    assert_eq!(clamp_panel_opacity(i64::from(u32::MAX)), 100);
+}
 
 /// The stats panel's size, a multiple of its 1080p size: `LARP_PANEL_SCALE`
 /// (0.5 to 3, 1 unless set) until [`set_panel_scale`].
@@ -207,6 +271,44 @@ pub fn set_panel_corner(corner: u32) {
     PANEL_CORNER.store(corner.min(3), Ordering::Release);
 }
 
+/// The stats panel's sections the user can hide, as the earlier VIvid
+/// panel had them: the switch (`0` hides it), its label and its help.
+pub const PANEL_PARTS: [(&str, &str, &str); 5] = [
+    ("LARP_PANEL_FPS", "FPS and frame time", "Show FPS, the 1% low, frame time and stutters."),
+    ("LARP_PANEL_GRAPH", "Frame time graph", "Show the recent frame times as a graph."),
+    ("LARP_PANEL_LOAD", "CPU and GPU load", "Show CPU and GPU use, and where the frame's time goes."),
+    ("LARP_PANEL_MEMORY", "VRAM and RAM", "Show video memory and memory use."),
+    ("LARP_PANEL_PROFILE", "Active profile", "Show render and output sizes, the upscaler, ray tracing and frame generation."),
+];
+
+/// The hidden sections, a bit for each of [`PANEL_PARTS`]; UNSET until
+/// read from their switches.
+static PANEL_HIDDEN: AtomicU32 = AtomicU32::new(UNSET);
+
+/// Whether the stats panel shows section `part` of [`PANEL_PARTS`].
+pub fn panel_shows(part: usize) -> bool {
+    let mut hidden = PANEL_HIDDEN.load(Ordering::Acquire);
+    if hidden == UNSET {
+        let read = PANEL_PARTS.iter().enumerate().fold(0u32, |bits, (i, (var, _, _))| {
+            let off = std::env::var(var).is_ok_and(|v| v.trim() == "0");
+            bits | (u32::from(off) << i)
+        });
+        let _ = PANEL_HIDDEN.compare_exchange(UNSET, read, Ordering::AcqRel, Ordering::Acquire);
+        hidden = PANEL_HIDDEN.load(Ordering::Acquire);
+    }
+    hidden & (1 << part) == 0
+}
+
+/// Shows or hides section `part` of the stats panel from its next drawing on.
+pub fn set_panel_shows(part: usize, shown: bool) {
+    let _ = panel_shows(part);
+    if shown {
+        PANEL_HIDDEN.fetch_and(!(1 << part), Ordering::AcqRel);
+    } else {
+        PANEL_HIDDEN.fetch_or(1 << part, Ordering::AcqRel);
+    }
+}
+
 /// Shows no panel in the middle from the next present on.
 pub fn hide() {
     take_away(Place::Middle);
@@ -231,8 +333,8 @@ pub(crate) fn hide_corner() {
 
 /// Shows `panel` in the middle of the top from the next present on, in
 /// place of the one shown there.
-pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, Content::Rows(panel));
+pub(crate) fn show_at_top(drawing: vivid::Drawing) {
+    put(Place::Top, Content::Vivid(drawing));
 }
 
 /// Shows no panel at the top from the next present on.
@@ -345,6 +447,8 @@ pub(crate) struct Picture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<[u8; 3]>,
+    /// An alpha byte for each VIvid stats pixel. Zero marks background.
+    coverage: Option<Vec<u8>>,
 }
 
 /// Draws `panel` as `look` has it. An edge is its place before scaling
@@ -515,6 +619,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         width,
         height,
         pixels,
+        coverage: None,
     }
 }
 
@@ -606,6 +711,7 @@ fn picture(
     look_of: impl FnOnce(&Panel) -> Option<(Look, u32)>,
     vivid_scale: f32,
     menu_scale: f32,
+    track_coverage: bool,
 ) -> Option<(u64, Picture, u32)> {
     let (number, content) = {
         let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
@@ -622,7 +728,7 @@ fn picture(
         }
         Content::Vivid(drawing) => {
             let scale = if drawing.size == vivid::Size::Settings { menu_scale } else { vivid_scale };
-            let picture = vivid::raster(&drawing, scale);
+            let picture = vivid::raster(&drawing, scale, track_coverage);
             Some((number, picture, (VIVID_INSET * scale).round() as u32))
         }
     }
@@ -631,15 +737,16 @@ fn picture(
 /// Between the VIvid panel and the output's edges, in its layout pixels.
 const VIVID_INSET: f32 = 12.0;
 
-pub(crate) use copy::{PreparedPanels, prepare, record};
+pub(crate) use copy::{PreparedPanels, PresentPath, prepare, record};
 
 /// The copy of the drawn panel into the back buffer (D3D12).
 mod copy {
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
+    use super::blend;
     use super::{Look, PLACES, Panel, Place, SLOTS, Texel, encode, picture, scale, size};
 
     /// The VIvid panel's scale: 1x at a 1080-row output, as the earlier VIvid
@@ -658,8 +765,9 @@ mod copy {
     /// it. A changed panel is drawn into a new buffer; the one before lives
     /// on with the lists that copy from it.
     struct Drawn {
-        /// The output's width, height and format, and the panel size's bits.
-        output: (u32, u32, i32, u32),
+        /// The output's width, height and format, the scale's bits and the opacity.
+        output: (u32, u32, i32, u32, u32),
+        blend: Option<Arc<blend::Panel>>,
         buffer: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
         number: u64,
         /// How far the picture stands in from the output's edges (the
@@ -683,13 +791,27 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    /// Each present path keeps its own scratch so its GPU work can overlap the others'.
+    #[derive(Clone, Copy)]
+    pub(crate) enum PresentPath {
+        Host,
+        FrameGen,
+        Amd,
+    }
+
+    impl PresentPath {
+        pub(super) const COUNT: usize = 3;
+    }
+
+    static DRAWN: [[Mutex<Option<Drawn>>; 3]; PresentPath::COUNT] =
+        [const { [const { Mutex::new(None) }; 3] }; PresentPath::COUNT];
 
     #[derive(Clone)]
     struct PanelCopy {
         buffer: ID3D12Resource,
         footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         offset: [u32; 2],
+        blend: Option<Arc<blend::Panel>>,
     }
 
     /// Panels for one output, with their immutable upload buffers kept alive.
@@ -715,6 +837,11 @@ mod copy {
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
             };
             for panel in &self.0 {
+                if let Some(blend) = &panel.blend
+                    && blend.record(list, back, &to, panel.offset)
+                {
+                    continue;
+                }
                 let from = D3D12_TEXTURE_COPY_LOCATION {
                     // SAFETY: as above.
                     pResource: unsafe { std::mem::transmute_copy(&panel.buffer) },
@@ -747,8 +874,9 @@ mod copy {
         format: DXGI_FORMAT,
         width: u32,
         height: u32,
+        path: PresentPath,
     ) -> Option<PreparedPanels> {
-        let panels = prepare(host, format, width, height)?;
+        let panels = prepare(host, format, width, height, path)?;
         panels.record(list, back);
         Some(panels)
     }
@@ -759,14 +887,13 @@ mod copy {
         format: DXGI_FORMAT,
         width: u32,
         height: u32,
+        path: PresentPath,
     ) -> Option<PreparedPanels> {
         let texel = texel(format)?;
         let panels: Vec<_> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
-            // The docked menu covers a panel in a left corner.
-            .filter(|&&place| place != Place::Corner || !super::menu_docked() || super::panel_corner() % 2 == 1)
-            .filter_map(|&place| prepare_one(host, format, texel, width, height, place))
+            .filter_map(|&place| prepare_one(host, format, texel, [width, height], place, path))
             .collect();
         (!panels.is_empty()).then_some(PreparedPanels(panels))
     }
@@ -776,16 +903,25 @@ mod copy {
         host: &crate::host::Host,
         format: DXGI_FORMAT,
         texel: Texel,
-        width: u32,
-        height: u32,
+        [width, height]: [u32; 2],
         place: Place,
+        path: PresentPath,
     ) -> Option<PanelCopy> {
-        let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
-        let output = (width, height, format.0, super::panel_scale().to_bits());
+        let mut drawn = DRAWN[path as usize][place as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let opacity = if place == Place::Middle { 100 } else { super::panel_opacity() };
+        let output = (width, height, format.0, super::panel_scale().to_bits(), opacity);
         if drawn.as_ref().is_some_and(|d| d.output != output) {
             *drawn = None;
         }
-        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, inset: 0 });
+        let d = drawn.get_or_insert_with(|| Drawn {
+            output,
+            buffer: None,
+            blend: None,
+            number: 0,
+            inset: 0,
+        });
         let look_of = |panel: &Panel| match place {
             Place::Middle => {
                 let s = scale(panel, width, height);
@@ -798,7 +934,15 @@ mod copy {
                     .then(|| (look, look.px(CORNER_INSET)))
             }
         };
-        if let Some((number, picture, inset)) = picture(place, d.number, look_of, vivid_scale(height), menu_scale(height)) {
+        let track_coverage = opacity < 100 && blend::available();
+        if let Some((number, picture, inset)) = picture(
+            place,
+            d.number,
+            look_of,
+            vivid_scale(height),
+            menu_scale(height),
+            track_coverage,
+        ) {
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
@@ -815,6 +959,7 @@ mod copy {
             // SAFETY: the new buffer, mapped, is `pitch` bytes a row for the
             // picture's rows, and nothing reads it yet.
             unsafe { encode(&picture, texel, data, pitch as usize) };
+            d.blend = blend::prepare(host, format, &picture, opacity, path);
             d.buffer = Some((resource, footprint));
             d.number = number;
             // Row panels in the middle stand in by 0 and are centred; the
@@ -828,9 +973,16 @@ mod copy {
             return None;
         }
         let offset = match place {
-            Place::Middle if inset > 0 => [inset, inset],
+            Place::Middle if inset > 0 => {
+                *super::MENU_AT.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((width, height, inset, inset, menu_scale(height)));
+                [inset, inset]
+            }
             Place::Middle => [(width - f.Width) / 2, (height - f.Height) / 2],
-            Place::Corner => match super::panel_corner() {
+            // While the menu is docked on the left, a panel in a left
+            // corner shows in the right one, so the Stats panel page's
+            // changes can be seen as they are made.
+            Place::Corner => match super::panel_corner() + u32::from(super::menu_docked() && super::panel_corner() % 2 == 0) {
                 1 => [width - f.Width - inset, inset],
                 2 => [inset, height - f.Height - inset],
                 3 => [width - f.Width - inset, height - f.Height - inset],
@@ -838,6 +990,11 @@ mod copy {
             },
             Place::Top => [(width - f.Width) / 2, inset],
         };
-        Some(PanelCopy { buffer: buffer.clone(), footprint: *footprint, offset })
+        Some(PanelCopy {
+            buffer: buffer.clone(),
+            footprint: *footprint,
+            offset,
+            blend: d.blend.clone(),
+        })
     }
 }

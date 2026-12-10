@@ -19,6 +19,7 @@
 //! (`larp_game::settings::When::Reset`).
 
 mod file;
+mod fullpc;
 mod menu;
 
 use std::path::{Path, PathBuf};
@@ -29,7 +30,8 @@ use larp_game::hooks::SettingsManager;
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
 
 pub use menu::{
-    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input, is_open,
+    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, Pointer, RIGHT, TOGGLE, UP, input,
+    is_open, mouse,
 };
 
 /// An option's value: one of its choices, or `None`, the title's own (the
@@ -85,6 +87,7 @@ impl Opt {
             None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
                 "default (0)".to_owned()
             }
+            None if let Some(v) = fullpc::value(self.def.key) => format!("default ({})", self.number(v)),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -108,6 +111,13 @@ impl Opt {
             }
             None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
                 format!("{} (0)", larp_core::i18n::text("menu.value.default"))
+            }
+            None if let Some(v) = fullpc::value(self.def.key) => {
+                format!(
+                    "{} ({})",
+                    larp_core::i18n::text("menu.value.default"),
+                    self.number(v)
+                )
             }
             None => {
                 let title_word = larp_core::i18n::text("menu.value.title");
@@ -749,6 +759,8 @@ pub unsafe fn applying(block: *mut u8) {
     // the first apply, and later the ones it changes itself where ours are not
     // in the block. They say what "default" is on this console.
     let mut titles = Vec::new();
+    // What full PC quality put in place of the title's own (`fullpc`).
+    let mut pc = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
@@ -757,7 +769,21 @@ pub unsafe fn applying(block: *mut u8) {
         if first {
             titles.push(format!("{} {}", o.def.key, o.number(was)));
         }
-        match effective_block_value(o.def.key, o.written(), external_upscaler, keep_taa) {
+        let explicit = effective_block_value(o.def.key, o.written(), external_upscaler, keep_taa);
+        // Full PC quality: an option left at default gets its PC value.
+        let full = explicit
+            .is_none()
+            .then(|| fullpc::value(o.def.key))
+            .flatten();
+        if first && let Some(v) = full {
+            pc.push(format!(
+                "{} {} -> {}",
+                o.def.key,
+                o.number(was),
+                o.number(v)
+            ));
+        }
+        match explicit.or(full) {
             None => {
                 if let Some(before) = o.title.filter(|&before| !first && before != was) {
                     titles.push(format!(
@@ -811,6 +837,9 @@ pub unsafe fn applying(block: *mut u8) {
                 format!("ours put in: {}", ours.join(", "))
             }
         );
+        if let Some(line) = fullpc::line(&pc) {
+            println!("{line}");
+        }
     }
 }
 
@@ -888,6 +917,7 @@ pub unsafe fn asking(manager: usize) {
                 external_upscaler,
                 keep_taa,
             )
+            .or_else(|| fullpc::value(o.def.key))
             .or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.

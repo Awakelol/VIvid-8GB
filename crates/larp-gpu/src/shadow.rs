@@ -138,6 +138,9 @@ pub(crate) struct Shadow {
     held: crate::finals::Held,
     /// Its place in a heap shared with other copies (`crate::ownedslab`).
     slab: Option<crate::ownedslab::Placed>,
+    /// `LARP_PLACE_LINE`: whether the copy was refused card placement, and
+    /// what asked for it since (`crate::cardmem::placeline`).
+    pub(crate) place: crate::cardmem::placeline::Mark,
 }
 
 /// The host heap a copy's buffer is placed in, from [`LEAD`] to its end,
@@ -288,7 +291,11 @@ pub(crate) fn card_hash_bytes(size: u64) -> u64 {
 /// copy, if the copy is to be there: the size is at least [`CARD_LEAST`]
 /// and below 1 GiB (the compare counts in 32 bits), and the
 /// host has what it takes (`Host::card_ready`).
-fn card_for(size: u64) -> Option<ID3D12Resource> {
+///
+/// `why`: set to why a copy that could be on the card is not
+/// (`crate::cardmem::placeline`'s `WHY_*`), for `LARP_PLACE_LINE`.
+fn card_for(size: u64, why: &mut u8) -> Option<ID3D12Resource> {
+    use crate::cardmem::placeline;
     let (least, most) = (CARD_LEAST, CARD_MOST);
     if size < least || size >= 1 << 30 {
         return None;
@@ -306,15 +313,19 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
     // Only while the card has room by the layer's budget
     // (`crate::cardmem::may_place`), and [`CARD_MOST`] at most.
     if !crate::cardmem::may_place(size) {
+        *why = placeline::WHY_LINE;
         return None;
     }
     if CARD_BYTES[0].fetch_add(size, Ordering::Relaxed) + size > most {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+        *why = placeline::WHY_CAP;
         return None;
     }
     let buffer = host.uav_buffer(crate::hostmem::Pool::Copies, size);
     if buffer.is_none() {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+        *why = placeline::WHY_RUNTIME;
+        placeline::runtime_refused();
     }
     buffer
 }
@@ -402,19 +413,29 @@ pub(crate) fn race(kind: usize, what: impl FnOnce() -> String) {
 
 /// A buffer of `size` bytes in the card's memory that the CPU maps, for a
 /// window, if it is to be there ([`WINDOW_MAPPED_MOST`]).
-fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+///
+/// `why`: as [`card_for`]'s.
+fn window_mapped_for(size: u64, why: &mut u8) -> Option<(ID3D12Resource, *mut u8)> {
+    use crate::cardmem::placeline;
     let host = host()?;
     let room = crate::cardmem::may_place(size);
     if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > WINDOW_MAPPED_MOST {
         if room {
             MAPPED[0].fetch_sub(size, Ordering::Relaxed);
         }
+        *why = if room {
+            placeline::WHY_CAP
+        } else {
+            placeline::WHY_LINE
+        };
         MAPPED[2].fetch_add(1, Ordering::Relaxed);
         return None;
     }
     let made = host.card_mapped_buffer_as(crate::hostmem::Pool::Copies, size, true);
     if made.is_none() {
         MAPPED[0].fetch_sub(size, Ordering::Relaxed);
+        *why = placeline::WHY_RUNTIME;
+        placeline::runtime_refused();
     } else {
         MAPPED[1].fetch_add(1, Ordering::Relaxed);
     }
@@ -1822,6 +1843,7 @@ impl Shadow {
     /// use of it while a write lock on it is open (a lock may open between
     /// two uses).
     pub(crate) fn used_by(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
+        self.place.asked(ask);
         self.used_again();
         if let Some(object) = &self.uploaded
             && object.lock_open()
@@ -1850,6 +1872,7 @@ impl Shadow {
     /// and what the title declared (diagnostics, `crate::askwhy`).
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
         let _zone = larp_tracy::zone_fine!("mirror: refresh asked");
+        self.place.asked(ask);
         // The layer's card buffer: only held.
         if self.owned {
             self.owned_use(list, address, len, ask);
@@ -1928,6 +1951,7 @@ impl Shadow {
     /// the list is reset.
     pub(crate) fn refresh_exact(self: &Arc<Self>, list: &HostList, address: u64, len: u64, ask: crate::askwhy::Ask) {
         let _zone = larp_tracy::zone_fine!("mirror: exact refresh asked");
+        self.place.asked(ask);
         if self.owned {
             self.owned_use(list, address, len, ask);
             return;
@@ -1983,6 +2007,7 @@ impl Shadow {
             readback: None,
             held: Default::default(),
             slab: None,
+            place: crate::cardmem::placeline::Mark::new(),
         }
     }
 
@@ -4722,7 +4747,8 @@ fn mirrored(start: u64, len: u64) -> Option<Shadow> {
     let size = len.next_multiple_of(1 << 16);
     let (buffer, data) = host()?.shared_buffer(crate::hostmem::Pool::Copies, size)?;
     crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
-    let (buffer, card) = match card_for(size) {
+    let mut why = 0;
+    let (buffer, card) = match card_for(size, &mut why) {
         Some(on_card) => {
             crate::host::name(&on_card, || format!("title buffer {start:#x}+{len:#x} on the card"));
             tracing::debug!(start = format_args!("{start:#x}"), len, "host copy: a buffer's is in the card's memory");
@@ -4750,6 +4776,7 @@ fn mirrored(start: u64, len: u64) -> Option<Shadow> {
         SMALL[0].fetch_add(1, Ordering::Relaxed);
     }
     shadow.card = card;
+    shadow.place.refused(why, size);
     Some(shadow)
 }
 
@@ -4930,7 +4957,8 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
         }
     }
     // Mapped in the card's memory, with room (`WINDOW_MAPPED_MOST`).
-    let mapped = window_mapped_for(len);
+    let mut why = 0;
+    let mapped = window_mapped_for(len, &mut why);
     let is_mapped = mapped.is_some();
     let (buffer, data) = match mapped {
         Some(made) => made,
@@ -4951,6 +4979,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
     let mut shadow = Shadow::new(buffer, data, gpu, start, len);
     shadow.window = true;
     shadow.mapped = is_mapped;
+    shadow.place.refused(why, len);
     let shadow = Arc::new(shadow);
     note(&shadow);
     map.insert((start, len), shadow.clone());

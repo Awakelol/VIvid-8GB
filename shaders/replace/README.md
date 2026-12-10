@@ -126,7 +126,7 @@ The layer's own registers in `space1`, bound only when the translation declares 
 | `t254`, `u253` | title memory by address: the directory of 64 KiB pages and the fault notes (`SLOT_MEMORY`, `SLOT_FAULTS`; `emit/shader.rs`) |
 | `t252` | the lists of host view slots view tables are read through (`SLOT_TABLES`; "Descriptors") |
 | `t248`..`t251` | `RaytracingAccelerationStructure`: the host structure for the program's structure view k (`emit::sites::SLOT_RTAS`) |
-| `u252` | diagnostics builds: the ray-query comparison counters (`emit::sites::SLOT_RT_COUNTS`); a replacement that declares positions: its counters ("Ray tracing") |
+| `u252` | diagnostics builds: the ray-query comparison counters (`emit::sites::SLOT_RT_COUNTS`); a replacement that declares positions: its counters ("Ray tracing"), counted only in its `.counters.dxil` build |
 | `u248`..`u251` | a replacement that declares positions: the instance array of the top level at `t<248+k>` (`crate::rt::SLOT_INSTANCES`) |
 | `u254` | a replacement that declares positions: the pool of the triangles' positions (`crate::rt::SLOT_POOL`) |
 
@@ -147,6 +147,13 @@ samplers from the console's sampler words. One the translation uses for comparis
   translator's). Pixel outputs are plain 32-bit values. A mesh program keeps the console's lanes per group,
   its vertex and primitive maxima, triangles; the host draws `DispatchMesh(x, 1, 1)`. A mismatch shows as
   "host pipeline refused" after the "shader replaced" line.
+
+## Builds taken when asked for
+
+A source named `<hash>.<stage>.<variant>.hlsl` is compiled to `<hash>.<stage>.<variant>.dxil` and taken in place of
+`<hash>.<stage>.dxil`, or of the translation, only when its switch is on (`larp_gpu` `shader_replace` `VARIANTS`):
+`counters` (the ray-tracing lane counts, `LARP_RT_COUNTERS`, below) and `dof-discard` (the depth-of-field
+composite 456f02b52910aabc that discards the pixels its blend leaves as they are, `LARP_DOF_DISCARD`).
 
 ## Ray tracing
 
@@ -213,7 +220,9 @@ A view declared with `positions` adds to the interface:
 - `u252 space1`, the counters: the replacement may add to the 16 dwords from byte 34000
   (`crate::rt::POSITION_COUNTS_AT`): per block b (0 to 3) at dword 3b lanes at its position test, 3b + 1 lanes
   with positions, 3b + 2 normals of length 0; at 12 lanes at the facing test, at 13 lanes passing it. The
-  diagnostics report prints them per frame.
+  diagnostics report prints them per frame. Put the counting under `#if RT_COUNTERS`: the build then also
+  compiles `<hash>.<stage>.counters.dxil` with it on, which the layer takes only in a diagnostics build or with
+  `LARP_RT_COUNTERS=1`; the plain build counts nothing (each count is a wave operation and an atomic).
 
 All three are root UAVs (`RWByteAddressBuffer`), read only but the counters: the pool is written on one list
 and read on others, on both queues, so it stays in unordered access. Root views have no bounds: read an

@@ -37,6 +37,10 @@
 //!   writable view of memory its read-only views lie in (one of the whole
 //!   graphics heap, where its constants are).
 //!
+//! - [`APART`] (only with `LARP_HEAP_INDEX_APART=1`): none of the above
+//!   makes one value of a heap index that a uniform handle and a
+//!   non-uniform one are made with.
+//!
 //! Which passes run is `emit::shader_opt()` (`LARP_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
 
@@ -66,6 +70,16 @@ pub const FIXED: u32 = 64;
 /// half has a lane where every lane is in EXEC (`lower.rs`,
 /// `v_readfirstlane_b32`).
 pub const FIRST: u32 = 32;
+/// Kept apart ([`Module::merge`]): a heap index that a uniform handle and a
+/// non-uniform one are made with stays two values, one for each, where
+/// [`REUSE`], [`LOADS`], [`FIXED`] or a join would make it one. AMD's shader
+/// compiler (`amdxc64.dll+0x861b9f`, a read at 0x8, RX 9070 XT) crashed when a
+/// buffer's size query, which has a non-uniform handle of its own (`lower.rs`
+/// `size_view_handle`), and the buffer's loads named the slot through one
+/// index value. Not among [`MODULE`]: only with `LARP_HEAP_INDEX_APART=1`
+/// (`lower::heap_index_apart`), as it changes translations that work. From
+/// another tree (GPL-3.0).
+pub const APART: u32 = 128;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
 /// Every pass.
@@ -166,6 +180,22 @@ fn resolve(repl: &[Option<V>], mut v: V) -> V {
         }
     }
     v
+}
+
+/// [`APART`]: whether instruction `i` must not become `first`, as one is the
+/// index of uniform heap handles and the other of non-uniform ones (`kinds`,
+/// [`Module::heap_index_kinds`]); else `first` takes on `i`'s handles. Never
+/// with `kinds` empty (the pass not asked for).
+fn kept_apart(kinds: &mut [u8], i: u32, first: V) -> bool {
+    let V::Inst(f) = first else { return false };
+    let (Some(&a), Some(&b)) = (kinds.get(i as usize), kinds.get(f as usize)) else {
+        return false;
+    };
+    if a != 0 && b != 0 && a != b {
+        return true;
+    }
+    kinds[f as usize] |= a;
+    false
 }
 
 /// Replaces every value `op` reads by `f` of it.
@@ -730,6 +760,30 @@ impl Module {
         })
     }
 
+    /// [`APART`]: per instruction, how the heap handles made with it as their
+    /// index take it (`1` uniform, `2` non-uniform, `3` both, `0` none).
+    fn heap_index_kinds(&self) -> Vec<u8> {
+        const UNIFORM: u8 = 1;
+        const NON_UNIFORM: u8 = 2;
+        let mut kinds = vec![0u8; self.insts.len()];
+        for inst in &self.insts {
+            let Op::Call(f, args) = &inst.op else {
+                continue;
+            };
+            if self.funcs[*f as usize].name != "dx.op.createHandleFromHeap" {
+                continue;
+            }
+            let (Some(&V::Inst(index)), Some(&flag)) = (args.get(1), args.get(3)) else {
+                continue;
+            };
+            kinds[index as usize] |= match self.int_k(flag) {
+                Some((_, 0)) => UNIFORM,
+                _ => NON_UNIFORM,
+            };
+        }
+        kinds
+    }
+
     /// [`FOLD`], [`REUSE`], [`FACTS`], [`LOADS`] and [`FIXED`]: one walk over the
     /// dominator tree. Returns whether anything changed.
     fn merge(&mut self, passes: u32) -> bool {
@@ -739,6 +793,13 @@ impl Module {
         let effects = self.effects();
         let tree = self.dominator_tree();
         let fixed = (passes & FIXED != 0).then(|| !self.stores_to_buffers());
+        // [`APART`]: which values are the index of uniform heap handles, which
+        // of non-uniform ones ([`kept_apart`]); empty without it.
+        let mut kinds = if passes & APART != 0 {
+            self.heap_index_kinds()
+        } else {
+            Vec::new()
+        };
         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
         let mut changed = false;
         // Joins of one value: until none is left (one gone can leave
@@ -842,10 +903,11 @@ impl Module {
                     // that of another.
                     key.push((ty.0 as usize, V::Global(u32::MAX)));
                     match joins.get(&key) {
-                        Some(&first) => {
+                        Some(&first) if !kept_apart(&mut kinds, p, first) => {
                             repl[p as usize] = Some(first);
                             changed = true;
                         }
+                        Some(_) => {}
                         None => {
                             joins.insert(key, V::Inst(p));
                         }
@@ -882,13 +944,19 @@ impl Module {
                     _ => false,
                 };
                 if unchanging && let Some(key) = self.key(i) {
-                    if let Some(&first) = known.get(&key) {
-                        repl[i as usize] = Some(first);
-                        changed = true;
-                        continue;
+                    match known.get(&key) {
+                        Some(&first) if !kept_apart(&mut kinds, i, first) => {
+                            repl[i as usize] = Some(first);
+                            changed = true;
+                            continue;
+                        }
+                        // ([`APART`]: kept; the first stays the one later ones become.)
+                        Some(_) => {}
+                        None => {
+                            known.insert(key.clone(), V::Inst(i));
+                            added.push(key);
+                        }
                     }
-                    known.insert(key.clone(), V::Inst(i));
-                    added.push(key);
                 }
                 // Reads of memory, and wave operations (the same lanes run
                 // the whole block): the block's own earlier one.
@@ -896,12 +964,17 @@ impl Module {
                     && matches!(class, Effect::Reads | Effect::Lanes)
                     && let Some(key) = self.key(i)
                 {
-                    if let Some(&first) = read.get(&key) {
-                        repl[i as usize] = Some(first);
-                        changed = true;
-                        continue;
+                    match read.get(&key) {
+                        Some(&first) if !kept_apart(&mut kinds, i, first) => {
+                            repl[i as usize] = Some(first);
+                            changed = true;
+                            continue;
+                        }
+                        Some(_) => {}
+                        None => {
+                            read.insert(key, V::Inst(i));
+                        }
                     }
-                    read.insert(key, V::Inst(i));
                 }
                 if class == Effect::Writes {
                     read.clear();

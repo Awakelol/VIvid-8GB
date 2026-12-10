@@ -85,6 +85,8 @@ pub(crate) enum Pool {
     FrameGen,
     /// The sharpening pass's copy of the upscaled picture (`crate::sharpen`).
     Sharpen,
+    /// The stats panel's blending textures (`crate::overlay`).
+    Overlay,
     /// Upload and staging memory the CPU fills for the card to read.
     Upload,
     /// Memory the card writes for the CPU to read: read-back buffers,
@@ -100,7 +102,7 @@ pub(crate) enum Pool {
 }
 
 /// Every pool, in [`Pool`]'s order.
-pub(crate) const POOLS: [Pool; 13] = [
+pub(crate) const POOLS: [Pool; 14] = [
     Pool::Streamed,
     Pool::Textures,
     Pool::Copies,
@@ -110,6 +112,7 @@ pub(crate) const POOLS: [Pool; 13] = [
     Pool::Bind,
     Pool::FrameGen,
     Pool::Sharpen,
+    Pool::Overlay,
     Pool::Upload,
     Pool::ReadBack,
     Pool::Diagnostics,
@@ -130,6 +133,7 @@ impl Pool {
             Pool::Bind => ("pool.bind", "bind scratch, tables"),
             Pool::FrameGen => ("pool.frame_gen", "frame generation"),
             Pool::Sharpen => ("pool.sharpen", "sharpening"),
+            Pool::Overlay => ("pool.overlay", "stats panel"),
             Pool::Upload => ("pool.upload", "upload, staging"),
             Pool::ReadBack => ("pool.read_back", "read-backs"),
             Pool::Diagnostics => ("pool.diagnostics", "diagnostics"),
@@ -380,6 +384,10 @@ static OVER: AtomicBool = AtomicBool::new(false);
 /// Once a second (the frame line's): writes the account's line every
 /// [`EVERY`], and at once when the card's use first passes its budget.
 pub(crate) fn second() {
+    crate::mips::kept_second();
+    crate::heaps::second();
+    crate::pipeline::workers_second();
+    crate::indirect::second();
     if !info_line() && !tracing::enabled!(tracing::Level::DEBUG) {
         return;
     }

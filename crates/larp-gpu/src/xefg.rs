@@ -10,7 +10,7 @@
 //! HUD-less picture: the interface is kept out of the generated frames. Works with any upscaler of the layer's (FSR,
 //! XeSS, DLSS), not with the title's own (no dispatch of ours gives the inputs).
 //!
-//! Ported from MrEikka/jaxe (GPL-3.0, as larp), `crates/jaxe-gpu/src/xefg.rs`. While its swap chain presents,
+//! Ported from another tree (GPL-3.0, as larp). While its swap chain presents,
 //! FSR/DLSS frame generation ([`crate::dlssfg`]) and AMD's swap chain ([`crate::fsrfg`]) stay off: one generator.
 
 use std::ffi::{CStr, c_char, c_void};

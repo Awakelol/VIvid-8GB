@@ -951,6 +951,12 @@ mod created;
 pub(crate) mod host;
 mod make;
 
+/// Once a second (`crate::hostmem::second`): the pipeline workers' line of
+/// starts on a shader being compiled elsewhere (`make::dedup_second`).
+pub(crate) fn workers_second() {
+    make::dedup_second();
+}
+
 /// Has the blobs' writer append to the lists of the title's creations
 /// (`blobs::save_soon`); called by the host's sweep.
 pub(crate) fn save_lists_soon() {

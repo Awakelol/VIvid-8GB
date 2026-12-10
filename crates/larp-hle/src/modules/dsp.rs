@@ -40,7 +40,7 @@ const IFFT_SCALE: f32 = 2.0 / (FFT_SIZE as f32);
 
 /// Whether mono convolutions are computed (`LARP_DSP_CONVOLVE=0`: their outputs are silence,
 /// as before the DSP was computed; the speakers in the world, TVs and phone calls, go quiet).
-/// An idea from the Gimzzy build (GPL-3.0), against crackling sound.
+/// An idea from another tree (GPL-3.0), against crackling sound.
 fn convolve_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LARP_DSP_CONVOLVE").is_none_or(|v| v != "0"))

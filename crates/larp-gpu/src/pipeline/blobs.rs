@@ -254,7 +254,13 @@ unsafe extern "C" {
 }
 
 /// Whether `Create*PipelineState` calls are wrapped in an MSVC SEH guard
-/// (`LARP_COMPILER_GUARD`: `1`/`on` enables, `0`/`off` disables; default on AMD).
+/// (`LARP_COMPILER_GUARD`: `1`/`on` enables, `0`/`off` disables; default on,
+/// on every card). On any vendor a fault in the driver's shader compiler is
+/// then a line naming the pipeline and its module, and that pipeline is left
+/// out, where it would end the process with no word. The cost is an extra call
+/// through the guard per creation: x64's `__try` is table-based, nothing runs
+/// unless a fault is raised, and an exception the driver catches itself never
+/// reaches the guard's filter.
 fn compiler_guard_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -267,7 +273,7 @@ fn compiler_guard_enabled() -> bool {
             {
                 false
             }
-            _ => crate::host::host().is_some_and(|h| h.is_amd()),
+            _ => true,
         };
         tracing::info!(
             on,

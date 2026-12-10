@@ -42,8 +42,10 @@ Version 1.0.0 on a Radeon RX 7600 8 GB, Ryzen 7 5700X, 32 GB RAM, frame generati
 | Scene | Series S | Series X |
 | --- | ---: | ---: |
 | Walking around (free roam) | 30.9 | 9* |
-| Boat (open world, cutscenes) | 16* | 10.5* |
-| Prison (opening) | 16* | 12.5* |
+| Boat (open world, cutscenes) | about 25 | 10.5* |
+| Prison (opening) | 25-27 | 12.5* |
+
+In long sessions (30 minutes and more) the frame rate still drops as video memory fills; the next patch fixes this.
 
 AMD FSR frame generation is available in the F1 menu. It roughly doubles the frames you see but not how fast the game responds, and it works best from a higher base frame rate.
 
@@ -54,8 +56,11 @@ AMD FSR frame generation is available in the F1 menu. It roughly doubles the fra
 - An occasional crash in the boat scene on the Series S profile.
 - Long free-roam sessions on an 8 GB card can crash after 10 to 15 minutes, when video memory runs close to its limit.
 - Interiors look flatter than on the console, because ray tracing is off by default.
+- On AMD cards the game can close while it enters the world on the boat: the graphics card stops in the first seconds (about 1 in 3 boat starts on the test PC). Workaround: **F1 > Advanced > Host ray tracing: Off**, or `LARP_HOST_RT = 0` in `vivid.ini` beside `launcher.cmd`. Ray-traced shadows are then off.
+- This version's ray-tracing fixes are untested on NVIDIA cards.
+- A build run through a community launcher's custom runner has no FSR unless `LARP_FSR_PATH` names the `bin\fsr` folder from the release zip.
 
-More details and workarounds are in the [known faults](docs/KNOWN-FAULTS.md). To report a problem, open an issue with your PC specs, the version and the build code (shown on the F3 panel), the profile, and the log zip made by `bin\VIvid.exe zip-logs` in the VIvid folder.
+More details and workarounds are in the [known faults](docs/KNOWN-FAULTS.md). To report a problem, open an issue with your PC specs, the version and the build code (shown on the F3 panel), the profile, and the log zip made by `bin\VIvid.exe zip-logs` in the VIvid folder. VIvid will never ask you to paste a command from the internet; if someone in an issue does, do not run it.
 
 ## Build from source
 

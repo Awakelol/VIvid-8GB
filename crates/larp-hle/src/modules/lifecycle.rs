@@ -247,6 +247,11 @@ extern "system" fn window_proc(
     if larp_gpu::alt_enter(hwnd, message, wparam, lparam) {
         return 0;
     }
+    // The settings menu, while open, takes the mouse: hover, clicks and the
+    // wheel work it, and the title gets none of them.
+    if let Some(answer) = settings_menu_mouse(hwnd, message, wparam, lparam) {
+        return answer;
+    }
     // Darner's mouse and keyboard (`LARP_MNK=1`) take the window's mouse and key messages
     // in place of the built-in mouse and keyboard, which then sees none of them.
     if let Some(answer) = mouse_and_keyboard(hwnd, message, wparam, lparam) {
@@ -264,6 +269,31 @@ extern "system" fn window_proc(
         let title = std::mem::transmute::<*mut c_void, wm::WNDPROC>(title);
         wm::CallWindowProcW(title, hwnd, message, wparam, lparam)
     }
+}
+
+/// The window's mouse messages for the settings menu: `Some` (handled) while
+/// it is open.
+fn settings_menu_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    use crate::settings::Pointer;
+    let what = match message {
+        wm::WM_MOUSEMOVE => Pointer::Move,
+        wm::WM_LBUTTONDOWN | wm::WM_LBUTTONDBLCLK => Pointer::Left,
+        wm::WM_RBUTTONDOWN | wm::WM_RBUTTONDBLCLK => Pointer::Right,
+        wm::WM_MOUSEWHEEL => Pointer::Wheel(i32::from((wparam >> 16) as u16 as i16) / 120),
+        wm::WM_LBUTTONUP | wm::WM_RBUTTONUP | wm::WM_MBUTTONDOWN | wm::WM_MBUTTONUP | wm::WM_MOUSEHWHEEL => {
+            return crate::settings::is_open().then_some(0);
+        }
+        _ => return None,
+    };
+    if !crate::settings::is_open() {
+        return None;
+    }
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: the window procedure's own window and a writable rectangle.
+    unsafe { wm::GetClientRect(hwnd, &mut rect) };
+    let client = (rect.right.max(0) as u32, rect.bottom.max(0) as u32);
+    let point = (i32::from(lparam as u16 as i16), i32::from((lparam >> 16) as u16 as i16));
+    crate::settings::mouse(client, point, what).then_some(0)
 }
 
 /// Suspends the title as the console does when it ends it, runs `then`

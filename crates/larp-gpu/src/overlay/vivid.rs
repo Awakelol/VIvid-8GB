@@ -10,9 +10,8 @@
 //! time through GDI at the scaled size; letters are 0.6 em apart, so a
 //! text's width is known without measuring it.
 //!
-//! The panel is drawn opaque: the overlay copies its pictures into the
-//! back buffer, it does not blend them. The design's 90 % black background
-//! is drawn as black.
+//! The canvas starts with the panel's black background. Where requested,
+//! the raster also records which pixels receive foreground paint.
 
 use super::Picture;
 
@@ -131,6 +130,8 @@ pub enum Size {
     Expanded,
     /// The settings menu, docked left.
     Settings,
+    /// The pipeline progress panel, centred at the top.
+    PipelineProgress,
 }
 
 impl Size {
@@ -140,9 +141,25 @@ impl Size {
             Size::Standard => &super::vivid_spec::STANDARD,
             Size::Expanded => &super::vivid_spec::EXPANDED,
             Size::Settings => &super::vivid_spec::SETTINGS,
+            Size::PipelineProgress => &PIPELINE_PROGRESS,
         }
     }
 }
+
+const PIPELINE_HEADER_H: f32 = 30.0;
+static PIPELINE_PROGRESS: Surface = Surface {
+    w: 440.0,
+    h: 92.0,
+    elements: &[
+        El::Line { x1: 1.0, y1: PIPELINE_HEADER_H, x2: 439.0, y2: PIPELINE_HEADER_H, w: 1.0, c: colour::BORDER },
+        El::Bracket { x: 12.0, y: 9.0, h: 14.0, left: true, stroke: 2.0, tick: 4.0, c: 0xE6E6E6 },
+        El::Bracket { x: 428.0, y: 9.0, h: 14.0, left: false, stroke: 2.0, tick: 4.0, c: 0xE6E6E6 },
+        El::Text { id: "title", x: 20.0, w: 400.0, size: 11.0, bold: true, align: Align::Left, spacing: 0.0, c: colour::TEXT, glow: false, text: "", baseline: 20.0 },
+        El::Meter { id: "progress", x: 20.0, y: 40.0, cells: 57, cell_w: 5.0, cell_h: 10.0, gap: 2.0 },
+        El::Text { id: "count", x: 20.0, w: 400.0, size: 10.0, bold: true, align: Align::Left, spacing: 0.0, c: colour::ORANGE, glow: false, text: "", baseline: 64.0 },
+        El::Text { id: "hint", x: 20.0, w: 400.0, size: 10.0, bold: false, align: Align::Left, spacing: 0.0, c: colour::KEY, glow: false, text: "", baseline: 80.0 },
+    ],
+};
 
 /// A box's left edge and width as the design has them.
 pub(super) fn rect_of(size: Size, id: &str) -> Option<(f32, f32)> {
@@ -182,6 +199,9 @@ pub struct Values {
     pub hidden: Vec<&'static str>,
     /// A box's or frame's colour, replacing the design's.
     pub fills: Vec<(&'static str, u32)>,
+    /// Bands of the layout (top, bottom, in layout pixels) cut out of the
+    /// picture: a section the user hid; what is below moves up.
+    pub cut: Vec<(f32, f32)>,
 }
 
 /// A drawing of the panel: its size and its values.
@@ -222,14 +242,16 @@ struct Canvas {
     w: usize,
     h: usize,
     px: Vec<[f32; 3]>,
+    coverage: Option<Vec<u8>>,
 }
 
 impl Canvas {
-    fn new(w: usize, h: usize) -> Canvas {
+    fn new(w: usize, h: usize, track_coverage: bool) -> Canvas {
         Canvas {
             w,
             h,
             px: vec![[0.0; 3]; w * h],
+            coverage: track_coverage.then(|| vec![0; w * h]),
         }
     }
 
@@ -237,7 +259,11 @@ impl Canvas {
         if a <= 0.0 {
             return;
         }
-        let p = &mut self.px[y * self.w + x];
+        let at = y * self.w + x;
+        if let Some(coverage) = &mut self.coverage {
+            coverage[at] = 255;
+        }
+        let p = &mut self.px[at];
         let a = a.min(1.0);
         for i in 0..3 {
             p[i] += (c[i] - p[i]) * a;
@@ -320,15 +346,20 @@ fn fit(text: &str, w: f32, size: f32, spacing: f32) -> String {
 }
 
 /// Draws `drawing` at `scale` picture pixels for each layout pixel.
-pub(super) fn raster(drawing: &Drawing, scale: f32) -> Picture {
+pub(super) fn raster(drawing: &Drawing, scale: f32, track_coverage: bool) -> Picture {
     let surface = drawing.size.surface();
     let v = &drawing.values;
     let (w, h) = (
         (surface.w * scale).ceil() as usize,
         (surface.h * scale).ceil() as usize,
     );
-    let mut canvas = Canvas::new(w.max(1), h.max(1));
+    let mut canvas = Canvas::new(w.max(1), h.max(1), false);
     let s = scale;
+    // The header background follows the panel opacity.
+    if drawing.size == Size::PipelineProgress {
+        canvas.fill(0.0, 0.0, surface.w * s, PIPELINE_HEADER_H * s, 0x141414);
+    }
+    canvas.coverage = track_coverage.then(|| vec![0; canvas.w * canvas.h]);
     // The border, a layout pixel wide.
     let (fw, fh) = (surface.w * s, surface.h * s);
     canvas.fill(0.0, 0.0, fw, s, colour::BORDER);
@@ -593,10 +624,49 @@ pub(super) fn raster(drawing: &Drawing, scale: f32) -> Picture {
         .iter()
         .map(|p| p.map(|v| v.round().clamp(0.0, 255.0) as u8))
         .collect();
+    cut_rows(
+        Picture {
+            width: canvas.w as u32,
+            height: canvas.h as u32,
+            pixels,
+            coverage: canvas.coverage,
+        },
+        &v.cut,
+        s,
+    )
+}
+
+/// `picture` without the rows of the layout's `bands` (top, bottom) at
+/// `scale`; the rows below them move up.
+fn cut_rows(picture: Picture, bands: &[(f32, f32)], scale: f32) -> Picture {
+    if bands.is_empty() {
+        return picture;
+    }
+    let w = (picture.width as usize).max(1);
+    let gone = |row: usize| {
+        bands.iter().any(|&(top, bottom)| {
+            row >= (top * scale).round() as usize && row < (bottom * scale).round() as usize
+        })
+    };
+    let pixels: Vec<[u8; 3]> = picture
+        .pixels
+        .chunks_exact(w)
+        .enumerate()
+        .filter(|(row, _)| !gone(*row))
+        .flat_map(|(_, px)| px.iter().copied())
+        .collect();
+    let coverage = picture.coverage.map(|c| {
+        c.chunks_exact(w)
+            .enumerate()
+            .filter(|(row, _)| !gone(*row))
+            .flat_map(|(_, px)| px.iter().copied())
+            .collect()
+    });
     Picture {
-        width: canvas.w as u32,
-        height: canvas.h as u32,
+        width: picture.width,
+        height: (pixels.len() / w) as u32,
         pixels,
+        coverage,
     }
 }
 
@@ -656,7 +726,7 @@ fn glow_text(
     c: u32,
     s: f32,
 ) {
-    let mut layer = Canvas::new(canvas.w, canvas.h);
+    let mut layer = Canvas::new(canvas.w, canvas.h, false);
     // White coverage, so the layer's first channel is the text's alpha.
     draw_text(
         &mut layer, text, x, w, size, bold, align, spacing, baseline, 0xFFFFFF, s, 1.0,
@@ -947,9 +1017,89 @@ mod glyphs {
     }
 }
 
+/// Draws `text` in the segment font with its first glyph's left edge at `x`
+/// and its cap's top at `y`, strokes `stroke` wide with round ends.
+#[allow(clippy::too_many_arguments)]
+fn seg_text(canvas: &mut Canvas, text: &str, x: f32, y: f32, unit: f32, stroke: f32, c: u32, s: f32) {
+    let mut pen = x;
+    for ch in text.chars() {
+        let Some(&(_, width, polys)) = super::vivid_spec::SEG_GLYPHS.iter().find(|g| g.0 == ch) else {
+            pen += (4.0 + super::vivid_spec::SEG_GAP) * unit;
+            continue;
+        };
+        for poly in polys {
+            let at = |p: &(f32, f32)| ((pen + p.0 * unit) * s, (y + p.1 * unit) * s);
+            match poly.len() {
+                0 => {}
+                1 => stroke_segment(canvas, at(&poly[0]), at(&poly[0]), stroke * s / 2.0, c),
+                _ => {
+                    for pair in poly.windows(2) {
+                        stroke_segment(canvas, at(&pair[0]), at(&pair[1]), stroke * s / 2.0, c);
+                    }
+                }
+            }
+        }
+        pen += (width + super::vivid_spec::SEG_GAP) * unit;
+    }
+}
+
+/// A segment from `a` to `b` in pixels, `half` wide on each side, each
+/// pixel by how far its centre lies inside.
+fn stroke_segment(canvas: &mut Canvas, a: (f32, f32), b: (f32, f32), half: f32, c: u32) {
+    let colour = rgb(c);
+    let x0 = (a.0.min(b.0) - half - 1.0).floor().max(0.0) as usize;
+    let y0 = (a.1.min(b.1) - half - 1.0).floor().max(0.0) as usize;
+    let x1 = ((a.0.max(b.0) + half + 1.0).ceil() as usize).min(canvas.w);
+    let y1 = ((a.1.max(b.1) + half + 1.0).ceil() as usize).min(canvas.h);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let t = if len2 > 0.0 { (((cx - a.0) * dx + (cy - a.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let (nx, ny) = (a.0 + t * dx - cx, a.1 + t * dy - cy);
+            let d = (nx * nx + ny * ny).sqrt();
+            let cover = (half + 0.5 - d).clamp(0.0, 1.0);
+            if cover > 0.0 {
+                // Overlapping strokes keep the strongest cover, not the sum.
+                let p = &mut canvas.px[py * canvas.w + px];
+                let target = colour;
+                let now = (0..3).map(|i| if target[i] != 0.0 { p[i] / target[i] } else { 1.0 }).fold(1.0f32, f32::min);
+                if cover > now {
+                    canvas.blend(px, py, colour, (cover - now) / (1.0 - now).max(f32::MIN_POSITIVE));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Drawing, Size, Values, fit, raster, text_width};
+
+    #[test]
+    fn coverage_tracks_foreground_even_when_the_paint_is_black() {
+        let mut drawing = Drawing {
+            size: Size::Mini,
+            values: Values {
+                bars: vec![("spark_bars", vec![20.0], None)],
+                ..Values::default()
+            },
+        };
+        let picture = raster(&drawing, 1.0, true);
+        let coverage = picture.coverage.unwrap();
+        let at = |x, y| coverage[y * picture.width as usize + x];
+        assert_eq!(at(0, 0), 255);
+        assert_eq!(at(2, 2), 0);
+        assert_eq!(at(8, 16), 255);
+        drawing.values.bars.clear();
+        let without_bars = raster(&drawing, 1.0, true).coverage.unwrap();
+        assert!(without_bars.iter().zip(&coverage).any(|(&before, &after)| before == 0 && after == 255));
+
+        let mut canvas = super::Canvas::new(2, 1, true);
+        canvas.fill(0.0, 0.0, 0.5, 1.0, 0);
+        assert_eq!(canvas.coverage.unwrap(), [255, 0]);
+    }
 
     #[test]
     fn widths_are_six_tenths_of_an_em_a_character() {
@@ -1016,8 +1166,17 @@ mod tests {
                         values: values.clone(),
                     },
                     scale as f32,
+                    false,
                 );
                 let path = std::path::Path::new(&dir).join(format!("{name}@{scale}x.bmp"));
+                std::fs::write(path, bmp(&p)).expect("written");
+            }
+            // Each section hidden in turn (the F1 menu's panel sections).
+            for part in 0..5 {
+                let mut cut = values.clone();
+                cut.cut = crate::overlay::perf::v2::cut_bands(size, |p| p != part);
+                let p = raster(&Drawing { size, values: cut }, 1.0, false);
+                let path = std::path::Path::new(&dir).join(format!("{name}-without-{part}.bmp"));
                 std::fs::write(path, bmp(&p)).expect("written");
             }
         }
@@ -1059,66 +1218,10 @@ mod tests {
                 size,
                 values: Values::default(),
             };
-            let p = raster(&d, 1.0);
+            let p = raster(&d, 1.0, false);
             assert_eq!((p.width, p.height), (w, h));
-            let p = raster(&d, 1.5);
+            let p = raster(&d, 1.5, false);
             assert_eq!((p.width, p.height), (w * 3 / 2, h * 3 / 2));
-        }
-    }
-}
-
-/// Draws `text` in the segment font with its first glyph's left edge at `x`
-/// and its cap's top at `y`, strokes `stroke` wide with round ends.
-#[allow(clippy::too_many_arguments)]
-fn seg_text(canvas: &mut Canvas, text: &str, x: f32, y: f32, unit: f32, stroke: f32, c: u32, s: f32) {
-    let mut pen = x;
-    for ch in text.chars() {
-        let Some(&(_, width, polys)) = super::vivid_spec::SEG_GLYPHS.iter().find(|g| g.0 == ch) else {
-            pen += (4.0 + super::vivid_spec::SEG_GAP) * unit;
-            continue;
-        };
-        for poly in polys {
-            let at = |p: &(f32, f32)| ((pen + p.0 * unit) * s, (y + p.1 * unit) * s);
-            match poly.len() {
-                0 => {}
-                1 => stroke_segment(canvas, at(&poly[0]), at(&poly[0]), stroke * s / 2.0, c),
-                _ => {
-                    for pair in poly.windows(2) {
-                        stroke_segment(canvas, at(&pair[0]), at(&pair[1]), stroke * s / 2.0, c);
-                    }
-                }
-            }
-        }
-        pen += (width + super::vivid_spec::SEG_GAP) * unit;
-    }
-}
-
-/// A segment from `a` to `b` in pixels, `half` wide on each side, each
-/// pixel by how far its centre lies inside.
-fn stroke_segment(canvas: &mut Canvas, a: (f32, f32), b: (f32, f32), half: f32, c: u32) {
-    let colour = rgb(c);
-    let x0 = (a.0.min(b.0) - half - 1.0).floor().max(0.0) as usize;
-    let y0 = (a.1.min(b.1) - half - 1.0).floor().max(0.0) as usize;
-    let x1 = ((a.0.max(b.0) + half + 1.0).ceil() as usize).min(canvas.w);
-    let y1 = ((a.1.max(b.1) + half + 1.0).ceil() as usize).min(canvas.h);
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len2 = dx * dx + dy * dy;
-    for py in y0..y1 {
-        for px in x0..x1 {
-            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
-            let t = if len2 > 0.0 { (((cx - a.0) * dx + (cy - a.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
-            let (nx, ny) = (a.0 + t * dx - cx, a.1 + t * dy - cy);
-            let d = (nx * nx + ny * ny).sqrt();
-            let cover = (half + 0.5 - d).clamp(0.0, 1.0);
-            if cover > 0.0 {
-                // Overlapping strokes keep the strongest cover, not the sum.
-                let p = &mut canvas.px[py * canvas.w + px];
-                let target = colour;
-                let now = (0..3).map(|i| if target[i] != 0.0 { p[i] / target[i] } else { 1.0 }).fold(1.0f32, f32::min);
-                if cover > now {
-                    canvas.blend(px, py, colour, (cover - now) / (1.0 - now).max(f32::MIN_POSITIVE));
-                }
-            }
         }
     }
 }

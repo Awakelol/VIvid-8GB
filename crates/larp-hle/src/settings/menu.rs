@@ -73,6 +73,231 @@ const HEAP_DIRECT: EnvRow = EnvRow {
     help: "Let the card read the title's graphics heap directly instead of a copy of it.",
     choices: &[("", "Default (on)"), ("0", "Off"), ("1", "On")],
 };
+const KEPT_HOPELESS: EnvRow = EnvRow {
+    var: "LARP_KEPT_HOPELESS",
+    label: "Keep textures over budget",
+    help: "Keep some unused textures when the card is over its memory budget, instead of dropping and reloading them.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const ALIAS_POOL_RESIDENT: EnvRow = EnvRow {
+    var: "LARP_RESIDENCY_ALIAS_POOL",
+    label: "Keep target pool on card",
+    help: "Ask Windows to keep the shared render-target memory on the card when memory runs short, as it keeps the render targets.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const ALIAS_SHARE: EnvRow = EnvRow {
+    var: "LARP_ALIAS_SHARE",
+    label: "Shared target memory",
+    help: "Let render targets share memory as on the console (on by default under 10 GiB). Off uses about 1.3 GB more.",
+    choices: &[("", "Default (by card)"), ("0", "Off"), ("1", "On")],
+};
+const ALIAS_SHARE_EXACT: EnvRow = EnvRow {
+    var: "LARP_ALIAS_SHARE_EXACT",
+    label: "Exact target sharing",
+    help: "Share render-target memory only where the console's bytes overlap, not whole pages (a test for outlines at water edges).",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const ALIAS_SHARE_MOST: EnvRow = EnvRow {
+    var: "LARP_ALIAS_SHARE_MOST",
+    label: "Targets share most",
+    help: "Share render-target memory only between targets the console overlaps over most of the smaller one (a fix for outlines at water edges). Report: logs what it would cost.",
+    choices: &[("", "Default (off)"), ("report", "Report"), ("1", "On")],
+};
+const HEAP_GIVE_BACK: EnvRow = EnvRow {
+    var: "LARP_HEAP_GIVE_BACK",
+    label: "Give back spare memory",
+    help: "While the card is over its memory budget, give back the spare 128 MB buffer heap it keeps empty.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const TEXTURE_HEAP: EnvRow = EnvRow {
+    var: "LARP_TEXTURE_HEAP_MB",
+    label: "Texture heap size",
+    help: "Place streamed textures in heaps of 32 MB instead of 64, so that less memory is held in heaps that are partly used.",
+    choices: &[("", "Default (64 MB)"), ("32", "32 MB"), ("64", "64 MB")],
+};
+const BUFFER_HEAP: EnvRow = EnvRow {
+    var: "LARP_BUFFER_HEAP_MB",
+    label: "Buffer heap size",
+    help: "Place the card's buffers in heaps of 64 MB instead of 128, so that unused heaps are given back sooner.",
+    choices: &[("", "Default (128 MB)"), ("64", "64 MB")],
+};
+const KEPT_BY_HEAP: EnvRow = EnvRow {
+    var: "LARP_KEPT_BY_HEAP",
+    label: "Free whole texture heaps",
+    help: "When unused textures must go, drop first those whose heap holds nothing else, so that the heap is given back.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const LIST_COUNT: EnvRow = EnvRow {
+    var: "LARP_LIST_COUNT",
+    label: "Count command lists",
+    help: "Log once a second what the game's command lists hold: empty, barriers only, or work (for tests).",
+    choices: &[("", "Default (off)"), ("1", "On")],
+};
+const FOLD_SENDS: EnvRow = EnvRow {
+    var: "LARP_FOLD_SENDS",
+    label: "Fold texture uploads",
+    help: "Send the layer's texture upload lists in the same call as the game's lists, instead of one call each.",
+    choices: &[("", "Default (on)"), ("0", "Off"), ("1", "On")],
+};
+const DOF_DISCARD: EnvRow = EnvRow {
+    var: "LARP_DOF_DISCARD",
+    label: "Faster depth of field",
+    help: "Depth-of-field composite that skips the pixels it would leave unchanged (a test: compare the picture).",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const THREAD_PRIORITY_CAP: EnvRow = EnvRow {
+    var: "LARP_THREAD_PRIORITY_CAP",
+    label: "Cap game thread priority",
+    help: "Give the game's threads at most above-normal priority, so the driver's and the layer's threads are not starved.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const RT_COUNTERS: EnvRow = EnvRow {
+    var: "LARP_RT_COUNTERS",
+    label: "Ray-tracing counters",
+    help: "Count lanes in the ray-tracing replacement shaders for the diagnostics report (costs card time; for tests).",
+    choices: &[("", "Default (off)"), ("1", "On")],
+};
+const SKIP_EMPTY_LISTS: EnvRow = EnvRow {
+    var: "LARP_SKIP_EMPTY_LISTS",
+    label: "Skip empty command lists",
+    help: "Leave out of each submission the game's command lists that hold nothing for the card.",
+    choices: &[("", "Default (on)"), ("0", "Off"), ("1", "On")],
+};
+const FOLD_BARRIER_LISTS: EnvRow = EnvRow {
+    var: "LARP_FOLD_BARRIER_LISTS",
+    label: "Fold barrier-only lists",
+    help: "Leave out the game's command lists that hold only barriers and run their barriers in a list sent anyway.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const RT_FAST_TRACE: EnvRow = EnvRow {
+    var: "LARP_RT_FAST_TRACE",
+    label: "Ray-tracing fast trace",
+    help: "Build ray-tracing structures for faster tracing instead of faster building (same picture; a test).",
+    choices: &[
+        ("", "Default (off)"),
+        ("0", "Off"),
+        ("report", "Count only"),
+        ("1", "On"),
+        ("all", "On, all builds"),
+    ],
+};
+const SEND_AS_PREPARED: EnvRow = EnvRow {
+    var: "LARP_SEND_AS_PREPARED",
+    label: "Send lists as prepared",
+    help: "Send the game's command lists in groups, each as soon as it is prepared, so the card starts sooner.",
+    choices: &[
+        ("", "Default (off)"),
+        ("0", "Off"),
+        ("report", "Count only"),
+        ("1", "On"),
+    ],
+};
+const SEND_AS_PREPARED_PARTS: EnvRow = EnvRow {
+    var: "LARP_SEND_AS_PREPARED_PARTS",
+    label: "Groups per submission",
+    help: "With lists sent as prepared, the most groups one submission is split into.",
+    choices: &[("", "Default (3)"), ("2", "2"), ("4", "4"), ("8", "8")],
+};
+const HOST_RT: EnvRow = EnvRow {
+    var: "LARP_HOST_RT",
+    label: "Host ray tracing",
+    help: "Off: run as on a card without ray tracing (no ray-traced shadows). For a card whose start stops in it.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const USER_ZERO: EnvRow = EnvRow {
+    var: "LARP_USER_ZERO",
+    label: "User data at a hidden row",
+    help: "On: graphics shaders read their constants at a row the driver cannot know, against black or flashing objects on NVIDIA. Translates every shader again.",
+    choices: &[("", "Default (NVIDIA)"), ("1", "On"), ("0", "Off")],
+};
+const HEAP_INDEX_APART: EnvRow = EnvRow {
+    var: "LARP_HEAP_INDEX_APART",
+    label: "Size-query index apart",
+    help: "On: a buffer's size query and its loads keep separate heap indices in translated shaders, against an AMD shader compiler crash (RX 9070 XT). Translates every shader again.",
+    choices: &[("", "Default (off)"), ("1", "On")],
+};
+const RT_BUILT_GUARD: EnvRow = EnvRow {
+    var: "LARP_RT_BUILT_GUARD",
+    label: "Trace built structures only",
+    help: "Ray-traced passes trace a scene only once its first build has run on the card (a fix for a device loss entering the world). Off only for tests.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const ALIAS_KEEP: EnvRow = EnvRow {
+    var: "LARP_ALIAS_KEEP",
+    label: "Keep targets apart",
+    help: "Render targets matching the rule get memory of their own instead of sharing (a test for the line on the waterline). Costs some memory.",
+    choices: &[
+        ("", "Default (none)"),
+        ("ds", "Depth/stencil"),
+        ("w<=640", "Small targets"),
+        ("ds,w<=640", "Both"),
+    ],
+};
+const RT_INDEX_CLAMP: EnvRow = EnvRow {
+    var: "LARP_RT_INDEX_CLAMP",
+    label: "Clamp ray-tracing indices",
+    help: "Objects' decoded triangle indices stay inside their own vertices before ray tracing builds them (a fix for a device loss entering the world). Off only for tests.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const ALIAS_DISCARD: EnvRow = EnvRow {
+    var: "LARP_ALIAS_DISCARD",
+    label: "Discard shared targets",
+    help: "Render targets that take over shared memory start clean (a test for the line on the waterline). Report only lists them in the log.",
+    choices: &[("", "Default (off)"), ("report", "Report"), ("1", "On")],
+};
+const RT_ENTRY_DELAY: EnvRow = EnvRow {
+    var: "LARP_RT_ENTRY_DELAY_MS",
+    label: "Ray tracing start delay",
+    help: "Ray-traced passes start this long after a world's first scene is built (a fix for a device loss entering the world). 0 starts them at once.",
+    choices: &[
+        ("", "Default (4 s)"),
+        ("2000", "2 s"),
+        ("8000", "8 s"),
+        ("0", "Off"),
+    ],
+};
+const RT_BLAS_GUARD: EnvRow = EnvRow {
+    var: "LARP_RT_BLAS_GUARD",
+    label: "Trace built objects only",
+    help: "A ray-traced scene leaves out objects whose own structure is not built yet, for a frame or two (a fix for a device loss entering the world). Off only for tests.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const RT_SKIP_UNBUILT: EnvRow = EnvRow {
+    var: "LARP_RT_SKIP_UNBUILT",
+    label: "Skip traces of unbuilt scenes",
+    help: "A ray-traced pass whose scene is not built yet is left out for that frame, not run with an empty scene (a fix for a device loss entering the world). Off only for tests.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const RT_POOL_BOUND: EnvRow = EnvRow {
+    var: "LARP_RT_POOL_BOUND",
+    label: "Bounded triangle reads",
+    help: "Ray-traced passes read the triangle copies only inside their pool (a fix for a device loss entering the world). Off only for tests.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const PLACE_LINE: EnvRow = EnvRow {
+    var: "LARP_PLACE_LINE",
+    label: "Card placement line",
+    help: "Count copies of game memory left in PC memory (read over the bus), or set the share of the card's budget they may fill.",
+    choices: &[
+        ("", "Default (80 %, off)"),
+        ("0", "Off"),
+        ("report", "Count only"),
+        ("70", "70 %"),
+        ("90", "90 %"),
+    ],
+};
+const FULL_PC_QUALITY: EnvRow = EnvRow {
+    var: "LARP_FULL_PC_QUALITY",
+    label: "Full PC quality",
+    help: "Options left at default get PC values for the console's cuts (decoration textures, grass distance, HD vehicles, tinted shadows, texture bias).",
+    choices: &[("", "Default (off)"), ("1", "On")],
+};
+const PIPELINE_DEDUP: EnvRow = EnvRow {
+    var: "LARP_PIPELINE_DEDUP",
+    label: "Avoid duplicate compiles",
+    help: "Pipeline workers take a later pipeline when another worker is compiling one of its shaders for the first time.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
 const PIPELINE_WAIT: EnvRow = EnvRow {
     var: "LARP_PIPELINE_WAIT_MS",
     label: "Pipeline wait per frame",
@@ -99,6 +324,9 @@ enum Item {
     PanelMode,
     PanelSize,
     PanelCorner,
+    PanelOpacity,
+    /// A section of the stats panel shown or hidden (`overlay::PANEL_PARTS`).
+    PanelPart(usize),
     /// Every option of the title's untested fields not placed on a page.
     Untested,
     Tool(Tool),
@@ -128,18 +356,76 @@ const PAGES: &[(&str, &[Item])] = &[
             Opt("gamma"),
         ],
     ),
-    ("MEMORY", &[Opt("texture_detail"), Env(&TEXTURE_MAX), Env(&HEAP_DIRECT)]),
+    (
+        "MEMORY",
+        &[
+            Opt("texture_detail"),
+            Env(&TEXTURE_MAX),
+            Env(&HEAP_DIRECT),
+            Env(&KEPT_HOPELESS),
+            Env(&ALIAS_POOL_RESIDENT),
+            Env(&ALIAS_SHARE),
+            Env(&ALIAS_SHARE_EXACT),
+            Env(&HEAP_GIVE_BACK),
+            Env(&TEXTURE_HEAP),
+            Env(&BUFFER_HEAP),
+            Env(&KEPT_BY_HEAP),
+        ],
+    ),
     ("FRAME GENERATION", &[Opt("frame_generation"), Opt("frame_generator")]),
     (
         "DISPLAY AND INFO",
         &[Opt("borderless"), Opt("sync_interval"), Opt("reflex"), Opt("antilag2"), Opt("language")],
     ),
-    ("STATS PANEL", &[PanelMode, PanelSize, PanelCorner]),
+    (
+        "STATS PANEL",
+        &[
+            PanelMode,
+            PanelSize,
+            PanelCorner,
+            PanelOpacity,
+            PanelPart(0),
+            PanelPart(1),
+            PanelPart(2),
+            PanelPart(3),
+            PanelPart(4),
+        ],
+    ),
     ("CONTROLS", &[Opt("darner_mouse"), Opt("first_person")]),
     ("TOOLS", &[Tool(Tool::OpenFolder), Tool(Tool::Reset), Tool(Tool::ClearShaders)]),
     (
         "ADVANCED (FOR TESTS)",
-        &[Env(&PIPELINE_WAIT), Opt("lod_scale"), Opt("small_cull_threshold"), Untested],
+        &[
+            Env(&PIPELINE_WAIT),
+            Env(&PIPELINE_DEDUP),
+            Env(&SKIP_EMPTY_LISTS),
+            Env(&FOLD_BARRIER_LISTS),
+            Env(&SEND_AS_PREPARED),
+            Env(&SEND_AS_PREPARED_PARTS),
+            Env(&FOLD_SENDS),
+            Env(&LIST_COUNT),
+            Env(&RT_COUNTERS),
+            Env(&RT_FAST_TRACE),
+            Env(&HOST_RT),
+            Env(&RT_BUILT_GUARD),
+            Env(&RT_SKIP_UNBUILT),
+            Env(&RT_BLAS_GUARD),
+            Env(&RT_ENTRY_DELAY),
+            Env(&ALIAS_DISCARD),
+            Env(&RT_INDEX_CLAMP),
+            Env(&ALIAS_KEEP),
+            Env(&RT_POOL_BOUND),
+            Env(&ALIAS_SHARE_MOST),
+            Env(&USER_ZERO),
+            Env(&HEAP_INDEX_APART),
+            Env(&PLACE_LINE),
+            Env(&THREAD_PRIORITY_CAP),
+            Env(&DOF_DISCARD),
+            Env(&FULL_PC_QUALITY),
+            Opt("lod_scale"),
+            Opt("small_cull_threshold"),
+            Untested,
+        ],
     ),
 ];
 
@@ -266,6 +552,18 @@ fn panel_size_now() -> usize {
     (0..PANEL_SIZES.len())
         .min_by(|&a, &b| (PANEL_SIZES[a].0 - now).abs().total_cmp(&(PANEL_SIZES[b].0 - now).abs()))
         .unwrap_or(1)
+}
+
+const PANEL_OPACITIES: [u32; 6] = [overlay::DEFAULT_PANEL_OPACITY, 0, 25, 50, 75, 100];
+
+/// The opacity choice nearest the current percentage.
+fn panel_opacity_now() -> usize {
+    let now = overlay::panel_opacity();
+    PANEL_OPACITIES
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, opacity)| opacity.abs_diff(now))
+        .map_or(0, |(i, _)| i)
 }
 
 /// The preset the current values match, if one does.
@@ -426,6 +724,16 @@ fn change_row(s: &mut State, item: Item, left: bool, enter: bool) {
             overlay::set_panel_corner(next as u32);
             keep(s, "LARP_PANEL_CORNER", &next.to_string());
         }
+        PanelOpacity => {
+            let opacity = PANEL_OPACITIES[step(panel_opacity_now(), PANEL_OPACITIES.len(), left)];
+            overlay::set_panel_opacity(opacity);
+            keep(s, "LARP_PANEL_OPACITY", &opacity.to_string());
+        }
+        PanelPart(part) => {
+            let shown = !overlay::panel_shows(part);
+            overlay::set_panel_shows(part, shown);
+            keep(s, overlay::PANEL_PARTS[part].0, if shown { "" } else { "0" });
+        }
         Tool(tool) if enter => run_tool(s, tool),
         Tool(_) | Untested => {}
     }
@@ -455,15 +763,54 @@ fn run_tool(s: &mut State, tool: Tool) {
             for var in [
                 TEXTURE_MAX.var,
                 HEAP_DIRECT.var,
+                KEPT_HOPELESS.var,
+                ALIAS_POOL_RESIDENT.var,
+                ALIAS_SHARE.var,
+                ALIAS_SHARE_EXACT.var,
+                HEAP_GIVE_BACK.var,
+                TEXTURE_HEAP.var,
+                BUFFER_HEAP.var,
+                KEPT_BY_HEAP.var,
                 PIPELINE_WAIT.var,
+                PIPELINE_DEDUP.var,
+                SKIP_EMPTY_LISTS.var,
+                FOLD_BARRIER_LISTS.var,
+                SEND_AS_PREPARED.var,
+                SEND_AS_PREPARED_PARTS.var,
+                FOLD_SENDS.var,
+                LIST_COUNT.var,
+                RT_COUNTERS.var,
+                RT_FAST_TRACE.var,
+                HOST_RT.var,
+                RT_BUILT_GUARD.var,
+                RT_SKIP_UNBUILT.var,
+                RT_BLAS_GUARD.var,
+                RT_ENTRY_DELAY.var,
+                ALIAS_DISCARD.var,
+                RT_INDEX_CLAMP.var,
+                ALIAS_KEEP.var,
+                RT_POOL_BOUND.var,
+                ALIAS_SHARE_MOST.var,
+                USER_ZERO.var,
+                HEAP_INDEX_APART.var,
+                PLACE_LINE.var,
+                THREAD_PRIORITY_CAP.var,
+                DOF_DISCARD.var,
+                FULL_PC_QUALITY.var,
                 larp_core::vivid_ini::CONSOLE,
                 "LARP_PANEL_SCALE",
                 "LARP_PANEL_CORNER",
+                "LARP_PANEL_OPACITY",
             ] {
                 keep(s, var, "");
             }
+            for (part, (var, _, _)) in overlay::PANEL_PARTS.iter().enumerate() {
+                keep(s, var, "");
+                overlay::set_panel_shows(part, true);
+            }
             overlay::set_panel_scale(1.0);
             overlay::set_panel_corner(0);
+            overlay::set_panel_opacity(overlay::DEFAULT_PANEL_OPACITY);
             if s.menu.note.is_none() {
                 s.menu.note = Some("Reset to defaults".to_owned());
             }
@@ -801,12 +1148,31 @@ fn view(s: &State, item: Item) -> View {
             true,
             "Auto is 1x at 1080p and follows the output height; the others scale it.".to_owned(),
         ),
+        PanelOpacity => {
+            let opacity = overlay::panel_opacity();
+            let value = if opacity == overlay::DEFAULT_PANEL_OPACITY {
+                format!("Default ({opacity}%)")
+            } else {
+                format!("{opacity}%")
+            };
+            plain(
+                "Background opacity",
+                value,
+                true,
+                "Set how much of the game shows through the stats panel background.".to_owned(),
+            )
+        }
         PanelCorner => plain(
             "Stats panel corner",
             CORNERS[overlay::panel_corner() as usize % CORNERS.len()].to_owned(),
             true,
             "Place the stats panel in the chosen corner of the game window.".to_owned(),
         ),
+        PanelPart(part) => {
+            let (_, label, help) = overlay::PANEL_PARTS[part];
+            let shown = if overlay::panel_shows(part) { "On" } else { "Off" };
+            plain(label, shown.to_owned(), true, help.to_owned())
+        }
         Tool(tool) => {
             let (label, colour, help) = match tool {
                 Tool::OpenFolder => (
@@ -967,4 +1333,115 @@ fn show(s: &State) {
     };
     text(&mut v, "status", status, None);
     overlay::show_vivid_menu(Drawing { size: Size::Settings, values: v });
+}
+
+/// What the mouse did over the window, for [`mouse`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pointer {
+    Move,
+    Left,
+    Right,
+    /// The wheel, in notches: up positive.
+    Wheel(i32),
+}
+
+/// What a point of the menu's layout is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Preset { apply: bool },
+    Page,
+    Row(usize),
+    Button(usize),
+}
+
+/// The part of the menu at layout point (`x`, `y`), as the design lays it
+/// out (`docs/panel-v2/spec/settings_tools_page.json`).
+fn hit(x: f32, y: f32) -> Option<Hit> {
+    if !(16.0..424.0).contains(&x) {
+        return None;
+    }
+    match y {
+        y if (82.0..110.0).contains(&y) => Some(Hit::Preset { apply: x >= 296.0 }),
+        y if (122.0..156.0).contains(&y) => Some(Hit::Page),
+        y if (162.0..162.0 + 24.0 * VISIBLE as f32).contains(&y) => Some(Hit::Row(((y - 162.0) / 24.0) as usize)),
+        y if (528.0..554.0).contains(&y) => Some(Hit::Button(usize::from(x >= 224.0))),
+        y if (562.0..588.0).contains(&y) => Some(Hit::Button(2 + usize::from(x >= 224.0))),
+        _ => None,
+    }
+}
+
+/// The mouse over the window while the menu is open, as the earlier VIvid
+/// menu took it: moving focuses what is under it, a left click steps a
+/// value on (back on the left half of the value), presses a button or runs
+/// a tool, a right click steps a value back, the wheel scrolls the rows.
+/// `client` is the window's client size, `point` the mouse in it. True if
+/// the menu is open (the title then gets none of it).
+pub fn mouse(client: (u32, u32), point: (i32, i32), what: Pointer) -> bool {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else {
+        return false;
+    };
+    if !s.menu.open {
+        return false;
+    }
+    let page = s.menu.page;
+    let count = rows(s, page).len();
+    if let Pointer::Wheel(notches) = what {
+        if count > 0 {
+            let at = s.menu.cursor[page] as i64 - 3 * i64::from(notches.signum());
+            s.menu.cursor[page] = at.clamp(0, count as i64 - 1) as usize;
+            s.menu.focus = Focus::Row;
+            act_on(s, 0);
+            show(s);
+        }
+        return true;
+    }
+    let Some((x, y)) = overlay::menu_point(client, point) else {
+        return true;
+    };
+    let Some(target) = hit(x, y) else {
+        return true;
+    };
+    let before = (s.menu.focus, s.menu.cursor[page]);
+    let row = match target {
+        Hit::Preset { .. } => {
+            s.menu.focus = Focus::Preset;
+            None
+        }
+        Hit::Page => {
+            s.menu.focus = Focus::Page;
+            None
+        }
+        Hit::Row(slot) => {
+            let at = s.menu.top[page] + slot;
+            if at >= count {
+                return true;
+            }
+            s.menu.focus = Focus::Row;
+            s.menu.cursor[page] = at;
+            Some(at)
+        }
+        Hit::Button(b) => {
+            s.menu.focus = Focus::Button(b);
+            None
+        }
+    };
+    let act = match (what, target) {
+        (Pointer::Move, _) | (Pointer::Wheel(_), _) => 0,
+        (Pointer::Left, Hit::Preset { apply: true }) | (Pointer::Left, Hit::Button(_)) => CONFIRM,
+        (Pointer::Left, Hit::Row(_)) if row.is_some_and(|at| matches!(rows(s, page)[at], Tool(_))) => CONFIRM,
+        (Pointer::Left, Hit::Row(_) | Hit::Page | Hit::Preset { .. }) if (248.0..330.0).contains(&x) => LEFT,
+        (Pointer::Left, _) => RIGHT,
+        (Pointer::Right, Hit::Button(_)) => 0,
+        (Pointer::Right, _) => LEFT,
+    };
+    if act != 0 {
+        act_on(s, act);
+        if s.menu.open {
+            show(s);
+        }
+    } else if (s.menu.focus, s.menu.cursor[page]) != before {
+        show(s);
+    }
+    true
 }

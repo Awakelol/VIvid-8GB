@@ -111,6 +111,12 @@ fn host_values(hash: &mut blake3::Hasher) {
         }
         hash.update(&[0]);
     }
+    // And whether graphics programs read their user data at a row the driver
+    // cannot know (`larp_shader::emit::USER_ZERO`; NVIDIA by default): nothing
+    // where they do not, so the keys of other hosts stay as they were.
+    if larp_shader::emit::user_zero_on() {
+        hash.update(b"USER_ZERO\0");
+    }
     // And which clean-up passes ran over the translated code.
     // And `LARP_NO_LIVE_QUADS` as it comes out on this host, an AMD card's default included
     // (the host device is made by now): nothing when it takes no program, so the keys of

@@ -57,6 +57,11 @@
 //! tier 2, where "writes to NULL mappings are discarded" and reads of them give zeros (a read
 //! rounded up past a piece's end may reach a chunk with no memory).
 //!
+//! A device removal's report asks [`near`] whether the faulting address lies in a reserved
+//! buffer, and if so in which chunk and whether that chunk had memory mapped (each buffer keeps
+//! its address range, and when each chunk was last mapped to NULL; the last buffers that ended
+//! are kept in [`ENDED`]).
+//!
 //! Lock order: [`SPARSE`] is taken under any of `crate::rt`'s locks (a span dropped with a
 //! structure's record, a range of the positions' pool, what a top level holds or what a heap
 //! slot shows, under the lock of what held it) and under `crate::pieces`' state (a piece's
@@ -100,6 +105,15 @@ impl Class {
         match self {
             Class::Positions | Class::Structures => crate::hostmem::Pool::RayTracing,
             Class::Geometry => crate::hostmem::Pool::Geometry,
+        }
+    }
+
+    /// Its name in a device removal's report ([`near`]).
+    fn name(self) -> &'static str {
+        match self {
+            Class::Positions => "the positions' pool",
+            Class::Structures => "ray-tracing structure memory",
+            Class::Geometry => "a streamed geometry buffer",
         }
     }
 
@@ -151,11 +165,45 @@ struct Chunk {
 /// gone; its mapped chunks are mapped to NULL at the next [`send`], then it goes.
 struct Entry {
     resource: ID3D12Resource,
+    /// Its GPU address: its bytes are `[va, va + width)` ([`near`]).
+    va: u64,
     chunk: u64,
     width: u64,
     class: Class,
     chunks: BTreeMap<u32, Chunk>,
+    /// The chunks mapped to NULL since they last had memory, with the time it was sent (in
+    /// [`crate::host::now_us`]'s microseconds), for [`near`].
+    unmapped_at: BTreeMap<u32, u64>,
     dead: bool,
+}
+
+/// A buffer that ended: its address range, class and when it went ([`near`]).
+struct Ended {
+    va: u64,
+    width: u64,
+    chunk: u64,
+    class: Class,
+    at: u64,
+}
+
+/// The last [`ENDED_KEPT`] buffers that ended, newest last. Taken under [`SPARSE`]'s lock or on
+/// its own; never takes it.
+static ENDED: Mutex<VecDeque<Ended>> = Mutex::new(VecDeque::new());
+const ENDED_KEPT: usize = 256;
+
+/// Keeps the range of a buffer that ended for [`near`].
+fn keep_ended(e: &Entry) {
+    let mut kept = ENDED.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() == ENDED_KEPT {
+        kept.pop_front();
+    }
+    kept.push_back(Ended {
+        va: e.va,
+        width: e.width,
+        chunk: e.chunk,
+        class: e.class,
+        at: crate::host::now_us(),
+    });
 }
 
 /// The buffers alive and the work for the next [`send`]: chunks taken (to be mapped), chunks
@@ -306,13 +354,24 @@ impl Sparse {
             });
             return None;
         };
+        // SAFETY: a plain query on a live buffer.
+        let va = unsafe { resource.GetGPUVirtualAddress() };
         let id = {
             let mut r = registry();
             let id = r.next;
             r.next += 1;
             r.buffers.insert(
                 id,
-                Entry { resource: resource.clone(), chunk, width, class, chunks: BTreeMap::new(), dead: false },
+                Entry {
+                    resource: resource.clone(),
+                    va,
+                    chunk,
+                    width,
+                    class,
+                    chunks: BTreeMap::new(),
+                    unmapped_at: BTreeMap::new(),
+                    dead: false,
+                },
             );
             id
         };
@@ -345,6 +404,7 @@ impl Sparse {
             match crate::heaps::tiles(&host.device, crate::heaps::Kind::Card, self.class.pool(), self.chunk) {
                 Some(tiles) => {
                     entry.chunks.insert(c, Chunk { users: 1, tiles, mapped: false, idle_at: None });
+                    entry.unmapped_at.remove(&c);
                     to_map.insert((self.id, c));
                     HELD[self.class as usize].fetch_add(self.chunk, Ordering::Relaxed);
                 }
@@ -387,7 +447,10 @@ impl Drop for Sparse {
             if entry.chunks.is_empty() {
                 RESERVED[self.class as usize].fetch_sub(self.width, Ordering::Relaxed);
                 BUFFERS[self.class as usize].fetch_sub(1, Ordering::Relaxed);
-                r.buffers.remove(&self.id).map(|e| e.resource)
+                r.buffers.remove(&self.id).map(|e| {
+                    keep_ended(&e);
+                    e.resource
+                })
             } else {
                 entry.dead = true;
                 r.dead.push(self.id);
@@ -497,6 +560,7 @@ pub(crate) fn send(host: &crate::host::Host) {
                 continue;
             }
             let Some(k) = e.chunks.remove(&c) else { continue };
+            e.unmapped_at.insert(c, now);
             geometry_any |= e.class == Class::Geometry;
             let tiles = (e.chunk / TILE) as u32;
             unmaps.push(Op { resource: e.resource.clone(), tile: c * tiles, tiles, heap: None });
@@ -508,6 +572,7 @@ pub(crate) fn send(host: &crate::host::Host) {
         }
         for id in std::mem::take(dead) {
             let Some(e) = buffers.remove(&id) else { continue };
+            keep_ended(&e);
             geometry_any |= e.class == Class::Geometry;
             let (tiles, class) = ((e.chunk / TILE) as u32, e.class as usize);
             for (c, k) in e.chunks {
@@ -545,6 +610,96 @@ pub(crate) fn send(host: &crate::host::Host) {
     if !back.is_empty() || !ended.is_empty() {
         crate::host::retire((ended, back));
     }
+}
+
+/// For device-removed reports: whether host GPU address `va` lies in a reserved buffer alive
+/// (its class, the chunk and tile, and whether the chunk has memory mapped there, is taken with
+/// its mapping not yet sent, or has none, and since when) or in one that ended lately; else the
+/// nearest buffer alive below it. Nothing where there are no reserved buffers. The registry is
+/// only tried: one held elsewhere is said so.
+pub(crate) fn near(va: u64) -> String {
+    let now = crate::host::now_us();
+    let ago = |at: u64| format!("{:.1} s ago", now.saturating_sub(at) as f64 / 1e6);
+    let mut text = String::new();
+    {
+        let r = match SPARSE.try_lock() {
+            Ok(r) => r,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return "; reserved buffers: not looked at (their lock is held)".into();
+            }
+        };
+        if let Some(e) = r
+            .buffers
+            .values()
+            .find(|e| (e.va..e.va + e.width).contains(&va))
+        {
+            let (chunk, at) = place_in(va - e.va, e.chunk);
+            let state = match e.chunks.get(&chunk) {
+                Some(k) if k.mapped => format!("mapped, {} users", k.users),
+                Some(k) => format!("taken, its mapping not yet sent, {} users", k.users),
+                None => match e.unmapped_at.get(&chunk) {
+                    Some(&t) => format!("NO MEMORY: mapped to NULL {}", ago(t)),
+                    None => "NO MEMORY: never mapped".to_owned(),
+                },
+            };
+            return format!(
+                "; inside a reserved buffer, {} {:#x}+{:#x}{}: chunk {chunk} of {:#x} bytes, tile {} in it, {state}",
+                e.class.name(),
+                e.va,
+                e.width,
+                if e.dead {
+                    " (ended, its chunks being mapped to NULL)"
+                } else {
+                    ""
+                },
+                e.chunk,
+                at / TILE,
+            );
+        }
+        if let Some(e) = r
+            .buffers
+            .values()
+            .filter(|e| e.va <= va)
+            .max_by_key(|e| e.va)
+        {
+            text = format!(
+                "; in no reserved buffer alive ({} of them); the nearest below: {} {:#x}+{:#x}, {:#x} past its end",
+                r.buffers.len(),
+                e.class.name(),
+                e.va,
+                e.width,
+                va - (e.va + e.width),
+            );
+        } else if !r.buffers.is_empty() {
+            text = format!(
+                "; in no reserved buffer alive ({} of them, all above it)",
+                r.buffers.len()
+            );
+        }
+    }
+    let kept = ENDED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(e) = kept
+        .iter()
+        .rev()
+        .find(|e| (e.va..e.va + e.width).contains(&va))
+    {
+        let (chunk, at) = place_in(va - e.va, e.chunk);
+        text.push_str(&format!(
+            "; inside a reserved buffer that ended {}: {} {:#x}+{:#x}, chunk {chunk}, tile {} in it",
+            ago(e.at),
+            e.class.name(),
+            e.va,
+            e.width,
+            at / TILE,
+        ));
+    }
+    text
+}
+
+/// The chunk of `chunk` bytes that byte `offset` of a buffer lies in, and its offset in it.
+fn place_in(offset: u64, chunk: u64) -> (u32, u64) {
+    ((offset / chunk) as u32, offset % chunk)
 }
 
 /// Whether the pieces' mappings go behind the copy queue's writes ([`send`]): on unless
@@ -630,6 +785,14 @@ pub(crate) fn counts(class: Class) -> Counts {
 #[cfg(test)]
 mod span_tests {
     use super::{round_up_to_chunk, span_chunks};
+
+    #[test]
+    fn a_faulting_offset_names_its_chunk_and_its_place_in_it() {
+        let mib = 1 << 20;
+        assert_eq!(super::place_in(0, mib), (0, 0));
+        assert_eq!(super::place_in(3 * mib + 0x1_5000, mib), (3, 0x1_5000));
+        assert_eq!(super::place_in(mib - 1, mib), (0, mib - 1));
+    }
 
     #[test]
     fn rounds_nonempty_width_without_overflow() {

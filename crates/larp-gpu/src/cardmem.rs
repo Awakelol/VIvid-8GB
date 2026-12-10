@@ -46,6 +46,10 @@ use std::time::{Duration, Instant};
 
 use crate::hostmem::Pool;
 
+/// `LARP_PLACE_LINE=report|<percent>`: the copies [`may_place`] leaves in
+/// the PC's memory, and the line itself.
+pub(crate) mod placeline;
+
 /// What may be done with a pool's memory when the use nears the target
 /// (module comment), in the order it is done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +86,7 @@ pub(crate) fn class(pool: Pool) -> Class {
         | Pool::RayTracing
         | Pool::FrameGen
         | Pool::Sharpen
+        | Pool::Overlay
         | Pool::Upload
         | Pool::ReadBack
         | Pool::Diagnostics
@@ -165,6 +170,9 @@ fn look() -> (Option<Figures>, u64) {
         used,
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
+    if let Some(f) = &l.figures {
+        placeline::looked(f);
+    }
     PLACED_SINCE.store(0, Relaxed);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
@@ -239,9 +247,10 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// before its textures and targets are on the card: the fifth is theirs.
 /// With no figures, it may. What was allowed since the frame's look is
 /// counted with the use: a load makes many copies between two looks.
+/// `LARP_PLACE_LINE=<percent>` names another share ([`placeline::line_for`]).
 pub(crate) fn may_place(bytes: u64) -> bool {
     let Some(f) = figures() else { return true };
-    reserve_placement(&PLACED_SINCE, f.used, f.budget / 10 * 8, bytes)
+    reserve_placement(&PLACED_SINCE, f.used, placeline::line_for(f.budget), bytes)
 }
 
 fn reserve_placement(placed: &AtomicU64, used: u64, limit: u64, bytes: u64) -> bool {

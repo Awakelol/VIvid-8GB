@@ -49,6 +49,12 @@ pub const REVISIONS: &[(&str, u32)] = &[
     // AMD: a scalar descriptor joined after a per-lane skip made non-uniform, not widened
     // (`lower::Lower::split_join`).
     ("amd_split_joins", 1),
+    // `LARP_HEAP_INDEX_APART=1`: a heap index of a uniform handle and of a
+    // non-uniform one kept apart in the clean-up (`bitcode::opt::APART`).
+    ("heap_index_apart", 1),
+    // Graphics programs read their user data at a row the driver cannot know
+    // (`shader::USER_ZERO`; NVIDIA by default, `LARP_USER_ZERO`).
+    ("user_zero", 1),
 ];
 
 /// Whether this host takes the path of the revision named `name`; one not
@@ -64,6 +70,8 @@ fn takes(name: &str) -> bool {
         "mesh_counts_exact" => lower::mesh_counts_exact(),
         "mesh_edge_flags" => super::mesh_edge_flags(),
         "amd_split_joins" => lower::host_is_amd(),
+        "heap_index_apart" => lower::heap_index_apart(),
+        "user_zero" => lower::user_zero_on(),
         _ => true,
     }
 }

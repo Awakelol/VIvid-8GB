@@ -41,6 +41,10 @@ def element(e):
         return "El::Rect { id: %s, x: %s, y: %s, w: %s, h: %s, c: %s }" % (
             i, f(e["x"]), f(e["y"]), f(e["w"]), f(e["h"]), colour(e["color"]))
     if t == "text":
+        # A value the panel fills in (it has a source, or is the limit) starts
+        # empty: the design's sample (its own PC's parts) never shows.
+        if "source" in e or e["id"] == "limit_value":
+            e = dict(e, text="")
         align = {"left": "Align::Left", "right": "Align::Right", "center": "Align::Center"}[e["align"]]
         return ("El::Text { id: %s, x: %s, w: %s, size: %s, bold: %s, align: %s, spacing: %s, "
                 "c: %s, glow: %s, text: %s, baseline: %s }") % (

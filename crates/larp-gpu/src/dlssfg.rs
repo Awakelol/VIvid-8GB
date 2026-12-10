@@ -674,7 +674,7 @@ pub(crate) fn submitted(lists: &[This]) {
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next: our copies of its depth
 /// and motion vectors (kept by the layer until the next dispatch), the part of the motion vectors used, their scale, the
 /// jitter, a reset, the flags, and the camera as world-to-view and view-to-clip matrices (row vectors, row-major), if
-/// the title's record is its camera. From MrEikka/jaxe.
+/// the title's record is its camera. From another tree (GPL-3.0).
 pub(crate) struct XefgInputs {
     pub(crate) depth: ID3D12Resource,
     pub(crate) vectors: ID3D12Resource,
@@ -1184,7 +1184,15 @@ impl Presenting {
                 }
                 if !amd_ui && crate::overlay::shown() {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
-                    panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
+                    panel = crate::overlay::record(
+                        host,
+                        list,
+                        &back,
+                        format,
+                        size[0],
+                        size[1],
+                        crate::overlay::PresentPath::FrameGen,
+                    );
                 }
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
@@ -1734,7 +1742,13 @@ fn queue_shown(
     // AMD also needs the HUD-less colour to match the composited back buffer.
     let hudless = hudless.filter(|_| over.is_empty() && (!amd_path || (size == display_size && proxy_viewport.is_none())));
     let proxy_panels = if amd_path && crate::overlay::shown() {
-        crate::overlay::prepare(host, format, window[0], window[1])
+        crate::overlay::prepare(
+            host,
+            format,
+            window[0],
+            window[1],
+            crate::overlay::PresentPath::Amd,
+        )
     } else {
         None
     };

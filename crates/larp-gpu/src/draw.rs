@@ -2830,9 +2830,14 @@ impl State {
     ) -> u32 {
         use larp_shader::emit::{
             USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
+            USER_ZERO,
         };
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
+            return 0;
+        }
+        // Added to the row of every other user-data read (`USER_ZERO`, which says why).
+        if kind == USER_ZERO {
             return 0;
         }
         // The pixels of the quad the draw enables ([`State::quad_pipeline`]).
@@ -2957,6 +2962,8 @@ impl State {
             (&self.target_handles, self.depth_handle).hash(&mut key);
             crate::barriers::drawn(list, key.finish());
         }
+        // `LARP_PLACE_LINE`: a draw whose bindings are set.
+        crate::cardmem::placeline::drawn();
         true
     }
 
@@ -4092,6 +4099,7 @@ impl State {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        crate::cardmem::placeline::drawn();
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
         #[cfg(feature = "diagnostics")]
@@ -6654,8 +6662,14 @@ impl State {
             };
             let Some((bounded, at)) = bounded else {
                 why("not bounded (no clamp, or arguments not 4-byte aligned)");
+                crate::indirect::count(crate::indirect::REFUSED);
                 return false;
             };
+            crate::indirect::count(if unclamped {
+                crate::indirect::AS_MADE
+            } else {
+                crate::indirect::RUN_IN_PARTS
+            });
             #[cfg(feature = "diagnostics")]
             note_based(exempt, parts.is_some().then_some(p));
             // Diagnostics: whether a record executed as made by its count's
@@ -6667,8 +6681,19 @@ impl State {
             };
             #[cfg(not(feature = "diagnostics"))]
             let checked = false;
-            // (A clamp or a check bound its own compute pipeline and root.)
-            if !unclamped || checked {
+            // The first records of programs that trace, as the card reads them
+            // (`crate::indirect::record_watch`).
+            let watched = kind == DISPATCH
+                && p.stages.iter().any(|s| {
+                    s.root_srvs
+                        .iter()
+                        .any(|&(slot, _)| larp_shader::emit::sites::is_rtas_slot(slot))
+                })
+                && p.stages.first().is_some_and(|s| {
+                    crate::indirect::record_watch(list, (&bounded, at), &s.shader.hash)
+                });
+            // (A clamp, a check or a watch bound its own compute pipeline and root.)
+            if !unclamped || checked || watched {
                 self.host_pipeline = 0;
                 self.host_roots[1] = 0;
             }
@@ -6685,6 +6710,9 @@ impl State {
         if !ran {
             why("prepare failed");
             return false;
+        }
+        if kind == DISPATCH {
+            crate::cardmem::placeline::drawn();
         }
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {

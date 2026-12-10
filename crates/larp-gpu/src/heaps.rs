@@ -42,6 +42,26 @@
 //! buffer, and a [`Tiles`] only once no tile is mapped to it and no
 //! submission may use it.
 //!
+//! **Giving the spare back** (`LARP_HEAP_GIVE_BACK=1`, off by default until
+//! measured). On a small card the use stays past the layer's target for
+//! long stretches, and the card's spare is memory nothing uses. With the
+//! switch, once a second ([`second`]) while the use is past the target, the
+//! card's empty heap is released: one a second at most, and only while the
+//! other card heaps hold [`KEEP_FREE`] free, so that the next buffers find
+//! room without a heap made. The state is left when the use is half the
+//! budget's reserve under the target ([`over_now`]). A card heap made again
+//! within [`AGAIN_WITHIN_MS`] of a release (the release cost a making)
+//! stops the releases for [`PAUSE_MS`]. Counted in a line every 30 s.
+//!
+//! **Smaller card heaps** (`LARP_BUFFER_HEAP_MB=64`, off by default until
+//! measured): the card's heaps are made of 64 MiB instead of 128
+//! ([`heap_size`]). A heap goes back only when every piece in it is free,
+//! and on a small card the free space held in part-used heaps of 128 MiB
+//! came to 220 to 990 MB in a 42-minute play run: a smaller heap empties
+//! sooner and is released. More heaps are made (each a driver call), and a
+//! buffer of up to [`MOST`] then takes half a heap. The heaps of the PC's
+//! memory keep their size.
+//!
 //! **The lock.** `POOLS` protects the table of heaps and their free pieces.
 //! The driver call that makes a heap is made with no lock held; the heap is
 //! installed under the lock afterwards, its number looked for again there
@@ -56,10 +76,39 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::core::{GUID, HRESULT, IUnknown, Interface};
 
-/// A heap's size, and the largest buffer cut from one (larger ones are
-/// committed, as before).
+/// A heap's size (the card's may be smaller: [`heap_size`]), and the
+/// largest buffer cut from one (larger ones are committed, as before).
 const HEAP: u64 = 128 << 20;
 const MOST: u64 = 32 << 20;
+/// The card's heaps with `LARP_BUFFER_HEAP_MB=64`.
+const SMALL_HEAP: u64 = 64 << 20;
+
+/// The size of the heaps of `kind` for this run: [`HEAP`], or for the card's
+/// [`SMALL_HEAP`] with `LARP_BUFFER_HEAP_MB=64` (read once; module comment,
+/// "Smaller card heaps").
+fn heap_size(kind: Kind) -> u64 {
+    static CARD: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    if kind != Kind::Card {
+        return HEAP;
+    }
+    *CARD.get_or_init(|| {
+        let size = card_heap_for(std::env::var("LARP_BUFFER_HEAP_MB").ok().as_deref());
+        tracing::info!(
+            mb = size >> 20,
+            "placed buffers: the card's heaps (LARP_BUFFER_HEAP_MB)"
+        );
+        size
+    })
+}
+
+/// The card's heap size `LARP_BUFFER_HEAP_MB` asks for: 64 MiB, anything
+/// else [`HEAP`].
+fn card_heap_for(asked: Option<&str>) -> u64 {
+    match asked.map(str::trim) {
+        Some("64") => SMALL_HEAP,
+        _ => HEAP,
+    }
+}
 /// What a buffer is placed on (`D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT`).
 const STEP: u64 = 64 << 10;
 
@@ -91,11 +140,17 @@ struct Heap {
     free: BTreeMap<u64, u64>,
     /// Their bytes.
     free_bytes: u64,
+    /// The heap's size ([`heap_size`]).
+    size: u64,
+    /// Diagnostics: its card address, from the first buffer placed in it (a placed buffer's is the
+    /// heap's plus its offset on the hosts there are); 0 until then ([`near`]).
+    #[cfg(feature = "diagnostics")]
+    gpu: u64,
 }
 
 impl Heap {
     fn empty(&self) -> bool {
-        self.free_bytes == HEAP
+        self.free_bytes == self.size
     }
 }
 
@@ -166,8 +221,9 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             return None;
         }
     }
+    let size = heap_size(kind);
     let desc = D3D12_HEAP_DESC {
-        SizeInBytes: HEAP,
+        SizeInBytes: size,
         Properties: match kind {
             Kind::Card => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
@@ -194,8 +250,12 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
         return None;
     };
-    crate::made::at("heap of placed buffers", HEAP);
-    crate::hostmem::heap_of_pieces(kind.place(), HEAP);
+    crate::made::at("heap of placed buffers", size);
+    crate::hostmem::heap_of_pieces(kind.place(), size);
+    if kind == Kind::Card {
+        CARD_HEAPS[0].fetch_add(1, Ordering::Relaxed);
+        made_after_give_back();
+    }
     crate::residency::set_heap(
         device,
         &heap,
@@ -203,10 +263,17 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     );
     crate::host::name(&heap, || "a heap of placed buffers".into());
     let mut free = BTreeMap::new();
-    if HEAP > len {
-        free.insert(len, HEAP - len);
+    if size > len {
+        free.insert(len, size - len);
     }
-    let made = Heap { heap: heap.clone(), free, free_bytes: HEAP - len };
+    let made = Heap {
+        heap: heap.clone(),
+        free,
+        free_bytes: size - len,
+        size,
+        #[cfg(feature = "diagnostics")]
+        gpu: 0,
+    };
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
     let number = match pool.heaps.iter().position(Option::is_none) {
@@ -220,6 +287,78 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
     };
     Some((heap, number, 0))
+}
+
+/// Diagnostics: the last [`RELEASED_KEPT`] heaps released: kind, number, card address, size and
+/// when ([`now_ms`]).
+#[cfg(feature = "diagnostics")]
+static RELEASED: Mutex<std::collections::VecDeque<(usize, usize, u64, u64, u64)>> =
+    Mutex::new(std::collections::VecDeque::new());
+#[cfg(feature = "diagnostics")]
+const RELEASED_KEPT: usize = 64;
+
+#[cfg(feature = "diagnostics")]
+fn note_released(kind: usize, number: usize, gpu: u64, size: u64) {
+    let mut r = RELEASED.lock().unwrap_or_else(|e| e.into_inner());
+    if r.len() == RELEASED_KEPT {
+        r.pop_front();
+    }
+    r.push_back((kind, number, gpu, size, now_ms()));
+}
+
+/// Diagnostics, for device-removed reports: whether host GPU address `va` lies in a heap of
+/// placed buffers of ours (by its card address, known from its first buffer) and in a free piece
+/// of it or one in use, or in one of the last heaps released. The lock is only tried.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn near(va: u64) -> String {
+    const KINDS: [&str; 4] = ["card", "upload", "read-back", "shared"];
+    let mut text = String::new();
+    match POOLS.try_lock() {
+        Ok(p) => {
+            for (k, pool) in p.iter().enumerate() {
+                for (n, h) in pool.heaps.iter().enumerate() {
+                    let Some(h) = h else { continue };
+                    if h.gpu == 0 || !(h.gpu..h.gpu + h.size).contains(&va) {
+                        continue;
+                    }
+                    let off = va - h.gpu;
+                    let free = h
+                        .free
+                        .range(..=off)
+                        .next_back()
+                        .is_some_and(|(&a, &n)| off < a + n);
+                    text.push_str(&format!(
+                        "; inside {} heap {n} of placed buffers {:#x}+{:#x}, offset {off:#x}, in a {} piece",
+                        KINDS[k],
+                        h.gpu,
+                        h.size,
+                        if free { "FREE" } else { "used" },
+                    ));
+                }
+            }
+        }
+        Err(_) => text.push_str("; heaps of placed buffers: not looked at (their lock is held)"),
+    }
+    let now = now_ms();
+    let r = RELEASED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(k, n, gpu, size, at)) = r
+        .iter()
+        .rev()
+        .find(|e| e.2 != 0 && (e.2..e.2 + e.3).contains(&va))
+    {
+        text.push_str(&format!(
+            "; inside {} heap {n} of placed buffers released {:.1} s ago: {gpu:#x}+{size:#x}, offset {:#x}",
+            KINDS[k],
+            now.saturating_sub(at) as f64 / 1000.0,
+            va - gpu,
+        ));
+    }
+    if text.is_empty() {
+        text.push_str(
+            "; in no heap of placed buffers of ours with a known address, alive or lately released",
+        );
+    }
+    text
 }
 
 /// Gives a placed buffer's piece back ([`put_back`]), counted.
@@ -258,9 +397,14 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
     };
     // Dropped outside the lock: the host's release of the heap.
     if let Some(h) = released {
+        #[cfg(feature = "diagnostics")]
+        note_released(kind, heap, h.gpu, h.size);
         let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
-        crate::hostmem::heap_of_pieces_gone(place, HEAP);
+        crate::hostmem::heap_of_pieces_gone(place, h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
+        if kind == Kind::Card as usize {
+            CARD_HEAPS[1].fetch_add(1, Ordering::Relaxed);
+        }
         drop(h);
     }
 }
@@ -393,6 +537,16 @@ pub(crate) fn buffer(
         std::mem::forget(unknown);
         COUNT[2].fetch_add(1, Ordering::Relaxed);
     }
+    #[cfg(feature = "diagnostics")]
+    {
+        // SAFETY: a plain query on a live buffer.
+        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+        if let Some(Some(h)) = pools()[kind as usize].heaps.get_mut(number)
+            && h.gpu == 0
+        {
+            h.gpu = gpu.saturating_sub(at);
+        }
+    }
     // Counted while taken; a lost piece stays counted, as it stays taken.
     crate::hostmem::piece(pool, kind.place(), len);
     COUNT[0].fetch_add(1, Ordering::Relaxed);
@@ -450,6 +604,221 @@ pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Poo
     let (heap, number, at) = take(device, kind, len)?;
     crate::hostmem::piece(pool, kind.place(), len);
     Some(Tiles { heap, number, at, len, kind, pool })
+}
+
+/// `LARP_HEAP_GIVE_BACK=1` (read once; off by default until measured): the
+/// card's spare heap is released while the card is over the layer's target
+/// (module comment, "Giving the spare back").
+fn give_back_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_HEAP_GIVE_BACK")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+        tracing::info!(
+            on,
+            "placed buffers: the card's spare heap given back while the card is over its target (LARP_HEAP_GIVE_BACK)"
+        );
+        on
+    })
+}
+
+/// Free bytes the other card heaps keep when the spare is given back.
+const KEEP_FREE: u64 = 64 << 20;
+/// A card heap made this soon after a release counts as made again for it.
+const AGAIN_WITHIN_MS: u64 = 10_000;
+/// How long releases stop after a heap was made again.
+const PAUSE_MS: u64 = 60_000;
+/// Milliseconds between two lines of the giving back.
+const LINE_EVERY_MS: u64 = 30_000;
+/// No release yet.
+const NEVER: u64 = u64::MAX;
+
+/// The giving back's state: over the target, the last release and the end
+/// of a pause (ms since the first look), and since the last line the heaps
+/// released and those made again soon after one.
+static OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_GIVEN_MS: AtomicU64 = AtomicU64::new(NEVER);
+static PAUSED_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_LINE_MS: AtomicU64 = AtomicU64::new(0);
+static GIVEN_BACK: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// The card's heaps made and released since the last line.
+static CARD_HEAPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    u64::try_from(
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX)
+}
+
+/// Whether the card is over the target: entered past it, left at half
+/// `reserve` under it, so that the state does not change at every look at
+/// the edge.
+fn over_now(was: bool, used: u64, target: u64, reserve: u64) -> bool {
+    if was {
+        used > target.saturating_sub(reserve / 2)
+    } else {
+        used > target
+    }
+}
+
+/// Of the heaps' free bytes (none: a number released), heaps of `size`, the
+/// empty heap to give back: there is one, and the others hold
+/// [`KEEP_FREE`] free.
+fn spare_to_give(free: &[Option<u64>], size: u64) -> Option<usize> {
+    let empty = free.iter().position(|&f| f == Some(size))?;
+    let elsewhere: u64 = free
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != empty)
+        .filter_map(|(_, &f)| f)
+        .sum();
+    (elsewhere >= KEEP_FREE).then_some(empty)
+}
+
+/// A card heap was made: one made soon after a release stops the releases
+/// for a while (module comment, "Giving the spare back").
+fn made_after_give_back() {
+    if !give_back_on() {
+        return;
+    }
+    let now = now_ms();
+    let last = LAST_GIVEN_MS.load(Ordering::Relaxed);
+    if last != NEVER && now.saturating_sub(last) < AGAIN_WITHIN_MS {
+        GIVEN_BACK[1].fetch_add(1, Ordering::Relaxed);
+        PAUSED_UNTIL_MS.store(now + PAUSE_MS, Ordering::Relaxed);
+    }
+}
+
+/// Once a second (`crate::hostmem::second`): with `LARP_HEAP_GIVE_BACK`,
+/// gives the card's spare heap back while the card is over the target; with
+/// it or `LARP_BUFFER_HEAP_MB`, says every 30 s what the card's heaps did.
+pub(crate) fn second() {
+    let card_size = heap_size(Kind::Card);
+    if !give_back_on() && card_size == HEAP {
+        return;
+    }
+    let now = now_ms();
+    if let Some(f) = crate::cardmem::figures() {
+        let over = over_now(
+            OVER.load(Ordering::Relaxed),
+            f.used,
+            f.target(),
+            f.reserve(),
+        );
+        OVER.store(over, Ordering::Relaxed);
+        if give_back_on() && over && now >= PAUSED_UNTIL_MS.load(Ordering::Relaxed) {
+            let released = {
+                let mut pools = pools();
+                let pool = &mut pools[Kind::Card as usize];
+                let free: Vec<Option<u64>> = pool
+                    .heaps
+                    .iter()
+                    .map(|h| h.as_ref().map(|h| h.free_bytes))
+                    .collect();
+                spare_to_give(&free, card_size).and_then(|i| pool.heaps[i].take())
+            };
+            // Dropped outside the lock, as in [`put_back`].
+            if let Some(h) = released {
+                crate::hostmem::heap_of_pieces_gone(crate::hostmem::Place::Card, h.size);
+                COUNT[3].fetch_add(1, Ordering::Relaxed);
+                CARD_HEAPS[1].fetch_add(1, Ordering::Relaxed);
+                GIVEN_BACK[0].fetch_add(1, Ordering::Relaxed);
+                LAST_GIVEN_MS.store(now, Ordering::Relaxed);
+                drop(h);
+            }
+        }
+    }
+    let last = LAST_LINE_MS.load(Ordering::Relaxed);
+    if now < last + LINE_EVERY_MS {
+        return;
+    }
+    LAST_LINE_MS.store(now, Ordering::Relaxed);
+    let [given, again] = [0, 1].map(|i| GIVEN_BACK[i].swap(0, Ordering::Relaxed));
+    let [made, released] = [0, 1].map(|i| CARD_HEAPS[i].swap(0, Ordering::Relaxed));
+    let over = OVER.load(Ordering::Relaxed);
+    if given == 0 && again == 0 && made == 0 && released == 0 && !over {
+        return;
+    }
+    let (heaps, free) = {
+        let pools = pools();
+        let card = pools[Kind::Card as usize].heaps.iter().flatten();
+        card.fold((0u64, 0u64), |(n, free), h| (n + 1, free + h.free_bytes))
+    };
+    tracing::info!(
+        "placed buffers in {} s: card heaps of {} MB made {made}, released {released}; the spare given back \
+         {given} times ({} MB) while the card was over its target, a card heap made again within {} s of that \
+         {again} times (giving back then waits {} s); now {heaps} card heaps, {} MB free in them; the card {} its \
+         target (LARP_HEAP_GIVE_BACK {}, LARP_BUFFER_HEAP_MB {})",
+        (now - last) / 1000,
+        card_size >> 20,
+        given * (card_size >> 20),
+        AGAIN_WITHIN_MS / 1000,
+        PAUSE_MS / 1000,
+        free >> 20,
+        if over { "over" } else { "under" },
+        if give_back_on() { "on" } else { "off" },
+        card_size >> 20,
+    );
+}
+
+#[cfg(test)]
+mod give_back_tests {
+    use super::{HEAP, KEEP_FREE, SMALL_HEAP, card_heap_for, over_now, spare_to_give};
+
+    #[test]
+    fn over_the_target_is_entered_past_it_and_left_half_the_reserve_under_it() {
+        let (target, reserve) = (1000, 400);
+        assert!(!over_now(false, 1000, target, reserve));
+        assert!(over_now(false, 1001, target, reserve));
+        assert!(over_now(true, 900, target, reserve));
+        assert!(over_now(true, 801, target, reserve));
+        assert!(!over_now(true, 800, target, reserve));
+    }
+
+    #[test]
+    fn the_spare_goes_only_while_the_other_heaps_keep_room() {
+        assert_eq!(spare_to_give(&[], HEAP), None);
+        assert_eq!(spare_to_give(&[Some(0), Some(KEEP_FREE)], HEAP), None);
+        assert_eq!(
+            spare_to_give(&[Some(KEEP_FREE - 1), Some(HEAP)], HEAP),
+            None
+        );
+        assert_eq!(
+            spare_to_give(&[Some(KEEP_FREE), None, Some(HEAP)], HEAP),
+            Some(2)
+        );
+        assert_eq!(
+            spare_to_give(
+                &[Some(KEEP_FREE / 2), Some(HEAP), Some(KEEP_FREE / 2)],
+                HEAP
+            ),
+            Some(1)
+        );
+        // A second empty heap is room enough for the next buffers.
+        assert_eq!(spare_to_give(&[Some(HEAP), Some(HEAP)], HEAP), Some(0));
+        // Heaps of 64 MiB: empty at their own size.
+        assert_eq!(
+            spare_to_give(&[Some(SMALL_HEAP), Some(KEEP_FREE)], SMALL_HEAP),
+            Some(0)
+        );
+        assert_eq!(
+            spare_to_give(&[Some(SMALL_HEAP), Some(KEEP_FREE)], HEAP),
+            None
+        );
+    }
+
+    #[test]
+    fn the_card_heaps_are_smaller_only_when_asked() {
+        assert_eq!(card_heap_for(None), HEAP);
+        assert_eq!(card_heap_for(Some("128")), HEAP);
+        assert_eq!(card_heap_for(Some("32")), HEAP);
+        assert_eq!(card_heap_for(Some(" 64 ")), SMALL_HEAP);
+    }
 }
 
 /// For the line of `crate::made`: buffers placed and given back since the

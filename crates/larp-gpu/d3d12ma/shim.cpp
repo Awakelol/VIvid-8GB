@@ -23,8 +23,63 @@
 // the texture, whoever held it last.
 #include "D3D12MemAlloc.h"
 
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
+
 // {5C2E8E1B-93F4-4B0C-A6D1-3E7F0B2A9C44}
 static const GUID PIECE = { 0x5c2e8e1b, 0x93f4, 0x4b0c, { 0xa6, 0xd1, 0x3e, 0x7f, 0x0b, 0x2a, 0x9c, 0x44 } };
+
+// With `larp_d3d12ma_count_heaps` (`LARP_KEPT_BY_HEAP`, read once before the first texture): a
+// texture's private data is a `Hold` of its piece, which counts the bytes taken in each heap, so that
+// `larp_gpu::mips` can find the heaps that hold nothing but textures it may drop. Without, the piece
+// itself is the private data, as before.
+static std::atomic<bool> counting{false};
+static std::mutex taken_lock;
+static std::unordered_map<ID3D12Heap*, UINT64> taken_in;
+
+// A texture's piece, as the texture's private data: holds the allocator's piece, counts its bytes in
+// its heap while it lives, and gives the piece back at its end (when the host destroys the texture).
+// Its count leaves the heap before the piece goes back, so a heap made later at the same address
+// starts at nothing.
+struct Hold final : IUnknown {
+    explicit Hold(D3D12MA::Allocation* held) : piece(held), heap(held->GetHeap()), size(held->GetSize()) {
+        std::lock_guard<std::mutex> g(taken_lock);
+        taken_in[heap] += size;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (!out) return E_POINTER;
+        if (IsEqualIID(riid, __uuidof(IUnknown))) {
+            *out = static_cast<IUnknown*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG left = --refs;
+        if (left == 0) {
+            {
+                std::lock_guard<std::mutex> g(taken_lock);
+                auto it = taken_in.find(heap);
+                if (it != taken_in.end()) {
+                    it->second -= (std::min)(it->second, size);
+                    if (it->second == 0) taken_in.erase(it);
+                }
+            }
+            piece->Release();
+            delete this;
+        }
+        return left;
+    }
+    std::atomic<ULONG> refs{1};
+    D3D12MA::Allocation* piece;
+    ID3D12Heap* heap;
+    UINT64 size;
+};
 
 struct Heaps {
     D3D12MA::Allocator* allocator;
@@ -123,9 +178,12 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
     }
     if (FAILED(hr)) return hr;
     hr = device->CreatePlacedResource(piece->GetHeap(), piece->GetOffset(), desc, state, nullptr, IID_PPV_ARGS(texture));
-    if (SUCCEEDED(hr)) hr = (*texture)->SetPrivateDataInterface(PIECE, piece);
+    // Counting, the piece's `Hold` takes our reference of it.
+    IUnknown* data = piece;
+    if (counting.load(std::memory_order_relaxed)) data = new Hold(piece);
+    if (SUCCEEDED(hr)) hr = (*texture)->SetPrivateDataInterface(PIECE, data);
     // The texture holds the piece now; where it does not, this gives the piece back.
-    piece->Release();
+    data->Release();
     if (FAILED(hr) && *texture) {
         (*texture)->Release();
         *texture = nullptr;
@@ -169,6 +227,35 @@ extern "C" void larp_d3d12ma_bytes(Heaps* heaps, UINT64* all, UINT64* taken) {
     heaps->allocator->GetBudget(&own, nullptr);
     *all = own.Stats.BlockBytes;
     *taken = own.Stats.AllocationBytes;
+}
+
+// Whether textures placed from now on count their pieces' bytes by heap (`Hold`).
+extern "C" void larp_d3d12ma_count_heaps(BOOL on) {
+    counting.store(on != FALSE, std::memory_order_relaxed);
+}
+
+// The heap a texture placed here lies in and the bytes of its piece, where it was placed counting
+// (`Hold`); FALSE for any other texture.
+extern "C" BOOL larp_d3d12ma_piece_of(ID3D12Resource* texture, void** heap, UINT64* size) {
+    *heap = nullptr;
+    *size = 0;
+    if (!counting.load(std::memory_order_relaxed)) return FALSE;
+    IUnknown* held = nullptr;
+    UINT bytes = sizeof(held);
+    // The private data of `PIECE` is a `Hold` while counting; the call adds a reference to it.
+    if (FAILED(texture->GetPrivateData(PIECE, &bytes, &held)) || !held) return FALSE;
+    const Hold* hold = static_cast<Hold*>(held);
+    *heap = hold->heap;
+    *size = hold->size;
+    held->Release();
+    return TRUE;
+}
+
+// The bytes of pieces taken now in `heap`, counted by `Hold`.
+extern "C" UINT64 larp_d3d12ma_heap_taken(ID3D12Heap* heap) {
+    std::lock_guard<std::mutex> g(taken_lock);
+    const auto it = taken_in.find(heap);
+    return it == taken_in.end() ? 0 : it->second;
 }
 
 // The pools' heaps: their count and bytes (a pass over them, for a line said now and then). What

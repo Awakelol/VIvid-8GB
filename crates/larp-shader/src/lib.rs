@@ -58,6 +58,7 @@ pub const SWITCHES: &[&str] = &[
     "LARP_BVH_FENCES",
     "LARP_DEFER_DISCARDS",
     "LARP_HEAP_FIRST_LANE",
+    "LARP_HEAP_INDEX_APART",
     "LARP_HEAP_NONUNIFORM",
     "LARP_HOST_WAVE",
     "LARP_LOOP_REPORT",
@@ -65,6 +66,7 @@ pub const SWITCHES: &[&str] = &[
     "LARP_MESH_EDGE_FLAGS",
     "LARP_SHADER_LOOP_LIMIT",
     "LARP_SHADER_OPT",
+    "LARP_USER_ZERO",
 ];
 
 #[cfg(test)]

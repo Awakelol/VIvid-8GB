@@ -121,6 +121,207 @@ fn pool_bytes() -> u64 {
     mb << 20
 }
 
+/// Whether the ray-tracing replacements read the positions' pool with no bound on its offsets
+/// (their `.unbounded` build, `crate::shader_replace`): with `LARP_RT_POOL_BOUND=0`, or a pool
+/// larger than [`POOL_MB`], the size the plain build bounds its reads by (it would cut copies
+/// that are there). Off by default: the plain build reads nothing past the pool, so an offset
+/// read from an instance array never written cannot reach memory that is not there (a device
+/// removal at the boat's first frame, `tasks` B1-CRASH). Read once, said once.
+pub(crate) fn pool_unbounded() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = std::env::var("LARP_RT_POOL_BOUND").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        let larger = pool_bytes() > POOL_MB << 20;
+        let unbounded = off || larger;
+        tracing::info!(
+            bound = !unbounded,
+            larger_pool = larger,
+            "host ray tracing: the replacements' reads of the positions' pool are bounded by its default size \
+             (LARP_RT_POOL_BOUND)"
+        );
+        unbounded
+    })
+}
+
+/// Whether a structure view is bound to a host top level only once its first build has run
+/// ([`structure`]): on unless `LARP_RT_BUILT_GUARD=0`. Read once, said once.
+fn built_guard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_RT_BUILT_GUARD").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        tracing::info!(
+            on,
+            "host ray tracing: a top level is traced only once its first build has run (LARP_RT_BUILT_GUARD)"
+        );
+        on
+    })
+}
+
+/// Whether the packed indices' decode ([`DECODE`]) keeps what it reads in the packed data's bytes,
+/// a block in the header's blocks and an index below the geometry's vertex count: on unless
+/// `LARP_RT_INDEX_CLAMP=0`. A build fetches vertex `index x stride` whatever the index is; with
+/// garbage in the data (a streamed piece's memory before its copy has landed) it read far past
+/// its geometry's decoded positions and the card stopped in the builds at the boat's entry
+/// (t12, `tasks` B1-CRASH). Read once, said once.
+fn index_clamp() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_RT_INDEX_CLAMP").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        tracing::info!(
+            on,
+            "host ray tracing: decoded indices stay in their geometry's vertices and the packed data (LARP_RT_INDEX_CLAMP)"
+        );
+        on
+    })
+}
+
+/// `LARP_RT_ENTRY_DELAY_MS` (default 4000, `0` off), in microseconds: every dispatch of a
+/// program that traces (a structure view, [`structure`], or structures from the view heap,
+/// [`heap_structures`]) is left out until this long after the first top level of a world has had
+/// its first build run ([`entry_built`]). The boat's entry lost the device 1.5 to 1.9 s after it
+/// in a tracer reading views the layer does not own the lifetime of, with every targeted guard
+/// on (t8 to t11, `tasks` B1-CRASH); no removal came later. Read once, said once.
+fn entry_delay_us() -> u64 {
+    static US: OnceLock<u64> = OnceLock::new();
+    *US.get_or_init(|| {
+        let ms = std::env::var("LARP_RT_ENTRY_DELAY_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(4000)
+            .min(600_000);
+        tracing::info!(
+            ms,
+            "host ray tracing: dispatches that trace are left out until this long after the first top level of a \
+             world is built (LARP_RT_ENTRY_DELAY_MS)"
+        );
+        ms * 1000
+    })
+}
+
+/// When the first top level of this world had its first build run ([`crate::host::now_us`]; 0:
+/// none yet, the delay armed), the dispatches left out since, and the start whose end was said.
+static ENTRY_AT: AtomicU64 = AtomicU64::new(0);
+static ENTRY_DROPPED: AtomicU64 = AtomicU64::new(0);
+static ENTRY_SAID: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a dispatch that traces is left out now ([`entry_delay_us`]): counted; the delay's end
+/// is said once, at the first dispatch after it.
+fn in_entry_delay() -> bool {
+    let delay = entry_delay_us();
+    if delay == 0 {
+        return false;
+    }
+    let at = ENTRY_AT.load(Ordering::Acquire);
+    let now = crate::host::now_us();
+    if at == 0 || now < at + delay {
+        ENTRY_DROPPED.fetch_add(1, Ordering::Relaxed);
+        return true;
+    }
+    if ENTRY_SAID.swap(at, Ordering::Relaxed) != at {
+        tracing::info!(
+            dropped = ENTRY_DROPPED.swap(0, Ordering::Relaxed),
+            after_ms = (now - at) / 1000,
+            "host ray tracing: the entry delay is over, dispatches that trace run again (LARP_RT_ENTRY_DELAY_MS)"
+        );
+    }
+    false
+}
+
+/// A top level's first build has run ([`Remake`]): if it is the first of the world, the delay
+/// starts now.
+fn entry_built() {
+    if entry_delay_us() == 0 || ENTRY_AT.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    let now = crate::host::now_us().max(1);
+    if ENTRY_AT
+        .compare_exchange(0, now, Ordering::AcqRel, Ordering::Relaxed)
+        .is_ok()
+    {
+        tracing::info!(
+            ms = entry_delay_us() / 1000,
+            "host ray tracing: the first top level of a world is built, dispatches that trace start in this many ms \
+             (LARP_RT_ENTRY_DELAY_MS)"
+        );
+    }
+}
+
+/// No top level is built any more (the world unloaded, a load): the delay is armed again.
+fn entry_rearmed() {
+    if ENTRY_AT.swap(0, Ordering::AcqRel) != 0 {
+        tracing::info!(
+            "host ray tracing: no top level is left, the entry delay is armed again (LARP_RT_ENTRY_DELAY_MS)"
+        );
+    }
+}
+
+/// Whether a dispatch that would trace a top level whose first build has not run is left out
+/// that frame, not run with the empty top level ([`structure`]): on unless
+/// `LARP_RT_SKIP_UNBUILT=0`; only with [`built_guard`]. On the first world frame such a
+/// program's own inputs (its indirect record among them) are not the title's yet either: with
+/// the empty top level the boat's first frame hung the card (t9, 11 of 11 starts). Read once,
+/// said once.
+fn skip_unbuilt() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_RT_SKIP_UNBUILT").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        tracing::info!(
+            on,
+            "host ray tracing: a dispatch that would trace a top level not built yet is left out that frame \
+             (LARP_RT_SKIP_UNBUILT)"
+        );
+        on
+    })
+}
+
+/// Dispatches left out by [`skip_unbuilt`] since the last line, and when that line was said.
+static SKIPPED_UNBUILT: AtomicU64 = AtomicU64::new(0);
+static SKIPPED_SAID_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Counts one left out; says the count at most every 30 s, only when there were some.
+fn skipped_unbuilt() {
+    SKIPPED_UNBUILT.fetch_add(1, Ordering::Relaxed);
+    let now = crate::host::now_us();
+    let last = SKIPPED_SAID_AT.load(Ordering::Relaxed);
+    if now.saturating_sub(last) >= 30_000_000
+        && SKIPPED_SAID_AT
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        let dispatches = SKIPPED_UNBUILT.swap(0, Ordering::Relaxed);
+        tracing::info!(
+            dispatches,
+            "host ray tracing: dispatches left out because a top level they trace had not been built yet, since the \
+             last such line (LARP_RT_SKIP_UNBUILT)"
+        );
+    }
+}
+
+/// Structure views bound to the empty top level because their top level's first build had not
+/// run ([`structure`]) since the last line, and when that line was said
+/// ([`crate::host::now_us`]).
+static EARLY_BINDS: AtomicU64 = AtomicU64::new(0);
+static EARLY_SAID_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Counts one such bind; says the count at most every 30 s, only when there were some.
+fn early_bound() {
+    EARLY_BINDS.fetch_add(1, Ordering::Relaxed);
+    let now = crate::host::now_us();
+    let last = EARLY_SAID_AT.load(Ordering::Relaxed);
+    if now.saturating_sub(last) >= 30_000_000
+        && EARLY_SAID_AT
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        let binds = EARLY_BINDS.swap(0, Ordering::Relaxed);
+        tracing::info!(
+            binds,
+            "host ray tracing: structure views given the empty top level because their top level's first build had \
+             not run yet, since the last such line (LARP_RT_BUILT_GUARD)"
+        );
+    }
+}
+
 /// [`pool_bytes`] by default. Not measured: the triangles alive (a copy is 36 bytes a
 /// triangle). Host structures were 144.1 MB in one run and 229.4 MB in another.
 const POOL_MB: u64 = 512;
@@ -215,6 +416,19 @@ fn ready() -> Option<&'static Ready> {
         .as_ref()
 }
 
+/// `LARP_HOST_RT=0` (or `off`): host ray tracing off, whatever the device's tier: the title's
+/// build, rehydrate and copy calls make nothing and its prebuilds are the console library's, as
+/// on a card without ray tracing. For a card whose start stops in host ray tracing. Unset or
+/// any other value: on where the device has tier 1.1.
+fn off_asked() -> bool {
+    std::env::var("LARP_HOST_RT").is_ok_and(|v| says_off(&v))
+}
+
+fn says_off(v: &str) -> bool {
+    let v = v.trim();
+    v == "0" || v.eq_ignore_ascii_case("off")
+}
+
 /// [`Ready`] if it is made, without making it.
 fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
@@ -233,6 +447,16 @@ fn make_ready() -> Option<Ready> {
         )
     };
     let tier = if asked.is_ok() { options.RaytracingTier.0 } else { 0 };
+    // `LARP_HOST_RT=0`: as on a card without ray tracing (tier 0), whatever the device has.
+    let tier = if off_asked() {
+        tracing::info!(
+            device = format_args!("{}.{}", tier / 10, tier % 10),
+            "host ray tracing: off (LARP_HOST_RT=0), as on a card without ray tracing"
+        );
+        0
+    } else {
+        tier
+    };
     TIER.store(tier as u64, Ordering::Relaxed);
     tracing::info!(tier = format_args!("{}.{}", tier / 10, tier % 10), "host ray tracing: the device's ray-tracing tier");
     if tier < D3D12_RAYTRACING_TIER_1_1.0 {
@@ -240,7 +464,7 @@ fn make_ready() -> Option<Ready> {
         return None;
     }
     let device = host.device.cast::<ID3D12Device5>().ok()?;
-    let decode = pass(&host.device, "packed indices", DECODE, &DECODE_ROOT)?;
+    let decode = pass(&host.device, "packed indices", DECODE, &DECODE_INDICES_ROOT)?;
     let positions = pass(&host.device, "quantised positions", POSITIONS, &DECODE_ROOT)?;
     let size = pool_bytes();
     let Some(copies) = make_copies(&host.device, size) else {
@@ -850,6 +1074,89 @@ struct Structure {
     compacted: Option<(Arc<PostBuild>, u32)>,
     /// An updated structure: where the card writes its newest update's compacted size.
     updated: Option<(Arc<PostBuild>, u32)>,
+    /// Whether the build (rehydrate, copy) that made it here has run: set when the submission of
+    /// its list has finished ([`BuiltMark`]); an update or a build in place at the same card
+    /// address keeps the flag of the one before. A bottom level not built yet is left out of the
+    /// top levels' table ([`live`], [`blas_guard`]).
+    built: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Dropped once the submission of a list that built, rehydrated or copied structures has
+/// finished: they are built ([`Structure::built`]), and the bottom levels' table is made again
+/// at the next top-level build ([`BOTTOMS`]).
+struct BuiltMark(Vec<Arc<std::sync::atomic::AtomicBool>>);
+
+impl Drop for BuiltMark {
+    fn drop(&mut self) {
+        for b in &self.0 {
+            b.store(true, Ordering::Release);
+        }
+        BOTTOMS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The flag of a structure put at `at` with card address `gpu`: the one before's, where it was
+/// at the same card address (an update or a build in place), else a new one, not set, pushed to
+/// `marks` for its list's [`BuiltMark`].
+fn built_flag(
+    m: &BTreeMap<u64, Structure>,
+    at: u64,
+    gpu: u64,
+    marks: &mut Vec<Arc<std::sync::atomic::AtomicBool>>,
+) -> Arc<std::sync::atomic::AtomicBool> {
+    match m.get(&at) {
+        Some(old) if old.gpu == gpu => old.built.clone(),
+        _ => {
+            let b = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            marks.push(b.clone());
+            b
+        }
+    }
+}
+
+/// Whether a top level's instances name only bottom levels whose build has run ([`live`]): on
+/// unless `LARP_RT_BLAS_GUARD=0`. A record is made when a build or rehydrate is recorded; a top
+/// level built over one whose list had not run traversed what its range held before (a page
+/// fault at the same address in two runs, `tasks` B1-CRASH). Read once, said once.
+fn blas_guard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !std::env::var("LARP_RT_BLAS_GUARD").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+        tracing::info!(
+            on,
+            "host ray tracing: a top level's instances name only bottom levels whose build has run (LARP_RT_BLAS_GUARD)"
+        );
+        on
+    })
+}
+
+/// Bottom levels left out of the tables made since the last line ([`live`]), the most in one,
+/// and when that line was said.
+static HELD_BACK: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static HELD_SAID_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Counts `n` bottom levels left out of a table; says the counts at most every 30 s.
+fn held_back(n: u64) {
+    HELD_BACK[0].fetch_add(n, Ordering::Relaxed);
+    HELD_BACK[1].fetch_max(n, Ordering::Relaxed);
+    let now = crate::host::now_us();
+    let last = HELD_SAID_AT.load(Ordering::Relaxed);
+    if now.saturating_sub(last) >= 30_000_000
+        && HELD_SAID_AT
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        let (left_out, most) = (
+            HELD_BACK[0].swap(0, Ordering::Relaxed),
+            HELD_BACK[1].swap(0, Ordering::Relaxed),
+        );
+        tracing::info!(
+            left_out,
+            most,
+            "host ray tracing: bottom levels left out of the top levels' tables because their build had not run yet, \
+             since the last such line (their instances get mask 0; LARP_RT_BLAS_GUARD)"
+        );
+    }
 }
 
 impl Structure {
@@ -1069,11 +1376,23 @@ fn live() -> Arc<Live> {
         // Build the persistent arrays directly from the map. The old
         // intermediate tuple Vec cloned every resource and Arc, then
         // cloned the Arcs again into the arrays below.
-        let count = m.as_ref().map_or(0, |m| m.values().filter(|s| !s.top).count());
+        // Bottom levels whose build has not run are left out ([`blas_guard`]): one load of
+        // their flag each, at a table's making only.
+        let guard = blas_guard();
+        let taken = |s: &Structure| !guard || s.built.load(Ordering::Acquire);
+        let (count, held) = m.as_ref().map_or((0, 0), |m| {
+            m.values().filter(|s| !s.top).fold((0, 0), |(c, h), s| {
+                if taken(s) { (c + 1, h) } else { (c, h + 1) }
+            })
+        });
+        if held > 0 {
+            held_back(held as u64);
+        }
         let items = m
             .as_ref()
             .into_iter()
             .flat_map(|m| m.iter())
+            .filter(|(_, s)| s.top || taken(*s))
             .map(|(&address, s)| {
                 (
                     s.top,
@@ -1158,8 +1477,17 @@ fn end_at(at: u64) {
 /// its range of a [`Slab`], live on while a top level or a list holds them.
 fn ended(at: u64, gone: Option<Structure>) {
     // The heap slots that show it keep it until the title writes them again.
-    if let Some(old) = heap_slots().as_mut().and_then(|s| s.built.remove(&at)) {
-        crate::host::retire(old);
+    let emptied = {
+        let mut s = heap_slots();
+        let old = s.as_mut().and_then(|s| s.built.remove(&at));
+        let emptied = old.is_some() && s.as_ref().is_some_and(|s| s.built.is_empty());
+        if let Some(old) = old {
+            crate::host::retire(old);
+        }
+        emptied
+    };
+    if emptied {
+        entry_rearmed();
     }
     #[cfg(feature = "diagnostics")]
     {
@@ -1203,8 +1531,12 @@ pub(crate) fn released(at: usize, len: usize) {
 }
 
 /// The host GPU address of the top level a structure view names, for a translated query
-/// (`draw.rs`): the host structure mapped at `title`, else our empty one; kept alive with
-/// what it holds until `list` is reset. `None` before [`Ready`] is made: the dispatch is
+/// (`draw.rs`): the host structure mapped at `title` once its first build has run (as a heap
+/// slot shows it, [`Remake`]; [`built_guard`]), else our empty one; kept alive with what it
+/// holds until `list` is reset; `None`, the dispatch dropped, for a top level not built yet with
+/// [`skip_unbuilt`]. A record is made when a build is recorded, and before that
+/// build has run its bytes and its instance array are whatever the memory held: a trace there
+/// follows garbage, and a replacement reads the positions' pool at a garbage offset. `None` before [`Ready`] is made: the dispatch is
 /// dropped. Counted for the program `hash` (as logs name it), whose structure view `view`
 /// (its slot: `sites::view_slot` for a program of the table, the `k` a replacement's
 /// declaration gives otherwise) this is.
@@ -1232,9 +1564,36 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
         return None;
     };
     let pool = ready.copies.gpu;
+    // The first seconds of a world: left out (the caller drops the dispatch).
+    if in_entry_delay() {
+        return None;
+    }
+    // The card address of the top level at `title` whose first build has run, if any (taken
+    // and let go before the map's lock).
+    let built = if built_guard() {
+        title.and_then(|t| {
+            heap_slots()
+                .as_ref()
+                .and_then(|s| s.built.get(&t))
+                .map(|b| b.gpu)
+        })
+    } else {
+        None
+    };
     if let Some(title) = title
         && let Some(s) = map_read().as_ref().and_then(|m| m.get(&title)).filter(|s| s.top)
     {
+        if built_guard() && built != Some(s.gpu) {
+            // Left out this frame (the caller drops the dispatch), or run with the empty top level.
+            if skip_unbuilt() {
+                skipped_unbuilt();
+                return None;
+            }
+            early_bound();
+            list.keep(&ready.empty);
+            count(hash, P_BOUND_EMPTY);
+            return Some((ready.empty_gpu, pool));
+        }
         list.keep(&s.resource);
         keep_span(list, &s.span);
         if let Some(holds) = &s.holds {
@@ -1256,6 +1615,117 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
     list.keep(&ready.empty);
     count(hash, P_BOUND_EMPTY);
     Some((ready.empty_gpu, pool))
+}
+
+// ---- for device-removed reports ----
+
+/// A buffer of ray tracing's that went: what it was, its card range, and when
+/// ([`crate::host::now_us`]).
+struct Freed {
+    what: &'static str,
+    gpu: u64,
+    len: u64,
+    at: u64,
+}
+
+/// The last [`FREED_KEPT`] of them, newest last ([`near`]). Taken on its own, under no lock.
+static FREED: Mutex<std::collections::VecDeque<Freed>> =
+    Mutex::new(std::collections::VecDeque::new());
+const FREED_KEPT: usize = 256;
+
+fn note_freed(what: &'static str, gpu: u64, len: u64) {
+    let mut f = FREED.lock().unwrap_or_else(|e| e.into_inner());
+    if f.len() == FREED_KEPT {
+        f.pop_front();
+    }
+    f.push_back(Freed {
+        what,
+        gpu,
+        len,
+        at: crate::host::now_us(),
+    });
+}
+
+/// For device-removed reports: whether host GPU address `va` lies in ray tracing's own memory:
+/// a block of the title's structure memory, a slab of prebuilt bottom levels, the positions'
+/// pool or the empty top level, alive; or in one of the last blocks and slabs that went, and
+/// how long ago. Nothing where it is in none. The locks are only tried: one held elsewhere is
+/// said so.
+pub(crate) fn near(va: u64) -> String {
+    let now = crate::host::now_us();
+    let mut text = String::new();
+    match BLOCKS.try_lock() {
+        Ok(b) => {
+            if let Some((&gpu, block)) = b
+                .by_gpu
+                .range(..=va)
+                .next_back()
+                .filter(|(g, b)| va < **g + b.width)
+            {
+                text.push_str(&format!(
+                    "; inside a block of structure memory {gpu:#x}+{:#x} ({}{}), offset {:#x}",
+                    block.width,
+                    if block.sparse.is_some() {
+                        "reserved"
+                    } else {
+                        "whole"
+                    },
+                    if block.arena { ", the arena" } else { "" },
+                    va - gpu,
+                ));
+            }
+        }
+        Err(_) => text.push_str("; structure blocks: not looked at (their lock is held)"),
+    }
+    match SLABS.try_lock() {
+        Ok(s) => {
+            if let Some(slab) = s
+                .by_id
+                .values()
+                .find(|s| (s.gpu..s.gpu + s.len).contains(&va))
+            {
+                text.push_str(&format!(
+                    "; inside a slab of prebuilt bottom levels {:#x}+{:#x} ({:#x} bytes leased), offset {:#x}",
+                    slab.gpu,
+                    slab.len,
+                    slab.used,
+                    va - slab.gpu,
+                ));
+            }
+        }
+        Err(_) => text.push_str("; slabs: not looked at (their lock is held)"),
+    }
+    if let Some(r) = made() {
+        let pool = r.copies.gpu;
+        if (pool..pool + pool_bytes()).contains(&va) {
+            text.push_str(&format!(
+                "; inside the positions' pool, offset {:#x}",
+                va - pool
+            ));
+        }
+        if (r.empty_gpu..r.empty_gpu + (64 << 10)).contains(&va) {
+            text.push_str("; inside the empty top level's buffer");
+        }
+    }
+    let freed = FREED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = freed
+        .iter()
+        .rev()
+        .find(|f| (f.gpu..f.gpu + f.len).contains(&va))
+    {
+        text.push_str(&format!(
+            "; inside {} that went {:.1} s ago: {:#x}+{:#x}, offset {:#x}",
+            f.what,
+            now.saturating_sub(f.at) as f64 / 1e6,
+            f.gpu,
+            f.len,
+            va - f.gpu,
+        ));
+    }
+    if text.is_empty() {
+        text.push_str("; in no ray-tracing buffer of ours alive or lately gone");
+    }
+    text
 }
 
 // ---- the prebuilt structures' buffers ----
@@ -1379,6 +1849,7 @@ impl Drop for Lease {
         };
         if let Some(b) = emptied {
             C[C_SLABS_RELEASED].fetch_add(1, Ordering::Relaxed);
+            note_freed("a slab of prebuilt bottom levels", b.gpu, b.len);
             crate::host::retire(b.resource);
         }
     }
@@ -1574,6 +2045,7 @@ pub(crate) fn freed(at: u64) -> bool {
         }
         arrays_end(at, block.len);
         C[C_BLOCKS_RELEASED].fetch_add(1, Ordering::Relaxed);
+        note_freed("a block of structure memory", at, block.width);
         // (a reserved block's memory goes once no span of it is left either)
         crate::host::retire((block.resource, block.sparse));
         return false;
@@ -1830,6 +2302,7 @@ impl Drop for Remake {
             if let Some(old) = s.built.insert(self.dest, shown) {
                 crate::host::retire(old);
             }
+            entry_built();
             s.by_handle
                 .iter()
                 .filter(|(_, (title, now))| *title == self.dest && now.as_ref().is_none_or(|n| n.gpu != gpu))
@@ -1864,6 +2337,10 @@ impl Drop for Remake {
 pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
     if made().is_none() {
         count(hash, P_DROPPED);
+        return false;
+    }
+    // The first seconds of a world: left out ([`entry_delay_us`]).
+    if in_entry_delay() {
         return false;
     }
     H[H_DISPATCHES].fetch_add(1, Ordering::Relaxed);
@@ -2032,7 +2509,7 @@ struct Job {
     /// Bottom level: the geometry descriptions (host addresses).
     geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
     /// Bottom level: packed index buffers to decode (geometry, source, triangles, corner swap).
-    decodes: Vec<(usize, (u64, u64), u32, bool)>,
+    decodes: Vec<(usize, (u64, u64), u32, bool, u32, u32)>,
     /// Bottom level: quantised positions (vertex format 16) to decode (geometry, source of the
     /// header and vertices, vertices, stride).
     positions: Vec<(usize, (u64, u64), u32, u32)>,
@@ -2348,6 +2825,11 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         l.keep(&resource);
         keep_span(l, &from_span);
         keep_span(l, &span);
+        let mut marks = Vec::new();
+        let built = built_flag(m, dest, gpu, &mut marks);
+        if !marks.is_empty() {
+            l.defer_host(move || crate::host::retire(BuiltMark(marks.clone())));
+        }
         put(
             m,
             dest,
@@ -2365,6 +2847,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 compactable,
                 compacted,
                 updated,
+                built,
             },
         );
         C[C_COPIES].fetch_add(1, Ordering::Relaxed);
@@ -2453,8 +2936,15 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
     for i in 0..u64::from(count.min(MOST_GEOMETRIES)) {
         match geometry(at + i * 56, &mut copies) {
             Ok((g, decode, positions, transform, seen)) => {
-                if let Some((source, triangles, swap)) = decode {
-                    job.decodes.push((job.geometries.len(), source, triangles, swap));
+                if let Some((source, triangles, swap, vertices, bytes)) = decode {
+                    job.decodes.push((
+                        job.geometries.len(),
+                        source,
+                        triangles,
+                        swap,
+                        vertices,
+                        bytes,
+                    ));
                 }
                 if let Some((source, stride)) = positions {
                     // SAFETY: triangle descriptions (`geometry` makes only those).
@@ -2654,7 +3144,11 @@ fn host_inputs(
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
+        // `LARP_RT_FAST_TRACE` (`crate::rtfast`): at the prebuild and the
+        // build alike, so the sizes the title is told fit the build.
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(
+            crate::rtfast::flags(top, flags) as i32,
+        ),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {
@@ -2738,7 +3232,7 @@ fn geometry(
 ) -> Result<
     (
         D3D12_RAYTRACING_GEOMETRY_DESC,
-        Option<((u64, u64), u32, bool)>,
+        Option<((u64, u64), u32, bool, u32, u32)>,
         Option<((u64, u64), u32)>,
         Option<(u64, [u32; 12])>,
         Seen,
@@ -2817,7 +3311,12 @@ fn geometry(
                 return Err(Refusal::Alignment);
             }
             // (the decoded buffer's address is set when it is made)
-            (0, Some(((gpu & !15, gpu & 15), indices / 3, swap)))
+            // (with the geometry's vertex count and the packed data's bytes, [`index_clamp`])
+            let bytes = u32::try_from(len).unwrap_or(u32::MAX);
+            (
+                0,
+                Some(((gpu & !15, gpu & 15), indices / 3, swap, vertices, bytes)),
+            )
         }
     };
     // SAFETY: triangle descriptions (`describe` makes only those).
@@ -2976,11 +3475,17 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             ready.decode.bind(l);
         }
         for job in &mut jobs {
-            for &(g, (source, bias), triangles, swap) in &job.decodes {
+            for &(g, (source, bias), triangles, swap, vertices, bytes) in &job.decodes {
+                // (unclamped: no vertex count, and every byte readable, [`index_clamp`])
+                let (vertices, bytes) = if index_clamp() {
+                    (vertices, bytes)
+                } else {
+                    (0, u32::MAX)
+                };
                 // SAFETY: an open list, live buffers (the copy is held by the list).
                 unsafe {
-                    let constants = [triangles, u32::from(swap), bias as u32, 0];
-                    l.list.SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
+                    let constants = [triangles, u32::from(swap), bias as u32, vertices, bytes, 0];
+                    l.list.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
                     l.list.SetComputeRootShaderResourceView(1, source);
                     l.list.SetComputeRootUnorderedAccessView(2, base + at);
                     l.list.Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
@@ -3105,6 +3610,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         (compactable > 0).then(|| post_build(compactable)).flatten()
     };
     let mut slots = 0u32;
+    // The structures this list builds that are new where they are ([`BuiltMark`]).
+    let mut marks: Vec<Arc<std::sync::atomic::AtomicBool>> = Vec::new();
     // The top levels built (dest, buffer, address, span, holds): the heap slots that show them
     // ([`shown_built`]), once the builds are recorded.
     #[allow(clippy::type_complexity)]
@@ -3138,6 +3645,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // SAFETY: a live buffer.
             let instance_descs = instances.map_or(0, |t| unsafe { t.1.GetGPUVirtualAddress() });
             let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
+            crate::rtfast::built(job.top, flags);
             let info = job.info;
             let updating = flags & 0x20 != 0;
             let compactable = flags & ALLOW_COMPACTION != 0;
@@ -3257,6 +3765,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             }
             let (compacted, updated) =
                 if updating { (m.get(&job.dest).and_then(|s| s.compacted.clone()), slot) } else { (slot, None) };
+            let built = built_flag(m, job.dest, gpu, &mut marks);
             put(
                 m,
                 job.dest,
@@ -3274,6 +3783,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     compactable,
                     compacted,
                     updated,
+                    built,
                 },
             );
             descs.push((
@@ -3374,11 +3884,21 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     unsafe {
         // (the post-build buffer's GPU address: a live buffer)
         let post_gpu = post.as_ref().map_or(0, |p| p.resource.GetGPUVirtualAddress());
-        for ((desc, _, slot), at) in descs.iter_mut().zip(&scratch_at) {
+        for ((desc, k, slot), at) in descs.iter_mut().zip(&scratch_at) {
             desc.ScratchAccelerationStructureData = match *at {
                 Ok(title) => title,
                 Err(offset) => base + offset,
             };
+            // Diagnostics: what the build reads and writes, for a removal's report.
+            #[cfg(feature = "diagnostics")]
+            {
+                let job = &jobs[*k];
+                let dest = desc.DestAccelerationStructureData;
+                let scratch = desc.ScratchAccelerationStructureData;
+                l.note_read(|| build_note(job, dest, scratch), (dest, 1));
+            }
+            #[cfg(not(feature = "diagnostics"))]
+            let _ = k;
             let info = slot.map(|s| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
                 DestBuffer: post_gpu + 8 * u64::from(s),
                 InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
@@ -3389,6 +3909,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     }
     for (dest, resource, gpu, span, holds) in &tops {
         shown_built(l, *dest, resource, *gpu, span, holds);
+    }
+    if !marks.is_empty() {
+        l.defer_host(move || crate::host::retire(BuiltMark(marks.clone())));
     }
     give_sizes(l, post.as_ref(), &jobs, &descs);
     if let Some(scratch) = &scratch {
@@ -3684,6 +4207,49 @@ impl Pass {
     }
 }
 
+/// Diagnostics: a build's marker text ([`HostList::note_read`]): its level, its name and card
+/// address, its scratch, and per geometry the vertex and index ranges it reads (the decoded ones
+/// once the decodes set them).
+#[cfg(feature = "diagnostics")]
+fn build_note(job: &Job, dest: u64, scratch: u64) -> String {
+    use std::fmt::Write;
+    let mut text = format!(
+        "{} build of {:#x} into {dest:#x}, scratch {scratch:#x}",
+        if job.top { "top-level" } else { "bottom-level" },
+        job.dest,
+    );
+    if job.top {
+        if let Some((gpu, _)) = job.instances {
+            let _ = write!(text, ", {} instances at {gpu:#x}", job.count);
+        }
+        return text;
+    }
+    for (g, d) in job.geometries.iter().enumerate().take(8) {
+        // SAFETY: triangle descriptions (`geometry` makes only those).
+        let t = unsafe { d.Anonymous.Triangles };
+        let index_size: u64 = match t.IndexFormat.0 {
+            57 => 2,
+            42 => 4,
+            _ => 0,
+        };
+        let _ = write!(
+            text,
+            "; geometry {g}: vertices {:#x}+{:#x} ({} at {}), indices {:#x}+{:#x} ({})",
+            t.VertexBuffer.StartAddress,
+            u64::from(t.VertexCount) * t.VertexBuffer.StrideInBytes,
+            t.VertexCount,
+            t.VertexBuffer.StrideInBytes,
+            t.IndexBuffer,
+            u64::from(t.IndexCount) * index_size,
+            t.IndexCount,
+        );
+    }
+    if job.geometries.len() > 8 {
+        let _ = write!(text, "; {} geometries in all", job.geometries.len());
+    }
+    text
+}
+
 /// Root parameters: `constants` constants at b0, then root SRVs and UAVs from register 0 each.
 struct RootShape {
     constants: u32,
@@ -3692,6 +4258,9 @@ struct RootShape {
 }
 
 const DECODE_ROOT: RootShape = RootShape { constants: 4, srvs: 1, uavs: 1 };
+/// [`DECODE`]: also the geometry's vertex count and the packed data's bytes, which bound what it
+/// reads and writes ([`index_clamp`]).
+const DECODE_INDICES_ROOT: RootShape = RootShape { constants: 6, srvs: 1, uavs: 1 };
 /// [`INSTANCES`]: the copies' offsets beside the table (t2), the instance array (u2).
 const INSTANCES_ROOT: RootShape = RootShape { constants: 4, srvs: 3, uavs: 3 };
 const TRIANGLES_ROOT: RootShape = RootShape { constants: 16, srvs: 3, uavs: 1 };
@@ -3766,35 +4335,43 @@ fn decoded_indices(triangles: u32) -> u64 {
 /// past the triangle dwords is 0 0 0. `swap`: corners 0 and 2 change places (the geometry's
 /// stride bit 15).
 const DECODE: &str = r"
-cbuffer C : register(b0) { uint triangles; uint swap; uint bias; uint unused; };
+cbuffer C : register(b0) { uint triangles; uint swap; uint bias; uint vertices; uint len; uint unused; };
 ByteAddressBuffer ib : register(t0);
 RWByteAddressBuffer outb : register(u0);
+// Every read lies in the packed data's `len` bytes (0 past them: the view is a root view, with
+// no bounds), and with `vertices` (not 0) a block is one of the header's and an index at most
+// vertices - 1: what garbage in the data (a piece's memory before its copy) gives stays in the
+// geometry's own vertices. Unclamped: `vertices` 0 and `len` all ones.
+uint ld(uint o) { return (o < len && len - o >= 4u) ? ib.Load(bias + o) : 0u; }
+uint2 ld2(uint o) { return (o < len && len - o >= 8u) ? ib.Load2(bias + o) : uint2(0u, 0u); }
 uint u16at(uint o) {
-    uint a = bias + o;
-    uint w = ib.Load(a & ~3u);
-    return (w >> ((a & 2u) * 8u)) & 0xFFFFu;
+    uint w = ld(o & ~3u);
+    return (w >> ((o & 2u) * 8u)) & 0xFFFFu;
 }
-uint3 corners(uint t, uint first, uint words) {
+uint clampi(uint i) { return vertices != 0u ? min(i, vertices - 1u) : i; }
+uint3 corners(uint t, uint first, uint words, uint blocks) {
     if (t >= triangles || t >= words) return uint3(0u, 0u, 0u);
-    uint tri = ib.Load(bias + first + 4u * t);
-    uint2 rec = ib.Load2(bias + 12u + 16u * (tri >> 21));
+    uint tri = ld(first + 4u * t);
+    uint b = tri >> 21;
+    if (vertices != 0u) b = min(b, max(blocks, 1u) - 1u);
+    uint2 rec = ld2(12u + 16u * b);
     uint base = (((rec.x >> 14) & 1u) << 16) | (rec.y & 0xFFFFu);
     uint at = first + 4u * words;
     uint c0 = tri & 0x7Fu;
     uint c1 = (tri >> 7) & 0x7Fu;
     uint c2 = (tri >> 14) & 0x7Fu;
     if (swap != 0u) { uint c = c0; c0 = c2; c2 = c; }
-    return uint3(u16at(at + 2u * (base + c0)), u16at(at + 2u * (base + c1)), u16at(at + 2u * (base + c2)));
+    return uint3(clampi(u16at(at + 2u * (base + c0))), clampi(u16at(at + 2u * (base + c1))), clampi(u16at(at + 2u * (base + c2))));
 }
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint p = id.x;
     if (2u * p >= triangles) return;
-    uint blocks = ib.Load(bias) & 0x1FFFFu;
-    uint words = ib.Load(bias + 4u);
+    uint blocks = ld(0u) & 0x1FFFFu;
+    uint words = ld(4u);
     uint first = 12u + 16u * blocks;
-    uint3 a = corners(2u * p, first, words);
-    uint3 b = corners(2u * p + 1u, first, words);
+    uint3 a = corners(2u * p, first, words, blocks);
+    uint3 b = corners(2u * p + 1u, first, words, blocks);
     outb.Store3(12u * p, uint3(a.x | (a.y << 16), a.z | (b.x << 16), b.y | (b.z << 16)));
 }
 ";
@@ -5017,6 +5594,19 @@ pub(crate) fn report(frames: f64) {
     );
     if !examples.is_empty() {
         tracing::debug!("  host ray tracing, committed hits' samples (lanes since the last report):\n{}", examples.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod host_rt_tests {
+    #[test]
+    fn only_0_or_off_turns_host_ray_tracing_off() {
+        for v in ["0", " 0 ", "off", "OFF"] {
+            assert!(super::says_off(v), "{v}");
+        }
+        for v in ["", "1", "on", "default"] {
+            assert!(!super::says_off(v), "{v}");
+        }
     }
 }
 

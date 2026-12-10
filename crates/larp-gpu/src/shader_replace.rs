@@ -34,6 +34,24 @@
 //! view heap by index, which the layer shows in their slots (`crate::rt`
 //! "heap slots").
 //!
+//! Builds taken only when asked for ([`VARIANTS`]): `<hash>.<stage>.<variant>.dxil`
+//! stands in for `<hash>.<stage>.dxil` (or for the translation, where there
+//! is no plain build) when its switch is on, and is left alone otherwise.
+//! - `.counters`: a replacement that counts lanes for the diagnostics report
+//!   (the ray-tracing ones, `u252`) is built twice, the plain build without
+//!   the counting. Taken in a diagnostics build or with `LARP_RT_COUNTERS=1`
+//!   ([`counters`]): each count is a wave operation and an atomic, about
+//!   0.3 ms a frame of the heaviest of them in a release run, for numbers
+//!   only a debug line reads.
+//! - `.unbounded`: a ray-tracing replacement that reads the positions' pool
+//!   with no bound on its offsets (the plain build reads nothing past the
+//!   pool's default size), with `LARP_RT_POOL_BOUND=0` or a pool made larger
+//!   (`crate::rt::pool_unbounded`). Where both it and `.counters` are asked
+//!   for, it is taken (it sorts after), without the counting.
+//! - `.dof-discard`: the depth-of-field composite that discards the pixels
+//!   its blend leaves as they are (456f02b52910aabc), with
+//!   `LARP_DOF_DISCARD=1` ([`dof_discard`]); otherwise the translation runs.
+//!
 //! A program that does not translate has no interface to take. Its
 //! replacement comes with `<hash>.<stage>.interface` ([`Interface`]): the
 //! interface is made from the console's layout and that file
@@ -230,6 +248,11 @@ fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
+    // The builds taken only when asked for, after the plain ones they stand
+    // in for (module comment).
+    let (variants, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| variant(p).is_some());
+    let asked = variants.into_iter().filter(|p| variant(p).is_some_and(|(_, on)| on()));
+    let paths: Vec<PathBuf> = paths.into_iter().chain(asked).collect();
     for path in paths {
         match load(&path) {
             Ok((key, file)) => {
@@ -411,10 +434,61 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
     Ok(f)
 }
 
+/// The builds taken only when asked for (module comment): the name's part
+/// before `.dxil`, and whether it is asked for.
+const VARIANTS: [(&str, fn() -> bool); 3] = [
+    (".counters", counters),
+    (".unbounded", crate::rt::pool_unbounded),
+    (".dof-discard", dof_discard),
+];
+
+/// Which of [`VARIANTS`] `path` is a build of, if any.
+fn variant(path: &Path) -> Option<(&'static str, fn() -> bool)> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".dxil")?;
+    VARIANTS
+        .iter()
+        .copied()
+        .find(|(suffix, _)| stem.ends_with(*suffix))
+}
+
+/// Whether the depth-of-field composite that discards the pixels it leaves
+/// as they are is taken: `LARP_DOF_DISCARD=1` (read once, said once).
+fn dof_discard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_DOF_DISCARD").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(
+            on,
+            "shader replacements: the depth-of-field composite discards what it leaves as it is (LARP_DOF_DISCARD)"
+        );
+        on
+    })
+}
+
+/// Whether the replacements built with the lane counters are taken: in a
+/// diagnostics build, or with `LARP_RT_COUNTERS=1` (read once, said once).
+fn counters() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let asked = std::env::var("LARP_RT_COUNTERS").is_ok_and(|v| v.trim() == "1");
+        let on = cfg!(feature = "diagnostics") || asked;
+        tracing::info!(
+            on,
+            "shader replacements: the ray-tracing replacements count lanes (LARP_RT_COUNTERS, on in diagnostics builds)"
+        );
+        on
+    })
+}
+
 /// A file of the folder: its key (hash, stage) and contents, or why it is
-/// refused.
+/// refused. A build taken when asked for has the key of the one it stands
+/// in for ([`variant`]).
 fn load(path: &Path) -> Result<((String, &'static str), File), String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let plain =
+        variant(path).map(|(suffix, _)| name.replacen(&format!("{suffix}.dxil"), ".dxil", 1));
+    let name = plain.as_deref().unwrap_or(name);
     let Some((hash, stage, kind)) = key(name, ".dxil") else {
         return Err(
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()

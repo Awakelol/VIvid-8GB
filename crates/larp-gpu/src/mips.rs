@@ -173,6 +173,29 @@
 //! can have gone. Nothing a user holds is dropped. The title's pool count never holds a kept texture: the release
 //! counts as before.
 //!
+//! With `LARP_KEPT_HOPELESS=1` (off by default until measured): a look
+//! where dropping every kept texture cannot give that free space (the ask is
+//! more than the free space, the bytes going and the kept bytes together:
+//! the use is past the target in other pools) is hopeless, and the kept side
+//! is dropped only to half its ceiling, so the title's next asks still find
+//! their textures. The state is left when the ask is half the reserve under
+//! what dropping could give. In both states a look drops no more than
+//! [`DROP_CAP_BYTES`] or [`DROP_CAP_TEXTURES`] (the rest at the next look),
+//! and a dropped texture the store held alone is released on the reaper
+//! (`crate::host::retire_release`), not on the thread that finishes the
+//! submission. Without it, two prison runs (playV1p, playT2p) dropped 15 to
+//! 90 thousand kept textures every 30 s with nothing kept after each look,
+//! and every later ask was read and uploaded again. The store's counts are
+//! said at INFO in every build ([`kept_second`]).
+//!
+//! With `LARP_KEPT_BY_HEAP=1` (off by default until measured): the kept
+//! textures in a heap that holds nothing else are dropped first, most bytes
+//! first, then the least recently kept as before. A heap goes back to the
+//! system only when it is empty, and dropping a kept texture from a heap
+//! that still holds a shown one gives the card nothing. The allocator's
+//! pieces then count their bytes by heap (`crate::texheap::piece_of`,
+//! `heap_taken`).
+//!
 //! **Loaded handles.** A third kind beside the two above: a loaded
 //! texture's (one whose place constructor is `tex_init_loaded_q`, replaced
 //! whole in the front end), from its place to its release. Its bytes come
@@ -1584,6 +1607,8 @@ struct Stored {
     bytes: u64,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
+    /// With [`kept_by_heap`], once kept: its heap and its piece's bytes.
+    piece: Option<(usize, u64)>,
 }
 
 /// Every complete mip texture on the card by its name (module comment,
@@ -1602,6 +1627,8 @@ struct Store {
     looked: Option<u64>,
     /// The kept-side ceiling at that look (zero without a budget).
     limit: u64,
+    /// That look was hopeless (`LARP_KEPT_HOPELESS`, module comment).
+    hopeless: bool,
 }
 
 impl Store {
@@ -1611,6 +1638,7 @@ impl Store {
     fn find(&mut self, name: Name, key: &[u32; 14], texinfo: usize) -> Option<(Arc<Hosted>, Option<Arc<Hashes>>)> {
         let Some(s) = self.by_name.get_mut(&name) else {
             add(NOT_FOUND, 1);
+            kept_add(K_NOT_FOUND, 1);
             return None;
         };
         if s.key != *key {
@@ -1619,16 +1647,19 @@ impl Store {
                 format!("{name:?} (texinfo {texinfo:#x}) asked for with description {key:x?}; the store's is of {other:x?}")
             });
             add(NOT_FOUND, 1);
+            kept_add(K_NOT_FOUND, 1);
             return None;
         }
         if s.hosted.unmade() {
             add(NOT_FOUND, 1);
+            kept_add(K_NOT_FOUND, 1);
             return None;
         }
         if s.users == 0 {
             self.kept.remove(&s.since);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(FROM_KEPT, 1);
+            kept_add(K_FROM_KEPT, 1);
         } else {
             add(FROM_SHOWN, 1);
         }
@@ -1651,7 +1682,18 @@ impl Store {
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(SUPERSEDED, 1);
         }
-        self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes });
+        self.by_name.insert(
+            name,
+            Stored {
+                hosted: hosted.clone(),
+                key,
+                users: 1,
+                since: 0,
+                bytes: 0,
+                hashes,
+                piece: None,
+            },
+        );
         true
     }
 
@@ -1668,11 +1710,15 @@ impl Store {
             self.by_name.remove(&name);
             return;
         };
+        if kept_by_heap() && s.piece.is_none() {
+            s.piece = s.hosted.made().and_then(crate::texheap::piece_of);
+        }
         self.tick += 1;
         (s.since, s.bytes) = (self.tick, bytes);
         self.kept.insert(self.tick, name);
         self.kept_bytes += bytes;
         add(KEPT_ENTERED, 1);
+        kept_add(K_ENTERED, 1);
         self.trim();
     }
 
@@ -1681,17 +1727,28 @@ impl Store {
     /// (module comment, "The limit"; the bytes dropped whose textures may
     /// not have gone yet count as free). With no budget reported, nothing
     /// is kept. The card is queried once a frame. The ceiling is enforced
-    /// at every keep because a frame can release tens of textures.
+    /// at every keep because a frame can release tens of textures. Timed
+    /// for the store's line ([`kept_second`]).
     fn trim(&mut self) {
         if self.kept.is_empty() {
             return;
         }
+        let began = std::time::Instant::now();
+        self.look_and_trim();
+        kept_add(
+            K_TRIM_US,
+            u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX),
+        );
+    }
+
+    fn look_and_trim(&mut self) {
         let frame = crate::frame::current();
         if self.looked == Some(frame) {
             self.trim_to_limit(frame);
             return;
         }
         self.looked = Some(frame);
+        kept_add(K_LOOKS, 1);
         let finished = crate::host::finished();
         self.going.retain(|&(started, at, _)| finished < started || frame < at + GOING_FRAMES);
         let Some(f) = crate::cardmem::figures() else {
@@ -1705,14 +1762,114 @@ impl Store {
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
         if asked == 0 {
+            self.hopeless = false;
             return;
         }
         let Some([heaps, taken]) = crate::texheap::bytes() else { return };
         let mut free = heaps.saturating_sub(taken) + going;
+        // `LARP_KEPT_BY_HEAP`: the kept textures of heaps that hold
+        // nothing else go first.
+        let mut first = if kept_by_heap() {
+            self.whole_heaps()
+        } else {
+            VecDeque::new()
+        };
+        if !kept_hopeless() {
+            while free < asked {
+                let Some(bytes) = self.drop_next(frame, &mut first) else {
+                    break;
+                };
+                free += bytes;
+            }
+            return;
+        }
+        // `LARP_KEPT_HOPELESS` (module comment, "The limit").
+        let can = free.saturating_add(self.kept_bytes);
+        self.hopeless = hopeless_now(self.hopeless, asked, can, f.reserve());
+        let mut cap = (DROP_CAP_BYTES, DROP_CAP_TEXTURES);
+        if self.hopeless {
+            kept_add(K_HOPELESS, 1);
+            let floor = self.limit / 2;
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::info!(
+                    "kept mip textures: dropping every kept texture cannot give the free space the card's budget \
+                     asks ({} MB asked, {} MB at most): kept down to {} MB only while it cannot (LARP_KEPT_HOPELESS; \
+                     said once)",
+                    asked >> 20,
+                    can >> 20,
+                    floor >> 20
+                );
+            }
+            while self.kept_bytes > floor {
+                if self.drop_within(frame, &mut cap, &mut first).is_none() {
+                    break;
+                }
+            }
+            return;
+        }
         while free < asked {
-            let Some(bytes) = self.drop_oldest(frame) else { break };
+            let Some(bytes) = self.drop_within(frame, &mut cap, &mut first) else {
+                break;
+            };
             free += bytes;
         }
+    }
+
+    /// [`Store::drop_next`] while a look's cap (bytes, textures) has room:
+    /// none past it.
+    fn drop_within(
+        &mut self,
+        frame: u64,
+        cap: &mut (u64, u32),
+        first: &mut VecDeque<Name>,
+    ) -> Option<u64> {
+        if cap.0 == 0 || cap.1 == 0 {
+            return None;
+        }
+        let bytes = self.drop_next(frame, first)?;
+        cap.0 = cap.0.saturating_sub(bytes);
+        cap.1 -= 1;
+        Some(bytes)
+    }
+
+    /// The next kept texture leaves the store: the next of `first` still
+    /// kept ([`Store::whole_heaps`]), else the least recently kept.
+    fn drop_next(&mut self, frame: u64, first: &mut VecDeque<Name>) -> Option<u64> {
+        while let Some(name) = first.pop_front() {
+            let Some(since) = self
+                .by_name
+                .get(&name)
+                .filter(|s| s.users == 0)
+                .map(|s| s.since)
+            else {
+                continue;
+            };
+            if self.kept.get(&since) != Some(&name) {
+                continue;
+            }
+            self.kept.remove(&since);
+            if let Some(bytes) = self.drop_taken(frame, name) {
+                kept_add(K_BY_HEAP, 1);
+                kept_add(K_BY_HEAP_BYTES, bytes);
+                return Some(bytes);
+            }
+        }
+        self.drop_oldest(frame)
+    }
+
+    /// The kept textures in heaps that hold nothing else, heap by heap, the
+    /// heaps with the most kept bytes first (`LARP_KEPT_BY_HEAP`, module
+    /// comment): dropping all of a heap's empties it, and the allocator
+    /// gives it back.
+    fn whole_heaps(&self) -> VecDeque<Name> {
+        let kept = self.kept.values().filter_map(|name| {
+            let (heap, bytes) = self.by_name.get(name)?.piece?;
+            Some((heap, bytes, *name))
+        });
+        let (heaps, names) = emptiable(kept, crate::texheap::heap_taken);
+        kept_add(K_WHOLE_HEAPS, heaps);
+        names.into()
     }
 
     fn trim_to_limit(&mut self, frame: u64) {
@@ -1727,14 +1884,223 @@ impl Store {
     /// bytes, none with nothing kept.
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
         let (_, name) = self.kept.pop_first()?;
+        self.drop_taken(frame, name)
+    }
+
+    /// `name`, taken off the kept side already, leaves the store (counted):
+    /// its bytes.
+    fn drop_taken(&mut self, frame: u64, name: Name) -> Option<u64> {
         let s = self.by_name.remove(&name)?;
-        self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
-        self.going.push_back((crate::host::started(), frame, s.bytes));
+        let bytes = s.bytes;
+        self.kept_bytes = self.kept_bytes.saturating_sub(bytes);
+        self.going.push_back((crate::host::started(), frame, bytes));
         add(DROPPED, 1);
-        add(DROPPED_BYTES, s.bytes);
+        add(DROPPED_BYTES, bytes);
+        kept_add(K_DROPPED, 1);
+        kept_add(K_DROPPED_BYTES, bytes);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED, 1);
-        crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
-        Some(s.bytes)
+        crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, bytes);
+        let_go_hosted(s.hosted);
+        Some(bytes)
+    }
+}
+
+/// A dropped kept texture leaves the store. With `LARP_KEPT_HOPELESS`, one
+/// the store held alone is released on the reaper once the submissions
+/// running now have finished (`crate::host::retire_release`): its last
+/// Release frees its piece under the allocator's lock, which the thread that
+/// finishes a submission should not wait for. Else it goes as any host
+/// texture does, by its drop (`crate::host::retire`), and a slot that still
+/// shows it lets it go later.
+fn let_go_hosted(hosted: Arc<Hosted>) {
+    let hosted = if kept_hopeless() {
+        match Arc::try_unwrap(hosted) {
+            Ok(hosted) => {
+                if let Some((texture, bytes)) = hosted.into_made() {
+                    kept_add(K_REAPER, 1);
+                    crate::host::retire_release(
+                        usize::try_from(bytes).unwrap_or(usize::MAX),
+                        texture,
+                    );
+                }
+                return;
+            }
+            Err(hosted) => hosted,
+        }
+    } else {
+        hosted
+    };
+    kept_add(K_USUAL, 1);
+    drop(hosted);
+}
+
+/// Of kept textures (their heap, their piece's bytes, a name), oldest
+/// first, those in heaps whose taken bytes (`taken`) are all kept ones: the
+/// count of such heaps, and the names heap by heap, the heap with the most
+/// kept bytes first, each heap's oldest first.
+fn emptiable<N>(
+    kept: impl IntoIterator<Item = (usize, u64, N)>,
+    taken: impl Fn(usize) -> u64,
+) -> (u64, Vec<N>) {
+    let mut by_heap: Vec<(usize, u64, Vec<N>)> = Vec::new();
+    for (heap, bytes, name) in kept {
+        match by_heap.iter_mut().find(|h| h.0 == heap) {
+            Some(h) => {
+                h.1 += bytes;
+                h.2.push(name);
+            }
+            None => by_heap.push((heap, bytes, vec![name])),
+        }
+    }
+    by_heap.retain(|h| taken(h.0) <= h.1);
+    by_heap.sort_by_key(|h| std::cmp::Reverse(h.1));
+    (
+        by_heap.len() as u64,
+        by_heap.into_iter().flat_map(|h| h.2).collect(),
+    )
+}
+
+/// `LARP_KEPT_BY_HEAP=1` (read once; off by default until measured): kept
+/// textures of heaps that hold nothing else are dropped first (module
+/// comment). Read by `crate::texheap` before its first texture.
+pub(crate) fn kept_by_heap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = switch_on(std::env::var("LARP_KEPT_BY_HEAP").ok().as_deref());
+        tracing::info!(on, "kept mip textures: those of heaps that hold nothing else dropped first (LARP_KEPT_BY_HEAP)");
+        on
+    })
+}
+
+/// A look's drops at most ([`Store::drop_within`]) with
+/// `LARP_KEPT_HOPELESS`: the bursts of tens of thousands a line are spread
+/// over frames.
+const DROP_CAP_BYTES: u64 = 64 << 20;
+const DROP_CAP_TEXTURES: u32 = 256;
+
+/// Whether a look is hopeless (module comment, "The limit"): dropping
+/// everything could give `can` of the `asked` free bytes. Entered when it
+/// cannot; left when the ask is half the `reserve` under it, so the state
+/// does not change every frame at the edge.
+fn hopeless_now(was: bool, asked: u64, can: u64, reserve: u64) -> bool {
+    if was {
+        asked > can.saturating_sub(reserve / 2)
+    } else {
+        asked > can
+    }
+}
+
+/// `LARP_KEPT_HOPELESS=1` (read once; off by default until measured): the
+/// kept textures stay to a floor where dropping cannot meet the budget's ask
+/// (module comment, "The limit").
+fn kept_hopeless() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = switch_on(std::env::var("LARP_KEPT_HOPELESS").ok().as_deref());
+        if on {
+            tracing::info!(
+                "kept mip textures: kept to half their ceiling where dropping cannot meet the card's budget, at \
+                 most {} MB or {} textures dropped a look, released on the reaper (LARP_KEPT_HOPELESS)",
+                DROP_CAP_BYTES >> 20,
+                DROP_CAP_TEXTURES
+            );
+        }
+        on
+    })
+}
+
+fn switch_on(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "on" | "true" | "yes"
+        )
+    })
+}
+
+// The store's counts since its last line ([`kept_second`]), in every build.
+const K_FROM_KEPT: usize = 0;
+const K_NOT_FOUND: usize = 1;
+const K_ENTERED: usize = 2;
+const K_DROPPED: usize = 3;
+const K_DROPPED_BYTES: usize = 4;
+const K_LOOKS: usize = 5;
+const K_HOPELESS: usize = 6;
+const K_TRIM_US: usize = 7;
+const K_REAPER: usize = 8;
+const K_USUAL: usize = 9;
+const K_BY_HEAP: usize = 10;
+const K_BY_HEAP_BYTES: usize = 11;
+const K_WHOLE_HEAPS: usize = 12;
+const K_COUNTS: usize = 13;
+
+static KEPT_COUNTS: [AtomicU64; K_COUNTS] = [const { AtomicU64::new(0) }; K_COUNTS];
+
+#[inline]
+fn kept_add(i: usize, n: u64) {
+    KEPT_COUNTS[i].fetch_add(n, Relaxed);
+}
+
+/// Seconds between the store's lines.
+const KEPT_EVERY_S: u64 = 30;
+
+/// Once a second (`crate::hostmem::second`): every [`KEPT_EVERY_S`] the kept
+/// textures' counts since the last line, at INFO in every build, when one
+/// moved or a texture is kept.
+pub(crate) fn kept_second() {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs();
+    let last = LAST.load(Relaxed);
+    if now < last + KEPT_EVERY_S {
+        return;
+    }
+    LAST.store(now, Relaxed);
+    let c: [u64; K_COUNTS] = std::array::from_fn(|i| KEPT_COUNTS[i].swap(0, Relaxed));
+    let (kept, kept_bytes, hopeless) =
+        with_mips(|m| (m.store.kept.len(), m.store.kept_bytes, m.store.hopeless));
+    if kept == 0 && c.iter().all(|&n| n == 0) {
+        return;
+    }
+    tracing::info!(
+        "kept mip textures in {} s: changes answered from a kept texture {}, not found {} (read and uploaded \
+         again); textures kept {}, dropped {} ({} MB); looks at the card {}, hopeless {} ({}); {:.1} ms in the \
+         store's trim; dropped textures released on the reaper {}, as other textures {}; now {kept} kept, {} MB{}",
+        now - last,
+        c[K_FROM_KEPT],
+        c[K_NOT_FOUND],
+        c[K_ENTERED],
+        c[K_DROPPED],
+        c[K_DROPPED_BYTES] >> 20,
+        c[K_LOOKS],
+        c[K_HOPELESS],
+        if kept_hopeless() {
+            "LARP_KEPT_HOPELESS on"
+        } else {
+            "LARP_KEPT_HOPELESS off"
+        },
+        c[K_TRIM_US] as f64 / 1e3,
+        c[K_REAPER],
+        c[K_USUAL],
+        kept_bytes >> 20,
+        if hopeless {
+            ", the last look hopeless"
+        } else {
+            ""
+        },
+    );
+    if kept_by_heap() {
+        tracing::info!(
+            "kept mip textures in {} s: dropped first because their heap held nothing else {} ({} MB); heaps found \
+             holding nothing but kept textures {} (added over the looks) (LARP_KEPT_BY_HEAP)",
+            now - last,
+            c[K_BY_HEAP],
+            c[K_BY_HEAP_BYTES] >> 20,
+            c[K_WHOLE_HEAPS],
+        );
     }
 }
 
@@ -1758,6 +2124,51 @@ fn kept_cap() -> Option<u64> {
 fn parse_kept_cap(value: Option<&str>) -> Option<u64> {
     let mb: u64 = value?.trim().parse().ok()?;
     Some(mb.min(1 << 20) << 20)
+}
+
+#[cfg(test)]
+mod kept_by_heap_tests {
+    use super::emptiable;
+
+    #[test]
+    fn only_heaps_holding_nothing_but_kept_textures_are_emptiable() {
+        // Heap 1: all its 30 bytes kept; heap 2: 10 of 50 kept; heap 3: all
+        // its 50 kept, so it comes first.
+        let kept = [(1, 10, 'a'), (2, 10, 'b'), (1, 20, 'c'), (3, 50, 'd')];
+        let taken = |heap: usize| [0, 30, 50, 50][heap];
+        let (heaps, names) = emptiable(kept, taken);
+        assert_eq!(heaps, 2);
+        assert_eq!(names, vec!['d', 'a', 'c']);
+        let (none, nothing) = emptiable(Vec::<(usize, u64, char)>::new(), taken);
+        assert_eq!((none, nothing), (0, Vec::new()));
+    }
+}
+
+#[cfg(test)]
+mod kept_hopeless_tests {
+    use super::{hopeless_now, switch_on};
+
+    #[test]
+    fn hopeless_is_entered_past_what_dropping_can_give_and_left_half_the_reserve_under_it() {
+        let reserve = 400;
+        assert!(!hopeless_now(false, 1000, 1000, reserve));
+        assert!(hopeless_now(false, 1001, 1000, reserve));
+        assert!(hopeless_now(true, 1000, 1000, reserve));
+        assert!(hopeless_now(true, 801, 1000, reserve));
+        assert!(!hopeless_now(true, 800, 1000, reserve));
+        assert!(hopeless_now(true, 1, 100, reserve));
+    }
+
+    #[test]
+    fn the_switch_is_off_unless_set_on() {
+        assert!(!switch_on(None));
+        assert!(!switch_on(Some("")));
+        assert!(!switch_on(Some("0")));
+        assert!(!switch_on(Some("off")));
+        assert!(switch_on(Some("1")));
+        assert!(switch_on(Some(" On ")));
+        assert!(switch_on(Some("TRUE")));
+    }
 }
 
 #[cfg(test)]

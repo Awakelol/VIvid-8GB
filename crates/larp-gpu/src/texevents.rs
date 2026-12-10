@@ -662,16 +662,31 @@ impl Hosted {
     }
 }
 
-impl Drop for Hosted {
-    fn drop(&mut self) {
-        // (One that left before any needed it was never made.)
-        let Some(Some((texture, bytes))) = self.made.take() else { return };
+impl Hosted {
+    /// Its texture and bytes, taken out to be let go of by the caller
+    /// (`crate::mips`' dropped kept textures, released on the reaper) and
+    /// counted as retired, as its drop counts it; none: never made.
+    pub(crate) fn into_made(mut self) -> Option<(ID3D12Resource, u64)> {
+        let (texture, bytes) = self.made.take().flatten()?;
+        self.count_retired(bytes);
+        Some((texture, bytes))
+    }
+
+    fn count_retired(&self, bytes: u64) {
         ALIVE[0].fetch_sub(1, Relaxed);
         ALIVE[1].fetch_sub(bytes, Relaxed);
         let by = &ALIVE_BY[size_class(bytes)];
         by[0].fetch_sub(1, Relaxed);
         by[1].fetch_sub(bytes, Relaxed);
         RETIRED[self.kind].fetch_add(1, Relaxed);
+    }
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        // (One that left before any needed it was never made.)
+        let Some(Some((texture, bytes))) = self.made.take() else { return };
+        self.count_retired(bytes);
         // A running submission may still read it.
         crate::host::retire(texture);
     }

@@ -3246,7 +3246,7 @@ fn constant_bytes(size: u32) -> u32 {
 /// Guards view heaps against stray sampler records left in reused frame-allocator memory: a
 /// `CreateSampler` into a CBV/SRV/UAV heap corrupts AMD's driver-side descriptor pointers
 /// (an access violation in amdxc64 or a device removal). A null view goes there instead.
-/// From MrEikka/jaxe v2026.12.06.14 (GPL-3.0).
+/// From another tree (GPL-3.0).
 fn sampler_in_views(view: &View, place: &'static str) -> bool {
     if !matches!(view, View::Sampler(_) | View::ConsoleSampler(_)) {
         return false;

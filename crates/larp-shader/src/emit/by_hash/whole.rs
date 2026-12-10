@@ -242,7 +242,7 @@
     // branches no meeting can be placed around), which a host of 32-lane waves refuses
     // (E_INVALIDARG on an RTX 5060 Ti, "Shader wants wave lane count of 64 but maximum wave
     // lane count for device is 32"): the dispatch is dropped every frame and the sun's direct
-    // light is missing, the scene looking overcast (iceboerg00/larp-amd#177). With two console
+    // light is missing, the scene looking overcast (an upstream issue, #177). With two console
     // lanes per host thread each host wave is a console wave, and the sun comes back (the
     // opening's cell, the boat at sea).
     (0xeae3498e6553afa8, Rule::LanePairs),

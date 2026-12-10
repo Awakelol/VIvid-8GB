@@ -16,7 +16,10 @@
 //! `present` (swap chain).
 
 mod submitzones;
+mod foldsends;
 pub mod framewaits;
+mod listcount;
+mod barrierfold;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;
@@ -100,6 +103,7 @@ pub mod resource;
 pub mod root;
 pub mod rootsize;
 mod rt;
+mod rtfast;
 mod sampler;
 pub mod shader_cache;
 #[cfg(test)]

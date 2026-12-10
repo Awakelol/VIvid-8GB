@@ -323,6 +323,97 @@ pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 
     host::terminate_process(process, code)
 }
 
+/// The title's own thread priorities, passed to the host; with
+/// `LARP_THREAD_PRIORITY_CAP=1` (off by default until measured) a level above
+/// [`PRIORITY_CAP`] is given as that ([`capped`]).
+///
+/// What is capped: the title's calls to `SetThreadPriority` only, the levels
+/// 2 (`THREAD_PRIORITY_HIGHEST`) to 15 (`THREAD_PRIORITY_TIME_CRITICAL`),
+/// given as 1 (`THREAD_PRIORITY_ABOVE_NORMAL`). Lower levels and the
+/// background modes (`0x10000`, `0x20000`) pass as asked. On the console its
+/// threads run on cores of their own; here a title thread at time-critical
+/// that spins or wakes often takes the core from the driver's threads and
+/// the layer's (the submission's relay, the pipeline workers, the reaper),
+/// which run at normal or below, and their work then waits: a hitch. Another
+/// tree's bench with such a cap: frames over 50 ms from 13-28 % to 2 %.
+///
+/// Why it is safe: the layer's own threads, the audio mixer and XMA decoder
+/// among them (`crate::modules::audio`, `LARP_XMA_PRIORITY`) and the input
+/// threads, set their priorities through the host's call directly, not
+/// through the title's import table, so nothing of ours is capped. A capped
+/// title thread still runs above every normal thread of the process. What
+/// the title asks for is said once per level ([`said`]), with the switch on
+/// or off, so a run shows whether the cap had anything to do.
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let cap = priority_cap();
+    let given = if cap { capped(priority) } else { priority };
+    said(thread, priority, given, cap);
+    #[cfg(windows)]
+    {
+        // SAFETY: the title's handle and a level the host takes (one it
+        // asked for, or a lower one).
+        unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, given) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (thread, given);
+        1
+    }
+}
+
+/// The highest level a title thread is given with the cap:
+/// `THREAD_PRIORITY_ABOVE_NORMAL`.
+const PRIORITY_CAP: i32 = 1;
+
+/// The level a title thread is given for `asked` with the cap: levels 2 to
+/// 15 as [`PRIORITY_CAP`], anything else as asked.
+fn capped(asked: i32) -> i32 {
+    if (PRIORITY_CAP + 1..=15).contains(&asked) {
+        PRIORITY_CAP
+    } else {
+        asked
+    }
+}
+
+/// `LARP_THREAD_PRIORITY_CAP=1` (read once, said once).
+fn priority_cap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_THREAD_PRIORITY_CAP").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(
+            on,
+            cap = PRIORITY_CAP,
+            "title threads: priorities above normal capped (LARP_THREAD_PRIORITY_CAP)"
+        );
+        on
+    })
+}
+
+/// Says once per level what the title asked for above [`PRIORITY_CAP`], and
+/// what it was given.
+fn said(thread: *mut c_void, asked: i32, given: i32, cap: bool) {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    if !(PRIORITY_CAP + 1..=15).contains(&asked)
+        || (SAID.fetch_or(1 << asked, Relaxed) & (1 << asked)) != 0
+    {
+        return;
+    }
+    #[cfg(windows)]
+    // SAFETY: a plain query on the title's handle.
+    let id = unsafe { windows_sys::Win32::System::Threading::GetThreadId(thread) };
+    #[cfg(not(windows))]
+    let id = thread as usize as u32;
+    tracing::info!(
+        thread = id,
+        asked,
+        given,
+        "title threads: a priority above normal asked for, {} (LARP_THREAD_PRIORITY_CAP {}; said once per level)",
+        if cap { "capped" } else { "given as asked" },
+        if cap { "on" } else { "off" },
+    );
+}
+
 /// The pseudo handle of one of our modules: its address, never a real image.
 fn handle(m: &HleModule) -> *mut c_void {
     m as *const HleModule as *mut c_void
@@ -483,6 +574,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(_invalid_parameter_noinfo_noreturn),
             hle_export!(TerminateProcess),
             hle_export!(SetUnhandledExceptionFilter),
+            hle_export!(SetThreadPriority),
             hle_export!(__p___argc),
             hle_export!(__p___argv),
             hle_export!(_register_thread_local_exe_atexit_callback),
@@ -627,5 +719,27 @@ mod host {
             .map(|&f| larp_loader::locate(f as usize))
             .collect();
         names.join(" < ")
+    }
+}
+
+#[cfg(test)]
+mod priority_cap_tests {
+    use super::capped;
+
+    #[test]
+    fn only_levels_above_normal_are_capped() {
+        for (asked, given) in [
+            (15, 1),
+            (2, 1),
+            (1, 1),
+            (0, 0),
+            (-1, -1),
+            (-2, -2),
+            (-15, -15),
+            (0x10000, 0x10000),
+            (0x20000, 0x20000),
+        ] {
+            assert_eq!(capped(asked), given, "level {asked}");
+        }
     }
 }

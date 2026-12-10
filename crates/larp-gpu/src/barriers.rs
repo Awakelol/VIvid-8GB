@@ -182,6 +182,8 @@ struct TextureRecord {
 }
 /// A texture barrier's first mip level when it names every subresource.
 const ALL_SUBRESOURCES: u32 = u32::MAX;
+/// `D3D12_TEXTURE_BARRIER_FLAG_DISCARD`: only with the undefined layout before.
+const FLAG_DISCARD: u32 = 1;
 const _: () = assert!(size_of::<Group>() == 16);
 const _: () = assert!(size_of::<BufferRecord>() == 40);
 const _: () = assert!(size_of::<TextureRecord>() == 64);
@@ -819,13 +821,28 @@ impl Read {
                 self.twins.push((false, at, twin, r.sub));
             }
         }
+        // A member of the alias pool, placed over others, taken from the undefined layout
+        // without the discard flag: said once, and given it with `LARP_ALIAS_DISCARD=1`
+        // (`crate::poolheap::Discard`).
+        let mut flags = r.flags;
+        if before.0 == LAYOUT_UNDEFINED
+            && flags & FLAG_DISCARD == 0
+            && crate::poolheap::discard() != crate::poolheap::Discard::Off
+            && let Some((at, _)) = crate::resource::texture_memory(resource)
+            && crate::poolheap::placed_at(at as usize)
+        {
+            crate::poolheap::undiscarded(at as usize);
+            if crate::poolheap::discard() == crate::poolheap::Discard::On {
+                flags |= FLAG_DISCARD;
+            }
+        }
         self.textures.push(Texture {
             sync: [before.2, after.2],
             access: [before.1, after.1],
             layout: [before.0, after.0],
             resource: copy.texture.as_raw(),
             sub: r.sub,
-            flags: r.flags,
+            flags,
         });
         self.says.push((at, written_layout(r.layout[1])));
     }
@@ -1011,6 +1028,7 @@ impl Wait {
 /// Records the wait `wait` of the layer's own into `list`: its global
 /// barrier ([`Wait::global`]).
 pub(crate) fn wait(list: &HostList, wait: Wait) {
+    crate::barrierfold::spoil(list);
     #[cfg(feature = "diagnostics")]
     {
         let line = || format!("wait (ours, {}): global {}", wait.name(), wait.global().text());
@@ -1054,6 +1072,13 @@ fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Te
     unsafe { list7.Barrier(&groups[..count]) };
 }
 
+/// The global barriers `globals` (not empty) into `list7`, open, as one
+/// `Barrier` call: a title call kept by `crate::barrierfold`, recorded
+/// again.
+pub(crate) fn globals_on(list7: &ID3D12GraphicsCommandList7, globals: &[Global]) {
+    record(list7, globals, &[]);
+}
+
 /// A title call `(count, groups)` on `list`: read, and recorded as one
 /// `Barrier` call of its buffer entries as global barriers (those
 /// ordering execute-indirect widened for the clamp's read,
@@ -1092,6 +1117,14 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         }
         for (_, at, twin, sub) in read.twins.iter().filter(|t| !t.0) {
             list.twin_out(&read.copies[*at], twin, *sub);
+        }
+        // `LARP_FOLD_BARRIER_LISTS`: a call of global barriers alone is kept
+        // as recorded; one with texture barriers or twins' copies is not
+        // (`crate::barrierfold`).
+        if !(read.textures.is_empty() && read.twins.is_empty()) {
+            crate::barrierfold::spoil(list);
+        } else if !read.kept.is_empty() {
+            crate::barrierfold::note(list, || crate::barrierfold::Call::Globals(read.kept.clone()));
         }
         if !(read.kept.is_empty() && read.textures.is_empty()) {
             #[cfg(feature = "diagnostics")]
@@ -1134,6 +1167,7 @@ pub(crate) fn title_transition(list: &HostList, resource: usize, subresource: u3
 /// The title's wait for earlier work (pipeline sync 0x420) on `list`: a
 /// global barrier ALL / COMMON to ALL / COMMON.
 pub(crate) fn sync_wait(list: &HostList) {
+    crate::barrierfold::spoil(list);
     #[cfg(feature = "diagnostics")]
     crate::passes::by(stats::SITE_SYNC);
     record(&list.list7, &[FULL], &[]);

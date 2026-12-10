@@ -108,29 +108,65 @@ RWByteAddressBuffer rt_instances0 : register(u248, space1);
 RWByteAddressBuffer rt_counts : register(u252, space1);
 #define RT_NONE 4294967295u
 #define RT_COUNTS_AT 34000u
+// The positions' pool's bytes at its default size (crates/larp-gpu/src/rt.rs POOL_MB). The pool
+// is a root view, which has no bounds: a copy or a triangle past it would read whatever lies at
+// that card address, and a fault where nothing does (a copy offset read from an instance array
+// that was never written). With RT_POOL_BOUND (the plain build) nothing past it is read; the
+// `.unbounded` build (RT_POOL_BOUND=0) is taken with LARP_RT_POOL_BOUND=0, or with the pool made
+// larger (LARP_RT_POSITIONS_MB over 512), where the bound would cut copies that are there.
+#ifndef RT_POOL_BOUND
+#define RT_POOL_BOUND 1
+#endif
+#define RT_POOL_BYTES 536870912u
 // The pool address of triangle `primitive` of geometry `geometry` in the copy at `copy`, or
-// RT_NONE (no copy, or no such triangle in it).
+// RT_NONE (no copy, or no such triangle in it; with RT_POOL_BOUND also a copy whose header or
+// triangle would not lie in the pool).
 uint rt_triangle(uint copy, uint geometry, uint primitive)
 {
     if (copy == RT_NONE)
         return RT_NONE;
+#if RT_POOL_BOUND
+    // Each tested before a sum that could pass 2^32: the header's first dword and a geometry's
+    // two, the header whole, the triangle's 36 bytes.
+    if (copy > RT_POOL_BYTES - 12u)
+        return RT_NONE;
+#endif
     uint geometries = rt_pool.Load(copy);
     if (geometry >= geometries)
         return RT_NONE;
+#if RT_POOL_BOUND
+    uint room = RT_POOL_BYTES - copy;
+    if (geometries > room / 4u - 2u)
+        return RT_NONE;
+#endif
     uint2 first = rt_pool.Load2(copy + 4u + 4u * geometry);
     if (primitive >= first.y - first.x)
         return RT_NONE;
+#if RT_POOL_BOUND
+    uint tri = first.x + primitive;
+    if (tri < first.x || tri >= (room - 4u * (geometries + 2u)) / 36u)
+        return RT_NONE;
+    return copy + 4u * (geometries + 2u) + 36u * tri;
+#else
     return copy + 4u * (geometries + 2u) + 36u * (first.x + primitive);
+#endif
 }
-// Adds the active lanes where `lanes` holds to counter `i`, once a wave.
+// Adds the active lanes where `lanes` holds to counter `i`, once a wave. Compiled only with
+// RT_COUNTERS (the build's `.counters.dxil`, loaded in diagnostics builds or with
+// LARP_RT_COUNTERS=1); else it does nothing, and the wave operation and atomic are not made.
+#ifndef RT_COUNTERS
+#define RT_COUNTERS 0
+#endif
 void rt_count(uint i, bool lanes)
 {
+#if RT_COUNTERS
     uint n = WaveActiveCountBits(lanes);
     if (WaveIsFirstLane() && n != 0u)
     {
         uint was;
         rt_counts.InterlockedAdd(RT_COUNTS_AT + 4u * i, n, was);
     }
+#endif
 }
 cbuffer _63_65 : register(b0, space0)
 {

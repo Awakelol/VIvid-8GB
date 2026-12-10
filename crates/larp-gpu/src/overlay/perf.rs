@@ -25,7 +25,7 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-mod v2;
+pub(super) mod v2;
 
 /// Toggles of the panel so far, odd while it shows; [`UNREAD`] until the
 /// environment was read.
@@ -56,7 +56,7 @@ fn size_step() -> u32 {
     let first = match v2::size_from_env() {
         crate::overlay::vivid::Size::Mini => 0,
         crate::overlay::vivid::Size::Standard => 1,
-        crate::overlay::vivid::Size::Expanded | crate::overlay::vivid::Size::Settings => 2,
+        crate::overlay::vivid::Size::Expanded | crate::overlay::vivid::Size::Settings | crate::overlay::vivid::Size::PipelineProgress => 2,
     };
     let _ = SIZE.compare_exchange(UNREAD, first, Ordering::AcqRel, Ordering::Acquire);
     SIZE.load(Ordering::Acquire)
@@ -81,7 +81,7 @@ pub fn toggle() {
             SIZE.store(0, Ordering::Release);
         }
     }
-    if TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1) % 2 == 0 {
+    if TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1).is_multiple_of(2) {
         super::hide_corner();
     }
 }
@@ -91,7 +91,7 @@ pub fn toggle() {
 /// The panel's mode: 0 off, then 1 Mini (Compact), 2 Standard, 3 Expanded
 /// (Detailed).
 pub fn mode() -> u32 {
-    let shows = toggles() % 2 == 1;
+    let shows = !toggles().is_multiple_of(2);
     if shows { size_step() + 1 } else { 0 }
 }
 
@@ -508,6 +508,7 @@ mod sampler {
             Pool::Bind => [80, 214, 214],
             Pool::FrameGen => [244, 124, 206],
             Pool::Sharpen => [140, 232, 176],
+            Pool::Overlay => [116, 188, 232],
             Pool::Upload => [168, 196, 92],
             Pool::ReadBack => [204, 164, 126],
             Pool::Diagnostics => [164, 164, 196],

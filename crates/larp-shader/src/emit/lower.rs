@@ -522,6 +522,10 @@ struct Lower<'a> {
     /// The queries of the sites with a candidate body, by site ordinal
     /// ([`rayquery::OpenQuery`]).
     ray_queries: HashMap<u32, rayquery::OpenQuery>,
+    /// The [`super::shader::USER_ZERO`] dword once loaded, and whether it is
+    /// being loaded ([`Self::user_at`]).
+    user_zero: Option<V>,
+    user_zero_loading: bool,
 }
 
 /// The round mode of 16-bit float results (MODE bits 3:2: 0 nearest even, 3 toward zero)
@@ -2124,6 +2128,63 @@ pub(super) fn host_is_amd() -> bool {
     HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static HOST_NVIDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the translator whether the host GPU is NVIDIA's (`VendorId == 0x10DE`),
+/// for [`user_zero_on`]'s default.
+pub fn set_host_nvidia(on: bool) {
+    HOST_NVIDIA.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the programs of a graphics pipeline add the host's zero to their
+/// user-data rows (`super::shader::USER_ZERO`, which says why):
+/// `LARP_USER_ZERO=1` on any card, `0` on none; unset, on NVIDIA's
+/// ([`set_host_nvidia`]). Compute programs never do. From another tree (GPL-3.0).
+pub fn user_zero_on() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked =
+        *ASKED.get_or_init(|| parse_user_zero(std::env::var("LARP_USER_ZERO").ok().as_deref()));
+    asked.unwrap_or_else(|| HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `LARP_USER_ZERO`'s value: on or off as it says, `None` (the host's default)
+/// unset or unreadable.
+fn parse_user_zero(value: Option<&str>) -> Option<bool> {
+    match value.map(str::trim) {
+        Some("1" | "on") => Some(true),
+        Some("0" | "off") => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a program of `stage` adds the host's zero to its user-data rows
+/// ([`user_zero_on`]).
+fn user_zero_wanted(stage: HwStage) -> bool {
+    user_zero_for(user_zero_on(), stage)
+}
+
+/// [`user_zero_wanted`] where [`user_zero_on`] is `on`: the stages of a
+/// graphics pipeline, never a compute program.
+fn user_zero_for(on: bool, stage: HwStage) -> bool {
+    on && stage != HwStage::Cs
+}
+
+/// Whether the clean-up keeps a heap index that a uniform handle and a
+/// non-uniform one are made with as two values (`super::bitcode::opt::APART`,
+/// which says why): `LARP_HEAP_INDEX_APART=1` (or `on`); off unset.
+pub(super) fn heap_index_apart() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        matches!(
+            std::env::var("LARP_HEAP_INDEX_APART")
+                .ok()
+                .as_deref()
+                .map(str::trim),
+            Some("1" | "on")
+        )
+    })
+}
+
 /// Whether BVH builder (`is_spilled`) atomic instructions emit a UAV device
 /// memory fence (`dx.op.barrier(2)`): on by default on AMD GPUs (port of
 /// VIctory-Belobug-AMD `72e748ea` / Darner `builder_fences`), off by default
@@ -3232,6 +3293,8 @@ impl<'a> Lower<'a> {
             round16: round16(p),
             mode16: Some(0),
             ray_queries: HashMap::new(),
+            user_zero: None,
+            user_zero_loading: false,
         }
     }
 
@@ -4398,6 +4461,22 @@ impl<'a> Lower<'a> {
         };
         let entry = self.s.entry;
         let row = self.s.m.i32(index / 4);
+        // The row plus a dword the host sets to 0 (`USER_ZERO`, which says why).
+        let row = if self.user_zero_loading || !user_zero_wanted(self.x.native.stage) {
+            row
+        } else {
+            let zero = match self.user_zero {
+                Some(z) => z,
+                None => {
+                    self.user_zero_loading = true;
+                    let z = self.host_word(RootType::Other(super::shader::USER_ZERO), 0, 0);
+                    self.user_zero_loading = false;
+                    self.user_zero = Some(z);
+                    z
+                }
+            };
+            self.s.m.bin(entry, Bin::Add, row, zero)
+        };
         let r = self.s.op(
             entry,
             "cbufferLoadLegacy.i32",
@@ -15319,4 +15398,29 @@ fn interp_mode(kind: Barycentric) -> Option<u8> {
         Barycentric::LinearSample => 7,
         Barycentric::PerspectivePullModel => return None,
     })
+}
+
+#[cfg(test)]
+mod user_zero_tests {
+    use super::{parse_user_zero, user_zero_for};
+    use crate::native::HwStage;
+
+    #[test]
+    fn the_switch_says_on_or_off_else_the_host_decides() {
+        assert_eq!(parse_user_zero(Some("1")), Some(true));
+        assert_eq!(parse_user_zero(Some(" on ")), Some(true));
+        assert_eq!(parse_user_zero(Some("0")), Some(false));
+        assert_eq!(parse_user_zero(Some("off")), Some(false));
+        assert_eq!(parse_user_zero(Some("")), None);
+        assert_eq!(parse_user_zero(None), None);
+    }
+
+    #[test]
+    fn only_graphics_stages_add_the_host_zero() {
+        assert!(user_zero_for(true, HwStage::Ps));
+        assert!(user_zero_for(true, HwStage::Vs));
+        assert!(user_zero_for(true, HwStage::Ms));
+        assert!(!user_zero_for(true, HwStage::Cs));
+        assert!(!user_zero_for(false, HwStage::Ps));
+    }
 }
