@@ -37,7 +37,9 @@ fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     sources(&root, Path::new("src"), &mut files);
-    let digest = src_hash::digest(&root, &files).expect("larp-shader sources read");
+    let digest = src_hash::default_digest(&root, &files).expect("larp-shader sources read");
+    let experimental = src_hash::digest(&root, &files).expect("larp-shader sources read");
+    println!("cargo:rustc-env=LARP_SHADER_EXPERIMENTAL_SOURCES={experimental}");
     println!("cargo:rustc-env=LARP_SHADER_SOURCES={digest}");
     println!("cargo:rustc-env=LARP_SHADER_SOURCE_FILES={}", files.len());
     // The manifest verifies other sources (or none): the shader cache keys

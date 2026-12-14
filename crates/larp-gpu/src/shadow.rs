@@ -916,7 +916,7 @@ fn workers() -> &'static Workers {
     STARTED.call_once(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6);
         for i in 0..n {
-            let _ = std::thread::Builder::new().name(format!("larp-wide-{i}")).spawn(move || {
+            let _ = std::thread::Builder::new().name(format!("vivid-wide-{i}")).spawn(move || {
                 crate::host::frame_thread();
                 let workers = WORKERS.get().expect("made above");
                 loop {
@@ -1652,7 +1652,7 @@ pub(crate) fn let_go_idle() {
     for shadow in gone {
         LET_GO[0].fetch_add(1, Ordering::Relaxed);
         LET_GO[1].fetch_add(shadow.len, Ordering::Relaxed);
-        // Hand off release-only Shadow drop to bounded larp-reaper once
+        // Hand off release-only Shadow drop to bounded vivid-reaper once
         // in-flight submissions complete (never blocks the submit thread).
         crate::host::retire_release(shadow.len as usize, shadow);
     }
@@ -3688,6 +3688,7 @@ fn insert(resource: usize, start: u64, len: u64, class: Registered) {
         };
         if let Some(old) = map.insert((start, resource), Entry { end, shadow: None, taken, upload, object }) {
             told = told.max(old.end);
+            stale.extend(old.shadow);
         }
         // The buffer answers for its range from now on (and the one it
         // replaced no more for its own). Told under the lock, as every
@@ -4069,11 +4070,17 @@ pub(crate) fn owned_sends(number: u64) -> Vec<OwnedSend> {
 
 /// The title released it; lists that still hold its copy keep it alive.
 pub(crate) fn unregister(resource: usize, start: u64) {
-    let mut map = buffers_mut();
-    // Another buffer or a window answers for its range from now on (told
-    // under the lock).
-    if let Some(entry) = map.remove(&(start, resource)) {
-        crate::descriptor::stage::changed(start, entry.end);
+    let gone = {
+        let mut map = buffers_mut();
+        // Another buffer or a window answers for its range from now on (told
+        // under the lock).
+        map.remove(&(start, resource)).and_then(|entry| {
+            crate::descriptor::stage::changed(start, entry.end);
+            entry.shadow
+        })
+    };
+    if let Some(shadow) = gone {
+        crate::host::retire(shadow);
     }
 }
 

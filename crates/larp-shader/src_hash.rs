@@ -27,9 +27,55 @@ pub fn canonical(text: &str) -> Result<String, String> {
 /// with `/` and its canonical form ([`canonical`]); a file that does not
 /// parse goes in as its text, as a change to any byte of it would.
 pub fn digest(root: &Path, files: &[std::path::PathBuf]) -> std::io::Result<String> {
+    digest_with(root, files, |text| text)
+}
+
+/// The cache digest for the translator with its experimental passes disabled.
+/// Keep the original code in an optional commented `else` when a change
+/// replaces existing tokens. Unmarked edits still invalidate this digest.
+pub fn default_digest(root: &Path, files: &[std::path::PathBuf]) -> std::io::Result<String> {
+    digest_with(root, files, |text| {
+        enum Region {
+            Default,
+            Experimental,
+            Original,
+        }
+        let mut region = Region::Default;
+        let mut projected = String::new();
+        for line in text.lines() {
+            match (line.trim(), &region) {
+                ("// shader-cache: experimental begin", Region::Default) => region = Region::Experimental,
+                ("// shader-cache: experimental else", Region::Experimental) => region = Region::Original,
+                ("// shader-cache: experimental end", Region::Experimental | Region::Original) => {
+                    region = Region::Default;
+                }
+                (line, _) if line.starts_with("// shader-cache: experimental ") => {
+                    panic!("unexpected shader cache source marker: {line}");
+                }
+                (_, Region::Default) => {
+                    projected.push_str(line);
+                    projected.push('\n');
+                }
+                (_, Region::Experimental) => {}
+                (_, Region::Original) => {
+                    projected.push_str(line.trim_start().strip_prefix("// ").expect("commented original source"));
+                    projected.push('\n');
+                }
+            }
+        }
+        assert!(matches!(region, Region::Default), "unclosed shader cache source region");
+        projected
+    })
+}
+
+fn digest_with(
+    root: &Path,
+    files: &[std::path::PathBuf],
+    project: impl Fn(String) -> String,
+) -> std::io::Result<String> {
     let mut hash = blake3::Hasher::new();
     for file in files {
-        let text = std::fs::read_to_string(root.join(file))?;
+        let text = project(std::fs::read_to_string(root.join(file))?);
         let name = file.to_string_lossy().replace('\\', "/");
         let body = canonical(&text).unwrap_or_else(|_| format!("unparsed\n{text}"));
         for part in [name.as_bytes(), body.as_bytes()] {

@@ -4,12 +4,76 @@ use anyhow::{Context, Result};
 
 use crate::{Console, Unimplemented};
 
+const GIB: usize = 1 << 30;
+
+fn parse_ini_console(value: &str) -> Option<Console> {
+    match value {
+        "series-s" => Some(Console::SeriesS),
+        "series-x" => Some(Console::SeriesX),
+        _ => None,
+    }
+}
+
+fn pick_console(flag: Option<Console>, ini: Option<&str>, dedicated_bytes: usize) -> (Console, &'static str) {
+    if let Some(value) = ini {
+        if let Some(console) = parse_ini_console(value) {
+            tracing::info!("vivid.ini: console = {value}, in place of --console");
+            return (console, "vivid.ini");
+        }
+        tracing::warn!(
+            "vivid.ini: console = {value} is neither series-s nor series-x; --console stays"
+        );
+    }
+    if let Some(console) = flag {
+        return (console, "--console");
+    }
+    match dedicated_bytes {
+        0 => (Console::SeriesX, "dedicated video memory unknown"),
+        bytes if bytes < 11 * GIB => (Console::SeriesS, "under 11 GB dedicated video memory"),
+        _ => (Console::SeriesX, "at least 11 GB dedicated video memory"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn console_prefers_ini_then_the_flag_then_memory() {
+        use clap::Parser;
+        use Console::{SeriesS, SeriesX};
+
+        let parse = |args: &[&str]| {
+            let args = ["VIvid", "run", "game.exe"].into_iter().chain(args.iter().copied());
+            let cli = crate::Cli::try_parse_from(args).expect("run arguments");
+            let crate::Command::Run { console, .. } = cli.command else {
+                panic!("expected the run command");
+            };
+            console
+        };
+        let explicit = parse(&["--console", "series-x"]);
+        assert_eq!(explicit, Some(SeriesX));
+        assert_eq!(pick_console(explicit, Some("series-s"), 16 * GIB).0, SeriesS);
+        assert_eq!(pick_console(Some(SeriesS), Some("series-x"), 8 * GIB).0, SeriesX);
+        assert_eq!(pick_console(Some(SeriesS), None, 16 * GIB).0, SeriesS);
+        assert_eq!(pick_console(None, Some("series-x"), 8 * GIB).0, SeriesX);
+        assert_eq!(pick_console(None, Some("series-s"), 16 * GIB).0, SeriesS);
+        assert_eq!(pick_console(explicit, Some("invalid"), 8 * GIB).0, SeriesX);
+        assert_eq!(pick_console(None, Some("invalid"), 8 * GIB).0, SeriesS);
+        let omitted = parse(&[]);
+        assert_eq!(omitted, None);
+        assert_eq!(pick_console(omitted, None, 11 * GIB - 1).0, SeriesS);
+        assert_eq!(pick_console(None, None, 11 * GIB).0, SeriesX);
+        assert_eq!(pick_console(None, None, 0).0, SeriesX);
+    }
+}
+
 pub fn run(
     exe: &Path,
     unimplemented: Unimplemented,
     strict: bool,
     execute: bool,
-    console: Console,
+    console: Option<Console>,
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
     title_args: &[String],
@@ -20,24 +84,6 @@ pub fn run(
 
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
-    // `console = ...` in vivid.ini takes the place of `--console`.
-    let console = match larp_core::vivid_ini::console().as_deref() {
-        None => console,
-        Some("series-s") => {
-            tracing::info!("vivid.ini: console = series-s, in place of --console");
-            Console::SeriesS
-        }
-        Some("series-x") => {
-            tracing::info!("vivid.ini: console = series-x, in place of --console");
-            Console::SeriesX
-        }
-        Some(other) => {
-            tracing::warn!(
-                "vivid.ini: console = {other} is neither series-s nor series-x; --console stays"
-            );
-            console
-        }
-    };
     let cfg = larp_core::Config::load()?;
     // Caches the settings menu asked to clear, before any is opened.
     larp_hle::modules::lifecycle::clear_pending_caches(&cfg.cache_dir);
@@ -100,11 +146,23 @@ pub fn run(
     let temp = cfg.data_subdir(&format!("{:08X}/temp", title.id))?;
     larp_hle::modules::files::mount_at('T', &temp);
     larp_hle::runtime::set_title(larp_hle::runtime::Title { storage, ..title });
+    let ini_console = larp_core::vivid_ini::console();
+    let auto_settings = execute && larp_hle::settings::auto_enabled();
+    let needs_memory = console.is_none() && ini_console.as_deref().and_then(parse_ini_console).is_none();
+    let adapter = if execute && (auto_settings || needs_memory) {
+        // Reserve the title's 32-bit heap space before initializing D3D12.
+        larp_hle::modules::xmem::reserve_low4g_cushion();
+        larp_hle::settings::adapter_info()
+    } else {
+        None
+    };
+    let dedicated_bytes = adapter.as_ref().map_or(0, |a| a.dedicated_bytes);
+    let (console, reason) = pick_console(console, ini_console.as_deref(), dedicated_bytes);
     larp_hle::console::set(match console {
         Console::SeriesX => larp_hle::console::Console::SeriesX,
         Console::SeriesS => larp_hle::console::Console::SeriesS,
     });
-    println!("console        {}", larp_hle::console::current().name());
+    println!("console        {} ({reason})", larp_hle::console::current().name());
     larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
@@ -149,7 +207,7 @@ pub fn run(
     //   LARP_PROMPTS=xbox: keep stock Xbox prompts
     // The settings file first: mouse and keyboard is a setting of the title's (`darner_mouse`,
     // the launcher's Controls tab and F10), and `auto` asks whether it is on.
-    larp_hle::settings::load(larp_hle::runtime::title().settings_file());
+    larp_hle::settings::load(larp_hle::runtime::title().settings_file(), auto_settings, adapter.as_ref());
     {
         let prompts_env = std::env::var("LARP_PROMPTS").ok();
         let env_lc = prompts_env.as_deref().map(|s| s.trim().to_ascii_lowercase());
@@ -231,6 +289,7 @@ pub fn run(
     crate::hooks::texture_size_cap(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    crate::hooks::population(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]
@@ -519,7 +578,7 @@ fn quiet_title_watchdog(base: usize, hash: &blake3::Hash) {
         return;
     };
     eprintln!("LARP_TITLE_WATCHDOG=0: the title's 30 s watchdog is told to quit");
-    let started = std::thread::Builder::new().name("larp-watchdog-off".to_owned()).spawn(move || loop {
+    let started = std::thread::Builder::new().name("vivid-watchdog-off".to_owned()).spawn(move || loop {
         // SAFETY: a byte of the image's writable data (the flag the
         // watchdog reads), found by `watchdog_quit_flag`.
         let byte = unsafe { &*(flag as *const std::sync::atomic::AtomicU8) };

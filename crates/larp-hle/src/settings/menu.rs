@@ -103,6 +103,18 @@ const ALIAS_SHARE_MOST: EnvRow = EnvRow {
     help: "Share render-target memory only between targets the console overlaps over most of the smaller one (a fix for outlines at water edges). Report: logs what it would cost.",
     choices: &[("", "Default (off)"), ("report", "Report"), ("1", "On")],
 };
+const WARM_MANIFEST: EnvRow = EnvRow {
+    var: "LARP_WARM_MANIFEST",
+    label: "Skip cached pipelines at startup",
+    help: "Remember graphics pipeline blobs for faster starts. Verify checks saved names without skipping translation.",
+    choices: &[("", "Default (on)"), ("0", "Off"), ("1", "On"), ("verify", "Verify")],
+};
+const ALIAS_OVERLAP_LIMIT: EnvRow = EnvRow {
+    var: "LARP_ALIAS_OVERLAP_LIMIT",
+    label: "Limit target overlap",
+    help: "Lets two render targets share memory only as far as they do on the console (a fix for outlines at water edges).",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
 const HEAP_GIVE_BACK: EnvRow = EnvRow {
     var: "LARP_HEAP_GIVE_BACK",
     label: "Give back spare memory",
@@ -162,6 +174,18 @@ const SKIP_EMPTY_LISTS: EnvRow = EnvRow {
     label: "Skip empty command lists",
     help: "Leave out of each submission the game's command lists that hold nothing for the card.",
     choices: &[("", "Default (on)"), ("0", "Off"), ("1", "On")],
+};
+const SHADER_CFG_SIMPLIFY: EnvRow = EnvRow {
+    var: "LARP_SHADER_CFG_SIMPLIFY",
+    label: "Simplify shader branches",
+    help: "Remove redundant branches and merge blocks in translated shaders. Applies on restart.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const SHADER_FOLD_DIAMONDS: EnvRow = EnvRow {
+    var: "LARP_SHADER_FOLD_DIAMONDS",
+    label: "Fold shader diamonds",
+    help: "Replace short shader branches with selects and combine eligible descriptor loads. Applies on restart.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
 };
 const FOLD_BARRIER_LISTS: EnvRow = EnvRow {
     var: "LARP_FOLD_BARRIER_LISTS",
@@ -233,6 +257,12 @@ const ALIAS_KEEP: EnvRow = EnvRow {
         ("ds,w<=640", "Both"),
     ],
 };
+const RT_TAIL_SAFE: EnvRow = EnvRow {
+    var: "LARP_RT_TAIL_SAFE",
+    label: "Check complete ray-tracing triangles",
+    help: "Use only complete triangles from streamed indices and clamp all build indices. Overrides index clamp and pin settings for these indices. Takes effect on restart.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
 const RT_INDEX_CLAMP: EnvRow = EnvRow {
     var: "LARP_RT_INDEX_CLAMP",
     label: "Clamp ray-tracing indices",
@@ -261,6 +291,42 @@ const RT_BLAS_GUARD: EnvRow = EnvRow {
     label: "Trace built objects only",
     help: "A ray-traced scene leaves out objects whose own structure is not built yet, for a frame or two (a fix for a device loss entering the world). Off only for tests.",
     choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const RT_PIN_CHECK: EnvRow = EnvRow {
+    var: "LARP_RT_PIN_CHECK",
+    label: "Check streamed ray-tracing inputs",
+    help: "Check and pin streamed inputs. Refusing pieces can make indoor lighting look cold. Takes effect on restart.",
+    choices: &[("", "Default (off)"), ("1", "On"), ("0", "Off")],
+};
+const RT_SKIN_CHECK: EnvRow = EnvRow {
+    var: "LARP_RT_SKIN_CHECK",
+    label: "Check skinned ray-tracing vertices",
+    help: "Copy raw float3 vertices outside streamed pieces before ray-tracing builds. Replace invalid positions with zero and log replacement counts. Takes effect on restart.",
+    choices: &[("", "Default (on)"), ("1", "On"), ("0", "Off")],
+};
+const RT_BUILD_GUARD: EnvRow = EnvRow {
+    var: "LARP_RT_BUILD_GUARD",
+    label: "Check ray-tracing build addresses",
+    help: "Check final vertex, index and transform ranges. Replace invalid geometry with an empty slot and log the failure. Takes effect on restart.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const RT_BUILD_BARRIER: EnvRow = EnvRow {
+    var: "LARP_RT_BUILD_BARRIER",
+    label: "Guard ray-tracing builds",
+    help: "Separate builds that write overlapping memory in a batch and fall back to full builds for incompatible updates. Off only for tests.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
+const RT_REHYDRATE_REUSE: EnvRow = EnvRow {
+    var: "LARP_RT_REHYDRATE_REUSE",
+    label: "Reuse ray-tracing geometry",
+    help: "Clone a completed bottom level when streamed geometry and build inputs match. Takes effect on restart.",
+    choices: &[("", "Default (off)"), ("1", "On")],
+};
+const RT_TOP_UPDATE: EnvRow = EnvRow {
+    var: "LARP_RT_TOP_UPDATE",
+    label: "Update ray-tracing scenes",
+    help: "Refit a completed scene in place when its instance count and build flags match. Takes effect on restart.",
+    choices: &[("", "Default (off)"), ("1", "On")],
 };
 const RT_SKIP_UNBUILT: EnvRow = EnvRow {
     var: "LARP_RT_SKIP_UNBUILT",
@@ -292,17 +358,48 @@ const FULL_PC_QUALITY: EnvRow = EnvRow {
     help: "Options left at default get PC values for the console's cuts (decoration textures, grass distance, HD vehicles, tinted shadows, texture bias).",
     choices: &[("", "Default (off)"), ("1", "On")],
 };
+const AUTO_SETTINGS: EnvRow = EnvRow {
+    var: super::AUTO_SETTINGS,
+    label: "Automatic settings",
+    help: "Fill missing picture settings for this graphics card the next time the game starts.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
 const PIPELINE_DEDUP: EnvRow = EnvRow {
     var: "LARP_PIPELINE_DEDUP",
     label: "Avoid duplicate compiles",
     help: "Pipeline workers take a later pipeline when another worker is compiling one of its shaders for the first time.",
     choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
 };
+const AMD_ROOTSIG: EnvRow = EnvRow {
+    var: "LARP_AMD_ROOTSIG",
+    label: "AMD root signatures",
+    help: "Prioritize shader root constants on AMD. Enabling recompiles pipelines once after restart.",
+    choices: &[("", "Default (off)"), ("0", "Off"), ("1", "On")],
+};
+const RELEASE_FIXES: EnvRow = EnvRow {
+    var: "LARP_RELEASE_FIXES",
+    label: "Limit background releases",
+    help: "Queue as many completed items as fit the worker budget and release the rest inline. Off restores whole batches. Takes effect on restart.",
+    choices: &[("", "Default (on)"), ("0", "Off")],
+};
 const PIPELINE_WAIT: EnvRow = EnvRow {
     var: "LARP_PIPELINE_WAIT_MS",
     label: "Pipeline wait per frame",
     help: "Set the time a frame may wait for pipelines still being built; 0 draws without them.",
     choices: &[("", "Default (0 ms)"), ("20", "20 ms"), ("80", "80 ms"), ("250", "250 ms")],
+};
+const PIPELINE_WORKERS: EnvRow = EnvRow {
+    var: "LARP_PIPELINE_WORKERS",
+    label: "Pipeline workers",
+    help: "Choose how many workers compile pipelines after the next restart. Windows commit pressure can slow bulk compilation.",
+    choices: &[
+        ("", "Default"),
+        ("1", "Single worker"),
+        ("low", "Low"),
+        ("medium", "Medium"),
+        ("high", "High"),
+        ("max", "Max"),
+    ],
 };
 
 /// A one-press tool of the Tools page.
@@ -357,6 +454,10 @@ const PAGES: &[(&str, &[Item])] = &[
         ],
     ),
     (
+        "WORLD",
+        &[Opt("crowd_density"), Opt("traffic_density"), Opt("lod_scale"), Opt("small_cull_threshold")],
+    ),
+    (
         "MEMORY",
         &[
             Opt("texture_detail"),
@@ -396,10 +497,15 @@ const PAGES: &[(&str, &[Item])] = &[
     (
         "ADVANCED (FOR TESTS)",
         &[
+            Env(&RELEASE_FIXES),
             Env(&PIPELINE_WAIT),
+            Env(&PIPELINE_WORKERS),
             Env(&PIPELINE_DEDUP),
+            Env(&AMD_ROOTSIG),
             Env(&SKIP_EMPTY_LISTS),
             Env(&FOLD_BARRIER_LISTS),
+            Env(&SHADER_CFG_SIMPLIFY),
+            Env(&SHADER_FOLD_DIAMONDS),
             Env(&SEND_AS_PREPARED),
             Env(&SEND_AS_PREPARED_PARTS),
             Env(&FOLD_SENDS),
@@ -410,20 +516,28 @@ const PAGES: &[(&str, &[Item])] = &[
             Env(&RT_BUILT_GUARD),
             Env(&RT_SKIP_UNBUILT),
             Env(&RT_BLAS_GUARD),
+            Env(&RT_PIN_CHECK),
+            Env(&RT_SKIN_CHECK),
+            Env(&RT_BUILD_GUARD),
+            Env(&RT_BUILD_BARRIER),
+            Env(&RT_REHYDRATE_REUSE),
+            Env(&RT_TOP_UPDATE),
             Env(&RT_ENTRY_DELAY),
             Env(&ALIAS_DISCARD),
+            Env(&RT_TAIL_SAFE),
             Env(&RT_INDEX_CLAMP),
             Env(&ALIAS_KEEP),
             Env(&RT_POOL_BOUND),
             Env(&ALIAS_SHARE_MOST),
+            Env(&ALIAS_OVERLAP_LIMIT),
+            Env(&WARM_MANIFEST),
             Env(&USER_ZERO),
             Env(&HEAP_INDEX_APART),
             Env(&PLACE_LINE),
             Env(&THREAD_PRIORITY_CAP),
             Env(&DOF_DISCARD),
             Env(&FULL_PC_QUALITY),
-            Opt("lod_scale"),
-            Opt("small_cull_threshold"),
+            Env(&AUTO_SETTINGS),
             Untested,
         ],
     ),
@@ -771,10 +885,15 @@ fn run_tool(s: &mut State, tool: Tool) {
                 TEXTURE_HEAP.var,
                 BUFFER_HEAP.var,
                 KEPT_BY_HEAP.var,
+                RELEASE_FIXES.var,
                 PIPELINE_WAIT.var,
+                PIPELINE_WORKERS.var,
                 PIPELINE_DEDUP.var,
+                AMD_ROOTSIG.var,
                 SKIP_EMPTY_LISTS.var,
                 FOLD_BARRIER_LISTS.var,
+                SHADER_CFG_SIMPLIFY.var,
+                SHADER_FOLD_DIAMONDS.var,
                 SEND_AS_PREPARED.var,
                 SEND_AS_PREPARED_PARTS.var,
                 FOLD_SENDS.var,
@@ -785,18 +904,30 @@ fn run_tool(s: &mut State, tool: Tool) {
                 RT_BUILT_GUARD.var,
                 RT_SKIP_UNBUILT.var,
                 RT_BLAS_GUARD.var,
+                RT_PIN_CHECK.var,
+                RT_SKIN_CHECK.var,
+                RT_BUILD_GUARD.var,
+                RT_BUILD_BARRIER.var,
+                RT_REHYDRATE_REUSE.var,
+                RT_TOP_UPDATE.var,
                 RT_ENTRY_DELAY.var,
                 ALIAS_DISCARD.var,
+                RT_TAIL_SAFE.var,
                 RT_INDEX_CLAMP.var,
                 ALIAS_KEEP.var,
                 RT_POOL_BOUND.var,
                 ALIAS_SHARE_MOST.var,
+                ALIAS_OVERLAP_LIMIT.var,
+                WARM_MANIFEST.var,
                 USER_ZERO.var,
                 HEAP_INDEX_APART.var,
                 PLACE_LINE.var,
                 THREAD_PRIORITY_CAP.var,
                 DOF_DISCARD.var,
                 FULL_PC_QUALITY.var,
+                "LARP_CROWD_DENSITY",
+                "LARP_TRAFFIC_DENSITY",
+                AUTO_SETTINGS.var,
                 larp_core::vivid_ini::CONSOLE,
                 "LARP_PANEL_SCALE",
                 "LARP_PANEL_CORNER",
@@ -1074,7 +1205,7 @@ fn value_colour(text: &str) -> u32 {
     if lower == "off" || lower.ends_with("(off)") {
         colour::OFF
     } else if lower == "on" || lower.ends_with("(on)") {
-        colour::YELLOW
+        colour::STEP1
     } else {
         colour::TEXT
     }
@@ -1177,17 +1308,17 @@ fn view(s: &State, item: Item) -> View {
             let (label, colour, help) = match tool {
                 Tool::OpenFolder => (
                     "Open settings folder",
-                    colour::YELLOW,
+                    colour::STEP1,
                     format!("Open the folder of the settings file: {}", s.path.display()),
                 ),
                 Tool::Reset => (
                     "Reset to defaults",
-                    colour::RED,
+                    colour::STEP4,
                     "Set every option back to its default. Press Enter twice to confirm.".to_owned(),
                 ),
                 Tool::ClearShaders => (
                     "Clear shaders and restart",
-                    colour::RED,
+                    colour::STEP4,
                     "Save and restart with an empty translated-shader cache (the old one is set aside). \
                      Press Enter twice to confirm."
                         .to_owned(),
@@ -1228,7 +1359,7 @@ fn show(s: &State) {
     text(&mut v, "page_count", format!("{}/{}", page + 1, PAGES.len()), None);
     v.strips.push((
         "page_strip",
-        (0..PAGES.len()).map(|i| Some(if i == page { colour::RED } else { colour::CELL_OFF })).collect(),
+        (0..PAGES.len()).map(|i| Some(if i == page { colour::STEP4 } else { colour::CELL_OFF })).collect(),
     ));
     if focus != Focus::Page {
         v.hidden.extend(["page_focus", "page_focus_bar"]);
@@ -1278,9 +1409,9 @@ fn show(s: &State) {
     // The buttons.
     let buttons = [
         ("btn0", "btn0_frame", "btn0_text", "Close", colour::TEXT),
-        ("btn1", "btn1_frame", "btn1_text", "Save for next start", colour::YELLOW),
-        ("btn2", "btn2_frame", "btn2_text", "Save and restart now", colour::ORANGE),
-        ("btn3", "btn3_frame", "btn3_text", "Save and close game", colour::ORANGE),
+        ("btn1", "btn1_frame", "btn1_text", "Save for next start", colour::STEP1),
+        ("btn2", "btn2_frame", "btn2_text", "Save and restart now", colour::STEP3),
+        ("btn3", "btn3_frame", "btn3_text", "Save and close game", colour::STEP3),
     ];
     for (b, (bg, frame, label, name, c)) in buttons.into_iter().enumerate() {
         text(&mut v, label, name.to_owned(), Some(c));

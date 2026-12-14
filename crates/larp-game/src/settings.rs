@@ -62,6 +62,10 @@ pub enum Target {
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
+    /// Ambient and scenario pedestrian density multiplier.
+    CrowdDensity,
+    /// Road and parked vehicle density multiplier.
+    TrafficDensity,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -88,6 +92,7 @@ impl Target {
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::DarnerMouse => Some("off"),
+            Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
         }
     }
 
@@ -108,7 +113,9 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
-            | Target::Language => false,
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => false,
         }
     }
 }
@@ -194,6 +201,14 @@ const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
+
+const DENSITY_SCALE: &[Choice] = &[
+    c("0%", 0.0),
+    c("25%", 0.25),
+    c("50%", 0.5),
+    c("75%", 0.75),
+    c("100%", 1.0),
+];
 
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
@@ -361,7 +376,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS or FSR upscaling.",
+        about: "Off stops generation immediately. FSR supports 2x. XeSS uses the multiplier set at launch. Start with generation enabled to use XeSS.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
@@ -371,9 +386,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, or AMD FSR's. Either works with either upscaler.",
+        about: "Choose NVIDIA DLSS, AMD FSR or Intel XeSS. Switching to or from XeSS requires restarting through the launcher.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0)],
+        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
     },
@@ -406,6 +421,27 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
         env: Some("LARP_TEXTURE_DETAIL"),
+    },
+    // From another tree (GPL-3.0)
+    Setting {
+        key: "crowd_density",
+        page: Page::Picture,
+        label: "Crowd density",
+        about: "Scales ambient and scenario pedestrian spawns live.",
+        target: Target::CrowdDensity,
+        choices: DENSITY_SCALE,
+        when: When::Now,
+        env: Some("LARP_CROWD_DENSITY"),
+    },
+    Setting {
+        key: "traffic_density",
+        page: Page::Picture,
+        label: "Traffic density",
+        about: "Scales road and parked vehicle spawns live.",
+        target: Target::TrafficDensity,
+        choices: DENSITY_SCALE,
+        when: When::Now,
+        env: Some("LARP_TRAFFIC_DENSITY"),
     },
     Setting {
         key: "first_person",

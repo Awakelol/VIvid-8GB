@@ -126,11 +126,11 @@ fn flag_asked(value: Option<&std::ffi::OsStr>) -> bool {
 /// Left at the default priority, that heap (about 0.5 GiB of every pass's
 /// targets) ranks under the card buffer heaps and is what the system moves
 /// to the PC's memory when a new heap needs room: a kernel trace of a run
-/// on a card of 8 GB (an upstream issue, #3789) shows a 512 MiB heap of aliased
+/// on a card of 8 GB (larpcity issue #3789) shows a 512 MiB heap of aliased
 /// placed resources at the default class moved off the card for two new
 /// 128 MiB heaps of the high class, 22 failed moves back, and the wait for
 /// the card at 90 to 128 ms a frame from then on. A run on a card of 8 GB
-/// (an upstream issue, #4650) compared the two: without it 25.9 fps fell to 7.7
+/// (larpcity issue #4650) compared the two: without it 25.9 fps fell to 7.7
 /// with the wait for the card at 98 ms, with it 26.5 fps fell only to 18 to
 /// 20 with the wait at 3 to 15 ms.
 pub(crate) fn alias_pool() -> bool {

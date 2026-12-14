@@ -69,7 +69,7 @@ pub fn load_mfg() {
     let Some(dll) = find_mfg_dll() else {
         if std::env::var("LARP_MFG_UNLOCKER").is_ok_and(|v| v.trim() == "1") {
             tracing::warn!(
-                "LARP_MFG_UNLOCKER=1 set, but winmm.dll was not found in mfg\\, %LOCALAPPDATA%\\larp\\mfg\\, or %LOCALAPPDATA%\\darner\\mfg\\"
+                "LARP_MFG_UNLOCKER=1 set, but winmm.dll was not found in the VIvid mfg\\ folder or the supported legacy folders"
             );
         }
         return;

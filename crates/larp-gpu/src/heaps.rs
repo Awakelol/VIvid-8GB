@@ -144,7 +144,6 @@ struct Heap {
     size: u64,
     /// Diagnostics: its card address, from the first buffer placed in it (a placed buffer's is the
     /// heap's plus its offset on the hosts there are); 0 until then ([`near`]).
-    #[cfg(feature = "diagnostics")]
     gpu: u64,
 }
 
@@ -271,7 +270,6 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         free,
         free_bytes: size - len,
         size,
-        #[cfg(feature = "diagnostics")]
         gpu: 0,
     };
     let mut pools = pools();
@@ -291,13 +289,10 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
 
 /// Diagnostics: the last [`RELEASED_KEPT`] heaps released: kind, number, card address, size and
 /// when ([`now_ms`]).
-#[cfg(feature = "diagnostics")]
 static RELEASED: Mutex<std::collections::VecDeque<(usize, usize, u64, u64, u64)>> =
     Mutex::new(std::collections::VecDeque::new());
-#[cfg(feature = "diagnostics")]
 const RELEASED_KEPT: usize = 64;
 
-#[cfg(feature = "diagnostics")]
 fn note_released(kind: usize, number: usize, gpu: u64, size: u64) {
     let mut r = RELEASED.lock().unwrap_or_else(|e| e.into_inner());
     if r.len() == RELEASED_KEPT {
@@ -309,7 +304,6 @@ fn note_released(kind: usize, number: usize, gpu: u64, size: u64) {
 /// Diagnostics, for device-removed reports: whether host GPU address `va` lies in a heap of
 /// placed buffers of ours (by its card address, known from its first buffer) and in a free piece
 /// of it or one in use, or in one of the last heaps released. The lock is only tried.
-#[cfg(feature = "diagnostics")]
 pub(crate) fn near(va: u64) -> String {
     const KINDS: [&str; 4] = ["card", "upload", "read-back", "shared"];
     let mut text = String::new();
@@ -397,8 +391,9 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
     };
     // Dropped outside the lock: the host's release of the heap.
     if let Some(h) = released {
-        #[cfg(feature = "diagnostics")]
-        note_released(kind, heap, h.gpu, h.size);
+        if crate::host::track_heap_addresses() {
+            note_released(kind, heap, h.gpu, h.size);
+        }
         let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
         crate::hostmem::heap_of_pieces_gone(place, h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
@@ -537,8 +532,7 @@ pub(crate) fn buffer(
         std::mem::forget(unknown);
         COUNT[2].fetch_add(1, Ordering::Relaxed);
     }
-    #[cfg(feature = "diagnostics")]
-    {
+    if crate::host::track_heap_addresses() {
         // SAFETY: a plain query on a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
         if let Some(Some(h)) = pools()[kind as usize].heaps.get_mut(number)

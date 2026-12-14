@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VIvid</title>
+<link rel="stylesheet" href="launcher.css">
+<link rel="stylesheet" href="pages.css">
+</head>
+<!-- VIvid launcher. Home is the design's (launcher/prototype); the other pages reuse its pieces as its README asks. -->
+<body data-phase="ready" data-profile="S" data-page="home">
+<div class="app">
+
+<aside class="side">
+  <div class="brand">
+    <div class="wordmark"><span class="br">[</span><span>VIVID</span><span class="br">]</span></div>
+    <span class="sub">LAUNCHER</span>
+  </div>
+
+  <span class="label side-label">PROFILE</span>
+  <div class="seg" role="group" aria-label="Profile">
+    <button type="button" class="seg-btn" data-pick="S" aria-pressed="true">SERIES S</button>
+    <button type="button" class="seg-btn" data-pick="X" aria-pressed="false">SERIES X</button>
+  </div>
+
+  <button type="button" class="play" id="play" disabled>
+    <svg class="ico-play" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><polygon points="0,0 16,9 0,18"></polygon></svg>
+    <span class="ico-stop" aria-hidden="true"></span>
+    <span class="play-label">PLAY</span>
+  </button>
+  <div class="status">
+    <span class="dot"></span>
+    <span class="status-word" data-when="ready" id="ready-word">READY</span><span class="status-detail" data-when="ready" id="ready-detail"></span>
+    <span class="status-word" data-when="starting" id="starting-word">STARTING</span><span class="status-detail" data-when="starting" id="starting-detail"></span>
+    <span class="status-word" data-when="crashed">STOPPED</span><span class="status-detail" data-when="crashed" id="crashed-detail"></span>
+  </div>
+
+  <nav class="nav" aria-label="Launcher pages">
+    <a href="#" class="nav-item active" data-go="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+    <a href="#" class="nav-item" data-go="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>Settings</span></a>
+    <a href="#" class="nav-item" data-go="pccheck"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><polyline points="8.5,12 11,14.5 15.5,9.5"/></svg><span>PC check</span><span class="badge" id="warn-badge" hidden></span></a>
+    <a href="#" class="nav-item" data-go="updates"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><polyline points="7,10 12,15 17,10"/><line x1="5" y1="20" x2="19" y2="20"/></svg><span>Updates</span><span class="new" id="new-tag" hidden>NEW</span></a>
+    <a href="#" class="nav-item" data-go="report"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="7.5" x2="12" y2="13"/><line x1="12" y1="16.5" x2="12" y2="16.6"/></svg><span>Report a problem</span></a>
+    <a href="#" class="nav-item" data-go="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16.5"/><line x1="12" y1="7.5" x2="12" y2="7.6"/></svg><span>About</span></a>
+  </nav>
+  <div class="side-foot" id="side-version">· GPL-3.0</div>
+</aside>
+
+<main class="main">
+  <div class="error-line" id="error" role="alert" hidden></div>
+
+  <!-- HOME -->
+  <div class="page" data-page-of="home">
+  <div class="topline">
+    <span class="label">[ HOME ]</span>
+    <span class="muted small" data-profile-text="S">Series S · 720p → 1080p</span>
+    <span class="muted small" data-profile-text="X">Series X · higher detail profile</span>
+  </div>
+
+  <!-- READY -->
+  <div class="phase" data-when="ready">
+    <div class="banner" id="xess-banner" hidden>
+      <span id="xess-message" role="status"></span>
+      <button type="button" class="btn-ghost small-btn" id="xess-action">Skip</button>
+    </div>
+    <div class="banner" id="update-banner" hidden>
+      <span class="tag">UPDATE</span>
+      <span id="update-text"></span>
+      <span class="muted">Performance · Fixes · Known issues</span>
+      <button type="button" class="btn-primary small-btn" data-go="updates">UPDATE</button>
+    </div>
+
+    <section class="block">
+      <div class="block-head"><span class="label">[ READY TO PLAY ]</span><span class="muted small"><span id="ok-count"></span> · <a href="#" data-go="pccheck">Full PC check →</a></span></div>
+      <div class="grid2" id="home-checks"></div>
+    </section>
+
+    <section class="session" aria-label="Last session" id="session" hidden>
+      <div class="session-stats">
+        <span class="label">[ LAST SESSION ]</span>
+        <div class="big"><span class="num" id="s-fps">-</span><span class="label">FPS</span></div>
+        <dl class="kv">
+          <dt>1% LOW</dt><dd id="s-low">-</dd>
+          <dt>PLAYED</dt><dd id="s-played">-</dd>
+          <dt>PROFILE</dt><dd id="s-profile">-</dd>
+          <dt>GPU DEVICE LOST</dt><dd id="s-crashes">-</dd>
+        </dl>
+      </div>
+      <div class="session-chart">
+        <div class="chart-head"><span>FRAME TIME OVER THE SESSION</span>
+          <span class="legend"><i class="s1"></i>&lt;17 <i class="s2"></i>17-33 <i class="s3"></i>33-80 <i class="s4"></i>&gt;80 ms</span></div>
+        <div class="bars" id="bars" role="img" aria-label="Frame time over the last session"></div>
+        <div class="axis" id="axis"><span>start</span><span></span><span></span><span>end</span></div>
+      </div>
+    </section>
+    <p class="muted small" id="no-session">No session stats yet. Play at least 30 seconds in the world to see them here.</p>
+  </div>
+
+  <!-- STARTING -->
+  <section class="phase card starting" data-when="starting" aria-label="Starting">
+    <span class="label">[ STARTING ]</span>
+    <div class="progress" id="pipeline-progress" hidden>
+      <span class="label">COMPILING PIPELINES</span>
+      <div class="big"><span class="num huge" id="p-made">0</span><span class="of" id="p-of">/ 0</span></div>
+      <div class="cells" id="cells"></div>
+      <span class="muted small" id="p-share">this only happens when shaders change</span>
+    </div>
+    <ol class="steps">
+      <li class="done">Game files checked</li>
+      <li class="done" id="step-settings">Settings applied</li>
+      <li class="now" id="step-compile">Compiling pipelines</li>
+      <li class="todo" id="step-start">Starting the game</li>
+    </ol>
+    <div class="banner tip" id="pipeline-tip" hidden><span class="tag">TIP</span><span id="p-tip">First time compiling pipelines - you might encounter crashes at first launch.</span></div>
+  </section>
+
+  <!-- CRASHED -->
+  <div class="phase" data-when="crashed">
+    <section class="crash" aria-label="The game stopped">
+      <span class="label crash-title" id="crash-title">[ THE GAME STOPPED UNEXPECTEDLY ]</span>
+      <p id="crash-text"></p>
+      <div class="row">
+        <button type="button" class="btn-primary" data-act="report">REPORT A PROBLEM</button>
+        <button type="button" class="btn-ghost" id="play2">Play</button>
+        <button type="button" class="btn-link" data-act="logs">Open log folder</button>
+      </div>
+      <p class="muted small" data-report-result role="status"></p>
+    </section>
+    <section class="block">
+      <div class="block-head"><span class="label">[ THINGS THAT OFTEN CAUSE THIS ]</span></div>
+      <div class="grid2" id="crash-checks"></div>
+    </section>
+  </div>
+  </div>
+
+  <!-- SETTINGS -->
+  <div class="page" data-page-of="settings">
+    <div class="topline"><span class="label">[ SETTINGS ]</span></div>
+    <section class="block">
+      <div class="block-head"><span class="label">[ GAME FOLDER ]</span></div>
+      <div class="grid1">
+        <div class="check" id="folder-tile"><span class="sq"></span><div><span class="label">FOLDER</span><b id="folder-value">Not set</b><span class="muted small" id="folder-detail"></span></div><button type="button" class="btn-fix" data-act="pick">CHANGE</button></div>
+      </div>
+    </section>
+    <section class="block">
+      <div class="block-head"><span class="label">[ BEFORE THE GAME STARTS ]</span></div>
+      <div class="banner">
+        <span class="tag">RECOMMENDED</span>
+        <span>Set the profile and picture defaults for this graphics card.</span>
+        <button type="button" class="btn-primary" id="recommend-settings" disabled>USE RECOMMENDED</button>
+      </div>
+      <div class="muted small" id="before-game-status" role="status"></div>
+      <div class="grid1">
+        <div class="check setting" id="recommend-profile-choice" hidden>
+          <div>
+            <b id="recommend-profile-label">Choose a profile</b>
+            <span class="muted small">Graphics memory unknown. Choose Series S for low-VRAM cards or Series X for high-VRAM cards.</span>
+          </div>
+          <div class="seg" role="group" aria-labelledby="recommend-profile-label">
+            <button type="button" class="seg-btn" data-recommend-profile="S">Series S</button>
+            <button type="button" class="seg-btn" data-recommend-profile="X">Series X</button>
+          </div>
+        </div>
+        <div class="check setting">
+          <div>
+            <b id="upscaler-label">Upscaler</b>
+            <span class="muted small">Sharpens the picture from a lower render size. DLSS needs an NVIDIA RTX card.</span>
+          </div>
+          <div class="seg" role="group" aria-labelledby="upscaler-label">
+            <button type="button" class="seg-btn" data-setting="upscaler" value="fsr" aria-pressed="false" disabled>FSR</button>
+            <button type="button" class="seg-btn" data-setting="upscaler" value="dlss" aria-pressed="false" disabled>DLSS</button>
+            <button type="button" class="seg-btn" data-setting="upscaler" value="off" aria-pressed="false" disabled>Off (game's own)</button>
+          </div>
+        </div>
+        <div class="check setting">
+          <div>
+            <b id="host-rt-label">Ray tracing</b>
+            <span class="muted small">Reflections and lighting. Turn off if the game does not start on an NVIDIA card.</span>
+          </div>
+          <div class="seg" role="group" aria-labelledby="host-rt-label">
+            <button type="button" class="seg-btn" data-setting="host_rt" value="on" aria-pressed="false" disabled>On</button>
+            <button type="button" class="seg-btn" data-setting="host_rt" value="off" aria-pressed="false" disabled>Off</button>
+          </div>
+        </div>
+        <div class="check setting">
+          <div>
+            <b id="frame_generation-label">Frame generation</b>
+            <span class="muted small">Off disables every generator. FSR supports up to 2x.</span>
+          </div>
+          <div class="seg" role="group" aria-labelledby="frame_generation-label">
+            <button type="button" class="seg-btn" data-setting="frame_generation" value="off" aria-pressed="false" disabled>Off</button>
+            <button type="button" class="seg-btn" data-setting="frame_generation" value="2x" aria-pressed="false" disabled>2x</button>
+            <button type="button" class="seg-btn" data-setting="frame_generation" value="3x" aria-pressed="false" disabled>3x</button>
+            <button type="button" class="seg-btn" data-setting="frame_generation" value="4x" aria-pressed="false" disabled>4x</button>
+          </div>
+        </div>
+        <div class="check setting">
+          <div>
+            <b id="frame_generator-label">Frame generator</b>
+            <span class="muted small">Auto uses DLSS where available, otherwise FSR. XeSS downloads 77 MB on first use.</span>
+          </div>
+          <div class="seg" role="group" aria-labelledby="frame_generator-label">
+            <button type="button" class="seg-btn" data-setting="frame_generator" value="default" aria-pressed="false" disabled>Auto</button>
+            <button type="button" class="seg-btn" data-setting="frame_generator" value="fsr" aria-pressed="false" disabled>FSR</button>
+            <button type="button" class="seg-btn" data-setting="frame_generator" value="xess" aria-pressed="false" disabled>XeSS</button>
+            <button type="button" class="seg-btn" data-setting="frame_generator" value="dlss" aria-pressed="false" disabled>DLSS</button>
+          </div>
+        </div>
+        <div class="check setting">
+          <div>
+            <b id="frame-rate-label">Frame-rate cap</b>
+            <span class="muted small">The game's cap before frame generation.</span>
+          </div>
+          <div class="seg" role="group" aria-labelledby="frame-rate-label">
+            <button type="button" class="seg-btn" data-setting="frame_rate" value="30" aria-pressed="false" disabled>Default (30)</button>
+            <button type="button" class="seg-btn" data-setting="frame_rate" value="40" aria-pressed="false" disabled>40</button>
+            <button type="button" class="seg-btn" data-setting="frame_rate" value="60" aria-pressed="false" disabled>60</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="block">
+      <div class="block-head"><span class="label">[ IN THE GAME ]</span></div>
+      <div class="card-plain">
+        <p>Picture, world, memory, frame generation, the stats panel and controls are set in the game: press <b>F1</b> for the settings menu, <b>F3</b> for the stats panel.
+        Changes there are kept for the next start.</p>
+      </div>
+    </section>
+  </div>
+
+  <!-- PC CHECK -->
+  <div class="page" data-page-of="pccheck">
+    <div class="topline"><span class="label">[ PC CHECK ]</span><span class="muted small" id="pc-summary"></span></div>
+    <section class="block">
+      <div class="grid2" id="all-checks"></div>
+    </section>
+    <div class="row"><button type="button" class="btn-ghost" data-act="recheck">Check again</button></div>
+  </div>
+
+  <!-- UPDATES -->
+  <div class="page" data-page-of="updates">
+    <div class="topline"><span class="label">[ UPDATES ]</span><span class="muted small" id="upd-status" role="status"></span></div>
+    <section class="block">
+      <div class="block-head"><b class="label">[ YOUR VERSION ]</b></div>
+      <div class="card-plain release">
+        <b id="upd-current">...</b>
+        <pre class="notes" id="package-notes"></pre>
+        <button type="button" class="btn-ghost" id="show-notes" aria-controls="package-notes" hidden>Show all</button>
+      </div>
+    </section>
+    <section class="block">
+      <div class="block-head"><b class="label">[ LATEST RELEASE ]</b></div>
+      <div class="card-plain release">
+        <b id="upd-latest">...</b>
+        <div class="notes" id="upd-notes"></div>
+      </div>
+      <div class="row">
+        <button type="button" class="btn-ghost" id="upd-open">Open on GitHub</button>
+        <button type="button" class="btn-ghost" data-act="update-check">Check again</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- REPORT -->
+  <div class="page" data-page-of="report">
+    <div class="topline"><span class="label">[ REPORT A PROBLEM ]</span></div>
+    <section class="card-plain">
+      <p>Packs logs and settings into a zip with the Windows username stripped, shows the zip,
+      and opens the GitHub issue form. Attach the zip to the issue and say what happened.</p>
+      <div class="row"><button type="button" class="btn-primary" data-act="report">REPORT A PROBLEM</button><button type="button" class="btn-link" data-act="logs">Open log folder</button></div>
+      <p class="muted small" data-report-result role="status"></p>
+    </section>
+  </div>
+
+  <!-- ABOUT -->
+  <div class="page" data-page-of="about">
+    <div class="topline"><span class="label">[ ABOUT ]</span></div>
+    <section class="card-plain">
+      <p><b>VIvid</b> <span id="about-version"></span></p>
+      <p>Free software under the GNU General Public License v3.0. Built on other GPL-3.0 trees; their credits are in the CREDITS file of the release.</p>
+      <p>Font: JetBrains Mono (SIL Open Font License).</p>
+      <div class="row"><button type="button" class="btn-link" data-url="">GitHub</button><button type="button" class="btn-link" data-url="/releases">Releases</button><button type="button" class="btn-link" data-url="/issues">Issues</button></div>
+    </section>
+  </div>
+</main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,7 +1,40 @@
-# Changelog
+# VIvid changelog
 
-Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
+VIvid builds on `iceboerg00/larp-amd`, a fork of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## VIvid 1.1.0 - 2026-12-14
+
+### Performance
+- Radeon RX 7600, Series S profile, frame generation off, average FPS: boat 30-31.5, prison 29, road 28-31,
+  house 27-29.
+
+### Added
+- The VIvid launcher: choose the game folder, profile and main settings, follow the first start, and read
+  the release notes. Its source is in `launcher/`.
+- New look for the stats panel and the settings menu.
+- Settings are filled in for your PC on the first start.
+- Crowd and traffic density in the F1 menu.
+
+### Fixed
+- The common crash while entering the world on the boat with AMD cards: broken character geometry is now
+  checked before ray tracing uses it (`LARP_RT_SKIN_CHECK`).
+- Intel XeSS frame generation no longer runs when frame generation is off. Versions 1.0.0 and 1.0.1 always
+  turned it on.
+- Building from source also makes `victory.exe`, which some community launchers start, and FSR is found in
+  an `fsr` folder beside the executable.
+
+### Known issues
+- See the [README](README.md#known-issues) and the [known faults](docs/KNOWN-FAULTS.md).
+
+## VIvid 1.0.1 - 2026-12-11 (pre-release)
+
+### Fixed
+- Guards against the graphics card stopping when the world loads with ray tracing on.
+- Fewer frames over 50 ms while driving: command lists are submitted faster.
+
+### Known issues
+- On AMD cards the game can close while it enters the world on the boat (fixed in 1.1.0).
 
 ## VIvid 1.0.0 - 2026-12-09
 
@@ -13,7 +46,7 @@ VIvid moves onto the community `larp` runtime (AMD 4.6.1 line). The entries belo
 - Ports from the community forks that cut video memory use by about 1 GB on an 8 GB card.
 
 ### Known issues
-- See docs/KNOWN-ISSUES.md.
+- See the [known faults](docs/KNOWN-FAULTS.md).
 
 ## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 

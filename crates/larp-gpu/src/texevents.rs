@@ -983,7 +983,7 @@ fn send_late(late: &Arc<Late>) {
                 read_late(&late, false);
             }
         };
-        match std::thread::Builder::new().name("larp-textures".into()).spawn(work) {
+        match std::thread::Builder::new().name("vivid-textures".into()).spawn(work) {
             Ok(_) => Some(Mutex::new(send)),
             Err(e) => {
                 tracing::warn!("texture events: no texture thread, the drains read the textures' bytes: {e}");

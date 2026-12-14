@@ -4,7 +4,7 @@
 //! The folder ([`folder`]) is `LARP_SHADER_REPLACE=<folder>` when that is
 //! set, else the first that exists of `shader-replace` in the executable's
 //! folder (a distribution's layout) and `..\..\shader-replace` from it (the
-//! build tree: the executable is `target\<target>\<profile>\larp.exe`,
+//! build tree: the executable is `target\<target>\<profile>\VIvid.exe`,
 //! and the build compiles the replacements into `target\shader-replace`).
 //! `larp run` and `translate` stop at their start, with the folders
 //! they looked for, when none is found or it cannot be read ([`open`]):
@@ -214,6 +214,56 @@ pub fn open() -> Result<(), String> {
 /// The usable files, read by [`open`] at the start.
 fn files() -> &'static HashMap<(String, &'static str), File> {
     FOLDER.get().and_then(|f| f.as_ref().ok()).expect("shader_replace::open succeeded at the start")
+}
+
+/// Hash the active files and their parsed sidecars in stable key order.
+pub(crate) fn identity() -> [u8; 32] {
+    static IDENTITY: OnceLock<[u8; 32]> = OnceLock::new();
+    *IDENTITY.get_or_init(|| {
+        let mut hash = blake3::Hasher::new();
+        let Some(Ok(files)) = FOLDER.get() else {
+            hash.update(b"no shader replacements");
+            return *hash.finalize().as_bytes();
+        };
+        let mut keys: Vec<_> = files.keys().collect();
+        keys.sort_unstable();
+        hash.update(&(keys.len() as u64).to_le_bytes());
+        for key in keys {
+            let file = &files[key];
+            hash.update(&(key.0.len() as u64).to_le_bytes());
+            hash.update(key.0.as_bytes());
+            hash.update(&(key.1.len() as u64).to_le_bytes());
+            hash.update(key.1.as_bytes());
+            hash.update(&(file.bytes.len() as u64).to_le_bytes());
+            hash.update(&file.bytes);
+            hash.update(&[u8::from(file.heap)]);
+            hash.update(&(file.views.len() as u64).to_le_bytes());
+            for v in &file.views {
+                hash.update(&[v.k, v.slot]);
+                hash.update(&v.dword.to_le_bytes());
+                hash.update(&[u8::from(v.positions)]);
+            }
+            match &file.interface {
+                Some(iface) => {
+                    hash.update(&[1]);
+                    hash.update(&[u8::from(iface.group_base.is_some())]);
+                    hash.update(&iface.group_base.unwrap_or(0).to_le_bytes());
+                    hash.update(&[u8::from(iface.strides)]);
+                    hash.update(&(iface.samplers.len() as u64).to_le_bytes());
+                    for (words, cmp) in &iface.samplers {
+                        for w in words {
+                            hash.update(&w.to_le_bytes());
+                        }
+                        hash.update(&[u8::from(*cmp)]);
+                    }
+                }
+                None => {
+                    hash.update(&[0]);
+                }
+            }
+        }
+        *hash.finalize().as_bytes()
+    })
 }
 
 /// The replacements' folder: `LARP_SHADER_REPLACE` when set, else the

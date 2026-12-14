@@ -69,6 +69,11 @@ impl Opt {
     /// When a change takes effect in this run. One of the layer's own
     /// options does not go through the title's settings manager.
     fn when(&self, live: bool) -> When {
+        if self.def.target == Target::FrameGenerator
+            && [self.running, self.wanted].into_iter().flatten().any(|i| self.def.choices[i].text == "xess")
+        {
+            return When::Start("XeSS needs its own swap chain at launch");
+        }
         match self.def.when {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
@@ -215,6 +220,16 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .map(Some)
 }
 
+fn parse_density(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let value = if let Some(percent) = text.strip_suffix('%') {
+        percent.trim().parse::<f64>().ok()? / 100.0
+    } else {
+        text.parse::<f64>().ok()?
+    };
+    (0.0..=1.0).contains(&value).then_some(value)
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
@@ -282,6 +297,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        Target::CrowdDensity | Target::TrafficDensity => parse_density(&text),
         Target::Language => {
             let trimmed = text.trim();
             if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
@@ -324,6 +340,8 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
+        Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::DarnerMouse => crate::modules::gameinput::mnk::set_enabled(value == Some(1.0)),
         Target::Language => {
             const LANG_TAGS: [&str; 7] = ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW"];
@@ -377,6 +395,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
+        Target::CrowdDensity | Target::TrafficDensity => crate::population::status(),
         Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
@@ -413,32 +432,132 @@ pub fn requested_resolution() -> Option<(u32, u32)> {
     None
 }
 
-pub fn load(path: PathBuf) {
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
+pub use larp_gpu::{AdapterInfo, adapter_info};
+
+const AUTO_SETTINGS: &str = "LARP_AUTO_SETTINGS";
+
+pub fn auto_enabled() -> bool {
+    !std::env::var(AUTO_SETTINGS).is_ok_and(|value| {
+        let value = value.trim();
+        value == "0" || value.eq_ignore_ascii_case("off")
+    })
+}
+
+fn recommended(vendor: u32, dedicated_bytes: usize) -> [(&'static str, &'static str); 6] {
+    let nvidia = vendor == 0x10de;
+    let amd = vendor == 0x1002;
+    let texture = if (1..(8_704 << 20)).contains(&dedicated_bytes) {
+        "1 level down"
+    } else {
+        "full"
+    };
+    [
+        ("texture_detail", texture),
+        ("upscaler", if nvidia { "dlss" } else { "fsr" }),
+        ("upscaler_mode", "balanced"),
+        ("reflex", if nvidia { "on" } else { "off" }),
+        ("antilag2", if amd { "on" } else { "off" }),
+        ("frame_rate", "60"),
+    ]
+}
+
+fn fill_recommended(
+    file: &mut file::File,
+    new: bool,
+    picks: impl IntoIterator<Item = (&'static str, &'static str)>,
+    overridden: impl Fn(&Setting) -> bool,
+) -> Vec<String> {
+    let mut added = Vec::new();
+    for (key, value) in picks {
+        let def = SETTINGS.iter().find(|def| def.key == key).expect("recommended setting");
+        if !overridden(def) && (new || !file.entries().any(|entry| entry.key == key)) {
+            file.set(key, value, def.page);
+            added.push(format!("{key} = {value}"));
+        }
+    }
+    added
+}
+
+#[cfg(test)]
+mod auto_settings_tests {
+    use super::*;
+
+    #[test]
+    fn recommends_by_vendor_and_dedicated_memory() {
+        let nvidia = recommended(0x10de, 7_956 << 20);
+        assert!(nvidia.contains(&("texture_detail", "1 level down")));
+        assert!(nvidia.contains(&("upscaler", "dlss")));
+        assert!(nvidia.contains(&("reflex", "on")));
+        assert!(nvidia.contains(&("antilag2", "off")));
+
+        let amd = recommended(0x1002, (8_704 << 20) - 1);
+        assert!(amd.contains(&("texture_detail", "1 level down")));
+        assert!(amd.contains(&("upscaler", "fsr")));
+        assert!(amd.contains(&("reflex", "off")));
+        assert!(amd.contains(&("antilag2", "on")));
+        assert!(amd.contains(&("upscaler_mode", "balanced")));
+        assert!(amd.contains(&("frame_rate", "60")));
+        assert!(recommended(0x1002, 8_704 << 20).contains(&("texture_detail", "full")));
+
+        let unknown = recommended(0, 0);
+        assert!(unknown.contains(&("texture_detail", "full")));
+        assert!(unknown.contains(&("upscaler", "fsr")));
+        assert!(unknown.contains(&("reflex", "off")));
+        assert!(unknown.contains(&("antilag2", "off")));
+    }
+
+    #[test]
+    fn fills_only_absent_settings() {
+        let mut file = file::File::parse(
+            "[picture]\nupscaler = off # player choice\nreflex = default\nframe_rate =\n",
+        );
+        let picks = recommended(0x10de, 8_192 << 20);
+        let added = fill_recommended(&mut file, false, picks, |def| def.key == "antilag2");
+        assert_eq!(added, ["texture_detail = 1 level down", "upscaler_mode = balanced"]);
+        assert!(file.text().contains("upscaler = off # player choice\nreflex = default\nframe_rate =\n"));
+        assert!(fill_recommended(&mut file, false, picks, |def| def.key == "antilag2").is_empty());
+    }
+}
+
+/// Reads and applies startup settings before entering title code.
+pub fn load(path: PathBuf, auto: bool, adapter: Option<&AdapterInfo>) {
+    let (text, new, readable) = match std::fs::read_to_string(&path) {
+        Ok(text) => (text, false, true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let text = file::default_text();
-            match save(&path, &text) {
-                Ok(()) => println!(
-                    "settings       {} written with its defaults",
-                    path.display()
-                ),
-                Err(e) => tracing::warn!(
-                    "settings: {} not written ({e}), the defaults are used",
-                    path.display()
-                ),
-            }
-            text
+            let text = if auto { file::default_text() } else { String::new() };
+            (text, true, true)
         }
         Err(e) => {
             tracing::warn!(
                 "settings: {} not read ({e}), the defaults are used",
                 path.display()
             );
-            String::new()
+            (String::new(), false, false)
         }
     };
-    let file = file::File::parse(&text);
+    let mut file = file::File::parse(&text);
+    if auto && readable {
+        let vendor = adapter.map_or(0, |a| a.vendor);
+        let bytes = adapter.map_or(0, |a| a.dedicated_bytes);
+        let gi = (larp_gpu::console::current() == larp_gpu::console::Console::SeriesS)
+            .then_some(("global_illumination_quality", "medium"));
+        let picks = recommended(vendor, bytes).into_iter().chain(gi);
+        let added = fill_recommended(&mut file, new, picks, |def| env(def).is_some());
+        if !added.is_empty() {
+            match save(&path, &file.text()) {
+                Ok(()) => {
+                    let card = adapter.map(|a| a.name.as_str()).filter(|name| !name.is_empty())
+                        .unwrap_or("unknown card");
+                    let gb = bytes as f64 / (1 << 30) as f64;
+                    tracing::info!("first start: set for {card} ({gb:.2} GB): {}", added.join(", "));
+                }
+                Err(e) => {
+                    tracing::warn!("settings: {} not written ({e})", path.display());
+                    file = file::File::parse(&text);
+                }
+            }
+        }
+    }
     let mut opts: Vec<Opt> = SETTINGS
         .iter()
         .map(|def| Opt {
@@ -692,7 +811,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
-            | Target::Language => None,
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => None,
         }
     }
 }
@@ -735,7 +856,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
-            | Target::Language => {}
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => {}
         }
     }
 }
@@ -964,6 +1087,33 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn density_values_parse() {
+        for (index, (fraction, percent, value)) in [
+            ("0", "0%", 0.0),
+            ("0.25", "25%", 0.25),
+            ("0.5", "50%", 0.5),
+            ("0.75", "75%", 0.75),
+            ("1", "100%", 1.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(parse_density(fraction), Some(value));
+            assert_eq!(parse_density(percent), Some(value));
+            for key in ["crowd_density", "traffic_density"] {
+                let setting = SETTINGS.iter().find(|s| s.key == key).unwrap();
+                assert_eq!(parse(setting, fraction), Some(Some(index)));
+                assert_eq!(parse(setting, percent), Some(Some(index)));
+                assert_eq!(parse(setting, "default"), Some(None));
+            }
+        }
+        assert_eq!(parse_density(" 60 % "), Some(0.6));
+        for invalid in ["", "low", "-0.25", "1.25", "101%", "NaN", "inf"] {
+            assert_eq!(parse_density(invalid), None);
+        }
+    }
 
     #[test]
     fn taa_bypass_follows_external_upscaler_and_explicit_overrides() {

@@ -147,17 +147,22 @@ impl Size {
 }
 
 const PIPELINE_HEADER_H: f32 = 30.0;
+/// The tip-and-count row under the bar: wide enough for the longest tip in full beside a six-digit count.
+pub(crate) const PIPELINE_ROW_WIDTH: f32 = 620.0;
+pub(crate) const PIPELINE_ROW_SIZE: f32 = 10.0;
+const PIPELINE_W: f32 = PIPELINE_ROW_WIDTH + 40.0;
+
 static PIPELINE_PROGRESS: Surface = Surface {
-    w: 440.0,
-    h: 92.0,
+    w: PIPELINE_W,
+    h: 76.0,
     elements: &[
-        El::Line { x1: 1.0, y1: PIPELINE_HEADER_H, x2: 439.0, y2: PIPELINE_HEADER_H, w: 1.0, c: colour::BORDER },
+        El::Line { x1: 1.0, y1: PIPELINE_HEADER_H, x2: PIPELINE_W - 1.0, y2: PIPELINE_HEADER_H, w: 1.0, c: colour::BORDER },
         El::Bracket { x: 12.0, y: 9.0, h: 14.0, left: true, stroke: 2.0, tick: 4.0, c: 0xE6E6E6 },
-        El::Bracket { x: 428.0, y: 9.0, h: 14.0, left: false, stroke: 2.0, tick: 4.0, c: 0xE6E6E6 },
-        El::Text { id: "title", x: 20.0, w: 400.0, size: 11.0, bold: true, align: Align::Left, spacing: 0.0, c: colour::TEXT, glow: false, text: "", baseline: 20.0 },
-        El::Meter { id: "progress", x: 20.0, y: 40.0, cells: 57, cell_w: 5.0, cell_h: 10.0, gap: 2.0 },
-        El::Text { id: "count", x: 20.0, w: 400.0, size: 10.0, bold: true, align: Align::Left, spacing: 0.0, c: colour::ORANGE, glow: false, text: "", baseline: 64.0 },
-        El::Text { id: "hint", x: 20.0, w: 400.0, size: 10.0, bold: false, align: Align::Left, spacing: 0.0, c: colour::KEY, glow: false, text: "", baseline: 80.0 },
+        El::Bracket { x: PIPELINE_W - 12.0, y: 9.0, h: 14.0, left: false, stroke: 2.0, tick: 4.0, c: 0xE6E6E6 },
+        El::Text { id: "title", x: 20.0, w: PIPELINE_ROW_WIDTH, size: 11.0, bold: true, align: Align::Left, spacing: 0.0, c: colour::TEXT, glow: false, text: "", baseline: 20.0 },
+        El::Meter { id: "progress", x: 20.0, y: 40.0, cells: 57, cell_w: (PIPELINE_ROW_WIDTH - 56.0 * 2.0) / 57.0, cell_h: 10.0, gap: 2.0 },
+        El::Text { id: "hint", x: 20.0, w: PIPELINE_ROW_WIDTH, size: PIPELINE_ROW_SIZE, bold: false, align: Align::Left, spacing: 0.0, c: colour::KEY, glow: false, text: "", baseline: 64.0 },
+        El::Text { id: "count", x: 20.0, w: PIPELINE_ROW_WIDTH, size: PIPELINE_ROW_SIZE, bold: true, align: Align::Right, spacing: 0.0, c: colour::STEP3, glow: false, text: "", baseline: 64.0 },
     ],
 };
 
@@ -165,6 +170,13 @@ static PIPELINE_PROGRESS: Surface = Surface {
 pub(super) fn rect_of(size: Size, id: &str) -> Option<(f32, f32)> {
     size.surface().elements.iter().find_map(|e| match *e {
         El::Rect { id: i, x, w, .. } if i == id => Some((x, w)),
+        _ => None,
+    })
+}
+
+pub(super) fn text_layout(size: Size, id: &str) -> Option<(f32, f32, f32)> {
+    size.surface().elements.iter().find_map(|e| match *e {
+        El::Text { id: i, x, w, size, .. } if i == id => Some((x, w, size)),
         _ => None,
     })
 }
@@ -184,6 +196,8 @@ pub(super) fn bar_count(size: Size, id: &str) -> Option<usize> {
 pub struct Values {
     /// A text's string and, if given, its colour.
     pub texts: Vec<(&'static str, String, Option<u32>)>,
+    /// A text's left edge, width, and font size, replacing the design's.
+    pub text_layouts: Vec<(&'static str, f32, f32, f32)>,
     /// A cell meter's lit share (0..=1) and the lit cells' colour.
     pub meters: Vec<(&'static str, f32, u32)>,
     /// A bar graph's values, oldest first (at most its bar count are used,
@@ -217,10 +231,11 @@ pub mod colour {
     pub const KEY: u32 = 0x8C8C8C;
     pub const OFF: u32 = 0x7A7A7A;
     pub const CELL_OFF: u32 = 0x242424;
-    pub const YELLOW: u32 = 0xF7E07B;
-    pub const AMBER: u32 = 0xF2A64A;
-    pub const ORANGE: u32 = 0xEE6A37;
-    pub const RED: u32 = 0xE5361E;
+    // The purple ramp, pale to strong: best / on, ok, warning (the brand purple), bad / stutter / focus.
+    pub const STEP1: u32 = 0xE2D8FF;
+    pub const STEP2: u32 = 0xB9A2FF;
+    pub const STEP3: u32 = 0x7D53FF;
+    pub const STEP4: u32 = 0xC04BFF;
     pub(super) const BORDER: u32 = 0x2A2A2A;
 }
 
@@ -311,7 +326,7 @@ impl Canvas {
 
 /// A text's width in layout pixels: 0.6 em a character, the spacing after
 /// each but the last.
-pub(super) fn text_width(text: &str, size: f32, spacing: f32) -> f32 {
+pub(crate) fn text_width(text: &str, size: f32, spacing: f32) -> f32 {
     let n = text.chars().count() as f32;
     if n == 0.0 {
         0.0
@@ -373,6 +388,9 @@ pub(super) fn raster(drawing: &Drawing, scale: f32, track_coverage: bool) -> Pic
             None => (text.to_owned(), c),
         }
     };
+    let text_layout = |id, x, w, size| {
+        v.text_layouts.iter().find(|t| t.0 == id).map_or((x, w, size), |t| (t.1, t.2, t.3))
+    };
     // Glows first, under everything drawn after.
     for e in surface.elements {
         if let El::Text {
@@ -393,6 +411,7 @@ pub(super) fn raster(drawing: &Drawing, scale: f32, track_coverage: bool) -> Pic
             if hidden(id) {
                 continue;
             }
+            let (x, w, size) = text_layout(id, x, w, size);
             let (t, c) = text_of(id, text, c);
             let t = fit(&t, w, size, spacing);
             glow_text(
@@ -461,6 +480,7 @@ pub(super) fn raster(drawing: &Drawing, scale: f32, track_coverage: bool) -> Pic
                 if hidden(id) {
                     continue;
                 }
+                let (x, w, size) = text_layout(id, x, w, size);
                 let (t, c) = text_of(id, text, c);
                 let t = fit(&t, w, size, spacing);
                 draw_text(
@@ -1132,7 +1152,7 @@ mod tests {
             "vram_cells",
             "ram_cells",
         ] {
-            values.meters.push((id, 0.8, super::colour::ORANGE));
+            values.meters.push((id, 0.8, super::colour::STEP3));
         }
         let ft: Vec<f32> = (0..52)
             .map(|i| 55.0 + (i % 7) as f32 * 4.0 + if i % 13 == 5 { 30.0 } else { 0.0 })
@@ -1147,9 +1167,9 @@ mod tests {
         let strip = (0..22)
             .map(|i| {
                 Some(if i % 6 == 3 {
-                    super::colour::RED
+                    super::colour::STEP4
                 } else {
-                    super::colour::ORANGE
+                    super::colour::STEP3
                 })
             })
             .collect();

@@ -219,7 +219,7 @@ pub(crate) fn feeding(start: u64, len: u64) -> bool {
             start,
             len,
             "the heap events' hooks, the title's statements that a range of the heap is written, are not all in \
-             for this build (`apps/larp` `heap_events`)",
+             for this build (VIvid `heap_events`)",
         );
         return false;
     }

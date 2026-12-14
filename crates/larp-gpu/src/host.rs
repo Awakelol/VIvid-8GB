@@ -1076,6 +1076,7 @@ struct Gone {
     refs: AtomicU32,
     what: &'static str,
     shape: String,
+    rt_temp: Option<u64>,
     /// The object, as [`LET_GO`] has it.
     #[cfg(feature = "diagnostics")]
     object: usize,
@@ -1102,8 +1103,13 @@ impl Gone {
 
     /// [`Gone::attach`] under `key`: an object has one `Gone` for each key.
     fn attach_as(object: &ID3D12Resource, key: &windows::core::GUID, what: &'static str, shape: String) {
+        Self::watch(object, key, what, shape, None);
+    }
+
+    fn watch(object: &ID3D12Resource, key: &windows::core::GUID, what: &'static str, shape: String, rt_temp: Option<u64>) -> bool {
         let gone = Box::into_raw(Box::new(Gone {
             methods: &GONE_METHODS,
+            rt_temp,
             refs: AtomicU32::new(1),
             what,
             shape,
@@ -1117,7 +1123,9 @@ impl Gone {
         // of its own.
         if let Err(e) = unsafe { object.SetPrivateDataInterface(key, &unknown) } {
             tracing::warn!(error = %e, what, "noted host objects: one takes no private data; its end is not said");
+            return false;
         }
+        true
     }
 
     unsafe extern "system" fn query(
@@ -1151,6 +1159,10 @@ impl Gone {
         if left == 0 {
             // SAFETY: the last reference: made by `Box::into_raw` in `attach`.
             let gone = unsafe { Box::from_raw(this.cast::<Gone>()) };
+            if let Some(id) = gone.rt_temp {
+                crate::rt::temporary::released(id);
+                return left;
+            }
             #[cfg(feature = "diagnostics")]
             if gone.what == crate::shows::WHAT {
                 crate::shows::gone(gone.object, &gone.shape);
@@ -1168,6 +1180,12 @@ impl Gone {
         }
         left
     }
+}
+
+/// Separate from buffer logging and the placed heap's lifetime keeper.
+pub(crate) fn watch_rt_temp(object: &ID3D12Resource, id: u64) -> bool {
+    const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x78f2_7ba9_0f08_4b59_8497_b7a6_ef08_22d1);
+    Gone::watch(object, &KEY, "temporary RT build buffer", String::new(), Some(id))
 }
 
 /// The key of `crate::shows`'s [`Gone`] in an object's private data.
@@ -1302,14 +1320,72 @@ pub(crate) fn retire<T: 'static>(object: T) {
 /// Bounded background reaper for release-only GPU objects (upload buffers,
 /// shadow Arcs) whose `Drop` performs only COM `Release()` / memory free —
 /// never completion side effects such as `rt::Remake`.
-type ReleaseEntry = (u64, usize, Box<dyn std::any::Any + Send>);
+type ReleaseEntry = (u64, usize, Box<dyn ReleasePayload>);
 static RETIRED_RELEASE: Mutex<Vec<ReleaseEntry>> = Mutex::new(Vec::new());
-/// Approximate upload bytes currently queued in `larp-reaper`; batches that
-/// would push retained memory over `REAPER_BYTE_BUDGET` drop inline instead.
-static REAPER_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn release_fixes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "LARP_RELEASE_FIXES", "bounded release prefixes")
+}
+
+// LarpCity 5dcc8e5c: one completion stamp per group. Only split after that
+// submission has finished. Leave the original allocation with the inline tail.
+trait ReleasePayload: Send {
+    fn entries(&self) -> usize;
+    fn take_prefix(&mut self, count: usize) -> Option<Box<dyn ReleasePayload>>;
+}
+
+impl<T: Send> ReleasePayload for [T; 1] {
+    fn entries(&self) -> usize { 1 }
+    fn take_prefix(&mut self, _: usize) -> Option<Box<dyn ReleasePayload>> { None }
+}
+
+fn release_prefix<T>(items: &mut std::vec::IntoIter<T>, count: usize) -> std::vec::IntoIter<T> {
+    items.take(count).collect::<Vec<_>>().into_iter()
+}
+
+impl<T: Send + 'static> ReleasePayload for std::vec::IntoIter<T> {
+    fn entries(&self) -> usize { self.len() }
+
+    fn take_prefix(&mut self, count: usize) -> Option<Box<dyn ReleasePayload>> {
+        Some(Box::new(release_prefix(self, count)))
+    }
+}
+
+impl<A: Send + 'static, B: Send + 'static, C: Send + 'static> ReleasePayload
+    for (std::vec::IntoIter<A>, std::vec::IntoIter<B>, std::vec::IntoIter<C>)
+{
+    fn entries(&self) -> usize { self.0.len() + self.1.len() + self.2.len() }
+
+    fn take_prefix(&mut self, count: usize) -> Option<Box<dyn ReleasePayload>> {
+        let a = release_prefix(&mut self.0, count);
+        let b = release_prefix(&mut self.1, count - a.len());
+        let c = release_prefix(&mut self.2, count - a.len() - b.len());
+        Some(Box::new((a, b, c)))
+    }
+}
+
+// LarpCity 8d4bc75d: unknown backing sizes share the same allowance as
+// sized work. This bounds their count (at most 64), not their physical size.
 const REAPER_BYTE_BUDGET: usize = 64 * 1024 * 1024;
+const REAPER_ENTRY_BUDGET: usize = 4096;
+const MIN_ENTRY_BYTES: usize = 4096;
+const UNKNOWN_ENTRY_BYTES: usize = REAPER_BYTE_BUDGET / 64;
+
+#[derive(Clone, Copy, Default)]
+struct ReaperCharge {
+    entries: usize,
+    bytes: usize,
+}
+
+static REAPER_USED: Mutex<ReaperCharge> = Mutex::new(ReaperCharge { entries: 0, bytes: 0 });
+type ReaperBatch = (ReaperCharge, Vec<ReleaseEntry>);
 
 pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
+    retire_payload(bytes, [object]);
+}
+
+fn retire_payload(bytes: usize, object: impl ReleasePayload + 'static) {
     let started = STARTED.load(Ordering::Acquire);
     if started <= FINISHED.load(Ordering::Acquire) {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
@@ -1323,13 +1399,13 @@ pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
         .push((started, bytes, Box::new(object)));
 }
 
-fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<ReleaseEntry>)>> {
-    static TX: OnceLock<Option<std::sync::mpsc::SyncSender<(usize, Vec<ReleaseEntry>)>>> =
+fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<ReaperBatch>> {
+    static TX: OnceLock<Option<std::sync::mpsc::SyncSender<ReaperBatch>>> =
         OnceLock::new();
     TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<(usize, Vec<ReleaseEntry>)>(64);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<ReaperBatch>(64);
         std::thread::Builder::new()
-            .name("larp-reaper".into())
+            .name("vivid-reaper".into())
             .spawn(move || {
                 #[cfg(windows)]
                 unsafe {
@@ -1338,11 +1414,9 @@ fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<Releas
                     };
                     let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                 }
-                while let Ok((bytes, batch)) = rx.recv() {
+                while let Ok((charge, batch)) = rx.recv() {
                     drop(batch);
-                    if bytes != 0 {
-                        REAPER_BYTES.fetch_sub(bytes, Ordering::Relaxed);
-                    }
+                    return_charge(&REAPER_USED, charge);
                 }
             })
             .ok()
@@ -1354,7 +1428,7 @@ fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<Releas
 /// Drops what waited for submissions up to `finished`.
 /// `RETIRED` (which may hold completion actions like `rt::Remake`) is always
 /// dropped synchronously before returning; `RETIRED_RELEASE` (release-only COM
-/// uploads/shadows) is handed to the bounded `larp-reaper` worker when enabled
+/// uploads/shadows) is handed to the bounded `vivid-reaper` worker when enabled
 /// and within `REAPER_BYTE_BUDGET`, falling back to inline drop otherwise.
 fn bury(finished: u64) {
     let done: Vec<(u64, Retired)> = {
@@ -1381,60 +1455,169 @@ fn bury(finished: u64) {
         *retired = keep;
         done
     };
-    if release_done.is_empty() {
-        return;
-    }
-    let batch_bytes = release_done
-        .iter()
-        .fold(0usize, |acc, (_, b, _)| acc.saturating_add(*b));
-    if crate::perf_flags::opt_release_held()
-        && batch_bytes <= REAPER_BYTE_BUDGET
+    if !release_done.is_empty() && crate::perf_flags::opt_release_held()
         && let Some(tx) = reaper_tx()
     {
-        let prev = REAPER_BYTES.fetch_add(batch_bytes, Ordering::Relaxed);
-        if prev.saturating_add(batch_bytes) <= REAPER_BYTE_BUDGET {
-            if let Err(
-                std::sync::mpsc::TrySendError::Full((bytes, batch))
-                | std::sync::mpsc::TrySendError::Disconnected((bytes, batch)),
-            ) = tx.try_send((batch_bytes, release_done))
-            {
-                if bytes != 0 {
-                    REAPER_BYTES.fetch_sub(bytes, Ordering::Relaxed);
-                }
-                drop(batch);
-            }
-            return;
-        }
-        REAPER_BYTES.fetch_sub(batch_bytes, Ordering::Relaxed);
+        queue_releases(tx, &REAPER_USED, release_done, release_fixes());
     }
-    drop(release_done);
 }
 
-/// Immediately offloads an already-settled release-only object to `larp-reaper`
-/// when `LARP_OPT_RELEASE_HELD` is active and within budget; else drops inline.
-pub(crate) fn reap_now<T: Send + 'static>(bytes: usize, object: T) {
-    if crate::perf_flags::opt_release_held()
-        && bytes <= REAPER_BYTE_BUDGET
-        && let Some(tx) = reaper_tx()
-    {
-        let prev = REAPER_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        if prev.saturating_add(bytes) <= REAPER_BYTE_BUDGET {
-            let entry: ReleaseEntry = (0, bytes, Box::new(object));
-            if let Err(
-                std::sync::mpsc::TrySendError::Full((b, batch))
-                | std::sync::mpsc::TrySendError::Disconnected((b, batch)),
-            ) = tx.try_send((bytes, vec![entry]))
-            {
-                if b != 0 {
-                    REAPER_BYTES.fetch_sub(b, Ordering::Relaxed);
-                }
-                drop(batch);
+fn return_charge(budget: &Mutex<ReaperCharge>, charge: ReaperCharge) {
+    let mut used = budget.lock().unwrap_or_else(|e| e.into_inner());
+    used.entries -= charge.entries;
+    used.bytes -= charge.bytes;
+}
+
+/// Reserve against both queued and in-flight drops. Never send or run a
+/// destructor under the budget lock, including on full/disconnected queues.
+fn queue_releases(
+    tx: &std::sync::mpsc::SyncSender<ReaperBatch>,
+    budget: &Mutex<ReaperCharge>,
+    mut done: Vec<ReleaseEntry>,
+    fixes: bool,
+) {
+    let mut inline = Vec::new();
+    let mut charge = ReaperCharge::default();
+    let mut used = budget.lock().unwrap_or_else(|e| e.into_inner());
+    if fixes {
+        let mut admitted = Vec::new();
+        for (at, bytes, mut payload) in done {
+            let free_bytes = REAPER_BYTE_BUDGET - used.bytes - charge.bytes;
+            let free_entries = REAPER_ENTRY_BUDGET - used.entries - charge.entries;
+            let unit = if bytes == 0 { UNKNOWN_ENTRY_BYTES } else { MIN_ENTRY_BYTES };
+            let count = payload.entries();
+            let fit = count.min(free_entries).min(free_bytes / unit);
+            // A sized group keeps its entire byte charge even when split.
+            if fit == 0 || bytes > free_bytes {
+                inline.push((at, bytes, payload));
+                continue;
             }
+            if fit < count {
+                let Some(prefix) = payload.take_prefix(fit) else {
+                    inline.push((at, bytes, payload));
+                    continue;
+                };
+                inline.push((at, bytes, std::mem::replace(&mut payload, prefix)));
+            }
+            admitted.push((at, bytes, payload));
+            charge.entries += fit;
+            charge.bytes += bytes.max(fit * unit);
+        }
+        done = admitted;
+    } else {
+        // Original whole-batch admission, including zero-cost unknown sizes.
+        charge.bytes = done.iter().fold(0usize, |sum, (_, bytes, _)| sum.saturating_add(*bytes));
+        if charge.bytes > REAPER_BYTE_BUDGET - used.bytes {
+            drop(used);
             return;
         }
-        REAPER_BYTES.fetch_sub(bytes, Ordering::Relaxed);
     }
-    drop(object);
+    used.entries += charge.entries;
+    used.bytes += charge.bytes;
+    drop(used);
+    if !done.is_empty()
+        && let Err(
+            std::sync::mpsc::TrySendError::Full((charge, batch))
+            | std::sync::mpsc::TrySendError::Disconnected((charge, batch)),
+        ) = tx.try_send((charge, done))
+    {
+        return_charge(budget, charge);
+        drop(batch);
+    }
+    drop(inline);
+}
+
+/// LarpCity 6278aa3d: an already-settled burst uses the same fitting-prefix
+/// admission as completed groups. Only the bounded prefix moves on a split.
+pub(crate) fn reap_now<T: Send + 'static>(bytes: usize, object: Vec<T>) {
+    if !object.is_empty() && crate::perf_flags::opt_release_held()
+        && let Some(tx) = reaper_tx()
+    {
+        let entry: ReleaseEntry = (0, bytes, Box::new(object.into_iter()));
+        queue_releases(tx, &REAPER_USED, vec![entry], release_fixes());
+    }
+}
+
+#[cfg(test)]
+mod release_prefix_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc::sync_channel;
+
+    struct Probe(Arc<AtomicUsize>, Arc<Mutex<ReaperCharge>>);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            assert!(self.1.try_lock().is_ok());
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn unknown_prefix_shares_budget_with_in_flight_work() {
+        let budget = Arc::new(Mutex::new(ReaperCharge { entries: 1, bytes: MIN_ENTRY_BYTES }));
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let burst: Vec<_> = (0..65).map(|_| Probe(dropped.clone(), budget.clone())).collect();
+        let (tx, rx) = sync_channel(1);
+        queue_releases(&tx, &budget, vec![(0, 0, Box::new(burst.into_iter()))], true);
+        let (charge, batch) = rx.try_recv().unwrap();
+        assert_eq!((charge.entries, charge.bytes), (63, 63 * UNKNOWN_ENTRY_BYTES));
+        assert_eq!(dropped.load(Ordering::Relaxed), 2);
+        assert_eq!(budget.lock().unwrap().entries, 64);
+        drop(batch);
+        return_charge(&budget, charge);
+        assert_eq!(dropped.load(Ordering::Relaxed), 65);
+        assert_eq!(budget.lock().unwrap().bytes, MIN_ENTRY_BYTES);
+    }
+
+    #[test]
+    fn mixed_prefix_crosses_groups_and_keeps_full_size_charge() {
+        let budget = Arc::new(Mutex::new(ReaperCharge { entries: REAPER_ENTRY_BUDGET - 2, bytes: 0 }));
+        let counts = [(); 4].map(|_| Arc::new(AtomicUsize::new(0)));
+        let probe = |i: usize| Probe(counts[i].clone(), budget.clone());
+        let group = (vec![probe(0)].into_iter(), vec![probe(1), probe(2)].into_iter(), vec![probe(3)].into_iter());
+        let (tx, rx) = sync_channel(1);
+        queue_releases(&tx, &budget, vec![(42, 65536, Box::new(group))], true);
+        let (charge, batch) = rx.try_recv().unwrap();
+        assert_eq!((batch[0].0, charge.entries, charge.bytes), (42, 2, 65536));
+        assert_eq!(counts.each_ref().map(|n| n.load(Ordering::Relaxed)), [0, 0, 1, 1]);
+        drop(batch);
+        return_charge(&budget, charge);
+        assert_eq!(counts.each_ref().map(|n| n.load(Ordering::Relaxed)), [1; 4]);
+    }
+
+    #[test]
+    fn rejection_returns_charges_and_drops_outside_lock() {
+        let budget = Arc::new(Mutex::new(ReaperCharge::default()));
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = sync_channel(0);
+        let send = || {
+            let item = Probe(dropped.clone(), budget.clone());
+            queue_releases(&tx, &budget, vec![(0, 1, Box::new([item]))], true);
+        };
+        send();
+        drop(rx);
+        send();
+        let used = budget.lock().unwrap();
+        assert_eq!((used.entries, used.bytes, dropped.load(Ordering::Relaxed)), (0, 0, 2));
+    }
+
+    #[test]
+    fn oversized_group_does_not_block_later_entries_unless_disabled() {
+        for fixes in [false, true] {
+            let budget = Mutex::new(ReaperCharge::default());
+            let (tx, rx) = sync_channel(1);
+            let batch: Vec<ReleaseEntry> = vec![(1, usize::MAX, Box::new([1])), (2, 1, Box::new([2]))];
+            queue_releases(&tx, &budget, batch, fixes);
+            if fixes {
+                let (charge, batch) = rx.try_recv().unwrap();
+                assert_eq!((charge.entries, charge.bytes, batch[0].0), (1, MIN_ENTRY_BYTES, 2));
+            } else {
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
 }
 
 /// Objects [`retire`] dropped at once (no submission was running) and
@@ -1580,6 +1763,25 @@ pub(crate) fn log_removal_context() {
     if !flights.is_empty() {
         say_flights(&flights, "in the line at the removal", 0, true);
     }
+}
+
+/// The device-removed data with the lists of the flights in the line ([`Host::removal_data`]):
+/// each stopped list's marker texts are paired with its commands only for a list given here. A
+/// removal found where a list did not reset ([`fail`]) used to give none, so its report named
+/// no command. The line is only tried: held by another thread (or this one), no lists, as
+/// before.
+fn removal_data_of_line(host: &Host) -> String {
+    let line = match LINE.try_lock() {
+        Ok(line) => line,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return host.removal_data(&[]),
+    };
+    let flights = flights_of(&line);
+    let runs: Vec<_> = flights
+        .iter()
+        .flat_map(|f| f.order.iter().map(|&i| f.lists[i].host()))
+        .collect();
+    host.removal_data(&runs)
 }
 
 fn log_stall_removal_data(runs: &[&HostList]) {
@@ -2039,7 +2241,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
             // submitting thread does. Collect DRED here too, or that first
             // failure loses the fault address and command-list breadcrumbs.
             if dred_on() && !has_dred_report(&text) {
-                text.push_str(&host.removal_data(&[]));
+                text.push_str(&removal_data_of_line(host));
             }
             log_removal_context();
             let stopped = std::mem::take(&mut *STOPPED_PIXEL_PROGRAMS.lock().unwrap_or_else(|e| e.into_inner()));
@@ -2117,6 +2319,24 @@ fn vkd3d_reports_faults() -> Option<String> {
 /// The host GPU, created on first use; `None` without one (a run then
 /// behaves as before: nothing executes).
 static HOST: OnceLock<Option<Host>> = OnceLock::new();
+
+pub struct AdapterInfo {
+    pub name: String,
+    pub vendor: u32,
+    pub dedicated_bytes: usize,
+}
+
+/// The adapter selected by the renderer, including its dedicated DXGI memory.
+pub fn adapter_info() -> Option<AdapterInfo> {
+    let host = host()?;
+    let desc = unsafe { host.adapter.as_ref()?.GetDesc1() }.ok()?;
+    let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+    Some(AdapterInfo {
+        name: String::from_utf16_lossy(&desc.Description[..end]).trim().to_owned(),
+        vendor: desc.VendorId,
+        dedicated_bytes: desc.DedicatedVideoMemory,
+    })
+}
 
 pub(crate) fn host() -> Option<&'static Host> {
     HOST.get_or_init(|| match create() {
@@ -2254,7 +2474,7 @@ fn create() -> windows::core::Result<Host> {
         // Under Wine (Proton, vkd3d-proton on RADV) an AMD card's lists of `LARP_NO_LIVE_QUADS`
         // (the default one and the learned one) work around Windows' driver compiler, which is
         // not there; their form shows coloured spots on lights and glass (issue 632; upstream
-        // an upstream issue, 1087, took them off under Wine too). Unset there means off, before
+        // larpcity/larp issue 1087 took them off under Wine too). Unset there means off, before
         // the first translation reads it. Set here, not in larp-shader, so that the shader cache
         // keys of Windows stay as they were.
         if is_amd && on_wine() && std::env::var_os("LARP_NO_LIVE_QUADS").is_none() {
@@ -2301,7 +2521,7 @@ fn create() -> windows::core::Result<Host> {
                 tracing::warn!(
                     driver = %driver,
                     generation = generation.map_or("", crate::amdgen::AmdGen::name),
-                    "host device: the AMD driver is older than those larp-amd is tested with (it offers no byte offset views on this card; Adrenalin 26.11 does): update it (AMD Software: Adrenalin Edition). The RX 6000 workarounds stay off on this card"
+                    "host device: the AMD driver is older than those tested with VIvid (it offers no byte offset views on this card; Adrenalin 26.11 does): update it (AMD Software: Adrenalin Edition). The RX 6000 workarounds stay off on this card"
                 );
             }
         }
@@ -2769,7 +2989,7 @@ pub(crate) fn compile(
         D3DCompile(
             source.as_ptr().cast(),
             source.len(),
-            windows::core::s!("larp"),
+            windows::core::s!("VIvid"),
             None,
             None,
             entry,
@@ -3110,6 +3330,9 @@ fn record_twin_copy(
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::stall::remove_after_s().is_some() || std::env::var_os("LARP_D3D12_DRED").is_some())
+}
+pub(crate) fn track_heap_addresses() -> bool {
+    cfg!(feature = "diagnostics") || dred_on()
 }
 
 /// Indirect mesh dispatches since the last frame line: the largest group
@@ -6098,16 +6321,16 @@ fn late_helper() {
 fn late_threads() {
     static HELPER: std::sync::Once = std::sync::Once::new();
     HELPER.call_once(|| {
-        if let Err(e) = std::thread::Builder::new().name("larp-late-wait".into()).spawn(late_helper) {
+        if let Err(e) = std::thread::Builder::new().name("vivid-late-wait".into()).spawn(late_helper) {
             tracing::warn!(error = %e, "submissions: no thread to look at what queues hold once flights land");
         }
         // Without it landed lists would never come back for reuse.
-        if let Err(e) = std::thread::Builder::new().name("larp-land".into()).spawn(lander) {
+        if let Err(e) = std::thread::Builder::new().name("vivid-land".into()).spawn(lander) {
             fail(format_args!("no thread to reset the lists of landed submissions: {e}"));
         }
         tracing::debug!("submissions: sent to the card without a wait for each, landed by a thread of their own");
         // Without it nothing would ever land.
-        if let Err(e) = std::thread::Builder::new().name("larp-relay".into()).spawn(relay_worker) {
+        if let Err(e) = std::thread::Builder::new().name("vivid-relay".into()).spawn(relay_worker) {
             fail(format_args!("no thread to land submissions sent ahead: {e}"));
         }
     });
@@ -6926,11 +7149,11 @@ impl Host {
             .as_ref()?;
         WATCH.call_once(|| {
             for queue in [crate::queues::GRAPHICS, crate::queues::COMPUTE] {
-                let name = format!("larp-card-clock-{}", crate::queues::name(queue));
+                let name = format!("vivid-card-clock-{}", crate::queues::name(queue));
                 if let Err(e) = std::thread::Builder::new().name(name).spawn(move || card_clock_watch(clock, queue)) {
                     tracing::warn!(error = %e, "card's clock: no thread; its idle times stay 0");
                 }
-                let name = format!("larp-card-clock-{}-held", crate::queues::name(queue));
+                let name = format!("vivid-card-clock-{}-held", crate::queues::name(queue));
                 if let Err(e) = std::thread::Builder::new().name(name).spawn(move || card_clock_held(clock, queue)) {
                     tracing::warn!(error = %e, "card's clock: no thread; its held times stay 0");
                 }
@@ -7149,7 +7372,10 @@ impl Host {
                 }
             }
             if !pieces.is_empty() || !retired_up.is_empty() || !retired_shadows.is_empty() {
-                retire_release(retired_bytes, (pieces, retired_up, retired_shadows));
+                // Copy lengths cannot bound the backing storage of pieces or shadows.
+                let unknown = !pieces.is_empty() || !retired_shadows.is_empty();
+                let bytes = if unknown && release_fixes() { 0 } else { retired_bytes };
+                retire_payload(bytes, (pieces.into_iter(), retired_up.into_iter(), retired_shadows.into_iter()));
             }
         }
         if owned.is_empty() {
@@ -7199,7 +7425,7 @@ impl Host {
             held.push(send.copy);
         }
         if !retired_up.is_empty() {
-            retire_release(retired_bytes, retired_up);
+            retire_payload(retired_bytes, retired_up.into_iter());
         }
         keep_small(number, (lease, list), held);
     }
@@ -10333,7 +10559,7 @@ impl Host {
         // Where the card's compare list goes: it is sent in an ExecuteCommandLists call of its
         // own (below). Promoted to COPY_DEST by an earlier list of the same call, a buffer it
         // reads as a root SRV is in an invalid state (debug layer id 538), which removes the
-        // device on RDNA 2 right after entering the world (from another tree, GPL-3.0).
+        // device on RDNA 2 right after entering the world (MrEikka/jaxe v2026.12.06.14, GPL-3.0).
         let check_at = card.as_ref().and_then(|c| c.check.as_ref()).map(|_| lists.len());
         if let Some(check) = card.as_ref().and_then(|c| c.check.clone()) {
             lists.push(Some(check));
@@ -10647,6 +10873,8 @@ impl Host {
         if crate::host::late() {
             crate::shadow::relay_fetched(*QUEUE_ORDER.lock().unwrap_or_else(|e| e.into_inner()));
         }
+        // LarpCity 8bd4dbea: no separate early heap upload queue in this tree.
+        // Both this path and the relay collect completed releases outside the guard.
         // What waited for this submission goes once the submission lock is
         // let go (the drops need no lock of ours, and no other submission
         // need wait for them), and still before the caller hears that the
@@ -10706,8 +10934,8 @@ impl Host {
                 text.push_str(&crate::descriptor::host::near_heaps(va));
                 text.push_str(&crate::sparse::near(va));
                 text.push_str(&crate::rt::near(va));
-                #[cfg(feature = "diagnostics")]
                 text.push_str(&crate::heaps::near(va));
+                text.push_str(&crate::poolheap::near(va));
             }
             // The plain output: the extended one (with marker texts) came
             // back without stopped lists on this host.
@@ -14023,6 +14251,7 @@ impl Meter {
                 making = crate::pipeline::making(),
             );
             crate::cardzones::report();
+            crate::rt::report_reuse();
             crate::foldsends::report();
             crate::shadow::memory_line();
             if let Some(report) = ON_EVERY_REPORT.get() {
@@ -14056,7 +14285,7 @@ impl Meter {
         *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((hwnd.0 as usize, text));
         SETTER.call_once(|| {
             let _ = std::thread::Builder::new()
-                .name("larp-caption".into())
+                .name("vivid-caption".into())
                 .spawn(|| {
                     loop {
                         let next = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -14694,6 +14923,15 @@ impl Host {
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
             .is_some_and(|d| d.VendorId == 0x1002)
+    }
+
+    /// Native driver identity for the warm pipeline manifest.
+    pub(crate) fn pipeline_driver(&self) -> Option<String> {
+        let adapter = self.adapter.as_ref()?;
+        // SAFETY: the host holds the adapter for both queries.
+        let desc = unsafe { adapter.GetDesc1() }.ok()?;
+        let version = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()?;
+        Some(format!("{}:{}:{}:{}:{version}", desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision))
     }
 
     /// The host adapter's PCI vendor and device id, if the adapter can say.
@@ -15443,7 +15681,7 @@ pub(crate) fn transition(
 fn window(width: u32, height: u32) -> windows::core::Result<HWND> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("larp-window".into())
+        .name("vivid-window".into())
         .spawn(move || {
             let made = make_window(width, height);
             let ok = made.is_ok();
@@ -15703,7 +15941,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("larp"),
+            w!("VIvid"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

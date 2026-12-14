@@ -1,4 +1,4 @@
-//! `larp zip-logs`: bundles the latest logs and settings into a single `.zip`
+//! `VIvid.exe zip-logs`: bundles the latest logs and settings into a single `.zip`
 //! with the Windows username stripped out for safe bug reporting.
 
 use std::fs::{self, File};
@@ -136,7 +136,7 @@ fn write_zip(dest: &Path, entries: &[(String, Vec<u8>)]) -> Result<()> {
 }
 
 pub fn run() -> Result<()> {
-    let exe = std::env::current_exe().context("locating larp.exe")?;
+    let exe = std::env::current_exe().context("locating VIvid.exe")?;
     let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));
     let root = bin_dir.parent().unwrap_or(bin_dir);
 
@@ -145,11 +145,11 @@ pub fn run() -> Result<()> {
     // one (the same version the `--version` line prints).
     entries.push((
         "version.txt".to_owned(),
-        format!("larp {}\n", option_env!("LARP_VERSION").unwrap_or("source")).into_bytes(),
+        format!("VIvid {}\n", option_env!("LARP_VERSION").unwrap_or("source")).into_bytes(),
     ));
     let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
 
-    // 1. logs\*.log beside larp
+    // 1. logs\*.log beside VIvid
     for dir in [root.join("logs"), bin_dir.join("logs")] {
         if let Ok(rd) = fs::read_dir(&dir) {
             for ent in rd.flatten() {
@@ -203,7 +203,7 @@ pub fn run() -> Result<()> {
     } else {
         root.to_path_buf()
     };
-    let zip_path = out_dir.join(format!("larp-logs-{stamp}.zip"));
+    let zip_path = out_dir.join(format!("vivid-logs-{stamp}.zip"));
     write_zip(&zip_path, &entries)?;
 
     for (name, _) in &entries {
@@ -228,11 +228,11 @@ mod encoding_tests {
     fn a_utf16_play_log_is_included_and_redacted() {
         let user = std::env::var("USERNAME").expect("USERNAME, which the redaction reads");
         assert!(user.len() >= 2, "a USERNAME the redaction acts on");
-        let text = format!(r"INFO mods: C:\Users\{user}\Larp\bin\larp.exe")
+        let text = format!(r"INFO mods: C:\Users\{user}\VIvid\bin\VIvid.exe")
             + "\r\nERROR device removed\r\n";
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        let dir = std::env::temp_dir().join(format!("larp-ziplogs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vivid-ziplogs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a scratch folder");
         let path = dir.join("play.log");
         std::fs::write(&path, &bytes).expect("the log written");
@@ -243,7 +243,7 @@ mod encoding_tests {
         let got = String::from_utf8(entries[0].1.clone()).expect("UTF-8 in the zip");
         assert_eq!(
             got,
-            r"INFO mods: C:\Users\<user>\Larp\bin\larp.exe".to_owned()
+            r"INFO mods: C:\Users\<user>\VIvid\bin\VIvid.exe".to_owned()
                 + "\r\nERROR device removed\r\n"
         );
     }

@@ -259,7 +259,21 @@ pub(super) fn idle_lds_reads(c: &Container) -> bool {
 }
 
 fn idle_lds_reads_of(h: u64) -> bool {
-    IDLE_LDS_READS.contains(&h)
+    static EXTRA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    idle_lds_enabled(h, *EXTRA.get_or_init(|| std::env::var("LARP_SHADER_EXTRA_IDLE_LDS").as_deref() != Ok("0")))
+}
+
+fn idle_lds_enabled(h: u64, extra: bool) -> bool {
+    IDLE_LDS_READS.contains(&h) && (extra || !matches!(h, 0xcbf9b65f2249ba96 | 0xbad01f53f53248e5))
+}
+
+#[test]
+fn plane_shot_and_water_culling_have_switchable_idle_reads() {
+    for h in [0xcbf9b65f2249ba96, 0xbad01f53f53248e5] {
+        assert!(idle_lds_enabled(h, true));
+        assert!(!idle_lds_enabled(h, false));
+    }
+    assert!(idle_lds_enabled(0xf8f50ab85e7b10bb, false));
 }
 
 /// Programs that are one console wave per group and keep wave-uniform data in VGPRs: the

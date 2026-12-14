@@ -46,14 +46,18 @@ pub enum ShaderError {
 /// [`emit::rules_for`]), each as its tokens without comments, doc comments
 /// and `#[cfg(test)]` items (`build.rs`, `src_hash.rs`). A rebuild that
 /// changed no token of the code keeps them (the fork larp-amd, 4436f8f1);
-/// a change to comments, documentation or tests alone does too.
+/// a change to comments, documentation or tests alone does too. This
+/// digest projects out the experimental optimizer code so the default
+/// settings keep their cache keys. Enabled passes also key on the full digest.
 pub const SOURCES: &str = env!("LARP_SHADER_SOURCES");
 
 /// How many files [`SOURCES`] is the digest of.
 pub const SOURCE_FILES: &str = env!("LARP_SHADER_SOURCE_FILES");
 
 /// The switches the translation of a shader reads (`LARP_...`): part of
-/// what a kept translation was made with.
+/// what a kept translation was made with. The experimental optimizer
+/// switches are represented by `emit::shader_opt()` instead so disabled
+/// switches add no bytes to the key.
 pub const SWITCHES: &[&str] = &[
     "LARP_BVH_FENCES",
     "LARP_DEFER_DISCARDS",
@@ -75,7 +79,7 @@ mod src_hash;
 
 #[cfg(test)]
 mod src_hash_tests {
-    use super::src_hash::{canonical, digest};
+    use super::src_hash::{canonical, default_digest, digest};
 
     /// The files build.rs keys on, in its order: sorted in each folder,
     /// folders where they sort, without the rules' data files.
@@ -102,7 +106,8 @@ mod src_hash_tests {
         keyed(root, std::path::Path::new("src"), &mut files);
         assert!(files.iter().any(|f| f.ends_with("emit/lower.rs")));
         assert!(!files.iter().any(|f| f.to_string_lossy().replace('\\', "/").contains("emit/by_hash/")));
-        assert_eq!(digest(root, &files).unwrap(), super::SOURCES);
+        assert_eq!(default_digest(root, &files).unwrap(), super::SOURCES);
+        assert_eq!(digest(root, &files).unwrap(), env!("LARP_SHADER_EXPERIMENTAL_SOURCES"));
     }
 
     const CODE: &str = "pub fn f(a: u32) -> u32 {\n    a + 1\n}\n";

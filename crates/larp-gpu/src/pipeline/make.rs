@@ -164,7 +164,33 @@ impl Pending {
         // asked for already ([`drawn_before`]).
         let drawn = !self.computes() && drawn_before(&self.key);
         let warming = !self.computes() && !drawn && self.asked.load(Ordering::Relaxed) == u64::MAX;
-        let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
+        use super::manifest::{self, Mode, Warm};
+        let expected = if warming { manifest::expected(&self.key) } else { None };
+        let decision = manifest::warm_decision(
+            manifest::mode(),
+            warming,
+            expected.is_some(),
+            expected.as_deref().is_some_and(super::blobs::on_disk),
+        );
+        let describe = |warm| {
+            if manifest::mode() == Mode::Off || self.computes() {
+                return super::blobs::unless_on_disk(warm, host);
+            }
+            let _ = super::blobs::take_last_name();
+            let (made, passed) = super::blobs::unless_on_disk(warm, host);
+            let name = super::blobs::take_last_name();
+            if warm && decision == Warm::Verify {
+                if let Some(expected) = expected.as_deref() {
+                    manifest::verified(&self.key, expected, name.as_deref());
+                }
+            }
+            match name {
+                Some(name) if made.is_some() || passed => manifest::note(&self.key, &name),
+                _ => manifest::forget(&self.key),
+            }
+            (made, passed)
+        };
+        let (mut made, passed) = if decision == Warm::Skip { (None, true) } else { describe(warming) };
         if passed {
             let released = {
                 let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -176,12 +202,16 @@ impl Pending {
                 !asked
             };
             if released {
+                if decision == Warm::Skip {
+                    manifest::SKIPPED.fetch_add(1, Ordering::Relaxed);
+                    super::blobs::PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+                }
                 let (lock, done) = &DONE;
                 let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
                 done.notify_all();
                 return;
             }
-            made = host();
+            made = describe(false).0;
         }
         let compute = made.is_some() && self.computes();
         if drawn && made.is_some() {
@@ -886,7 +916,7 @@ fn tell_episode() {
 fn feeder() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        let spawned = std::thread::Builder::new().name("larp-watchdog-feed".into()).spawn(|| {
+        let spawned = std::thread::Builder::new().name("vivid-watchdog-feed".into()).spawn(|| {
             let mut fed = false;
             loop {
                 std::thread::sleep(Duration::from_millis(500));
@@ -1175,8 +1205,9 @@ fn listed() {
     hold_drawn();
     let _ = HELD_FROM.set(Instant::now());
     HOLD.store(true, Ordering::Relaxed);
-    let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("vivid-pipelines-listed".into()).spawn(|| {
         let began = Instant::now();
+        super::manifest::load();
         let list = super::created::list();
         let bytes = super::created::container_bytes();
         let mut stored = super::created::ListedShaders::new(&bytes);
@@ -1340,11 +1371,13 @@ fn progress() {
     const SHOWN_FROM: u64 = 10;
     let drawn = hold_drawn();
     let (counted, done) = if drawn { (&FIRST_WAITING, &FIRST_FINISHED) } else { (&WAITING, &FINISHED) };
-    let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("vivid-pipelines-progress".into()).spawn(move || {
         // What was finished when the batch began, and since when the queue is empty.
         let mut batch_from = done.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
-        let mut shown: Option<(u64, u64)> = None;
+        let mut shown = None;
+        let mut samples = VecDeque::new();
+        let mut shown_since = None;
         // After a `drawn` hold: when it ended, and all that was finished then.
         let mut background: Option<(Instant, u64)> = None;
         loop {
@@ -1396,17 +1429,33 @@ fn progress() {
                 }
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = done.load(Ordering::Relaxed);
+                    samples.clear();
+                    shown_since = None;
                     if shown.take().is_some() {
                         crate::overlay::hide_top();
+                        tell_launcher(0, 0, None);
                     }
                     continue;
                 }
             } else {
                 empty_since = None;
             }
-            if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
-                shown = Some((made, of));
-                crate::overlay::show_at_top(progress_panel(made, of));
+            if hold || of >= SHOWN_FROM {
+                let now = Instant::now();
+                let elapsed = now.duration_since(*shown_since.get_or_insert(now));
+                samples.push_back((now, made));
+                while samples.front().is_some_and(|&(time, _)| now.duration_since(time) > Duration::from_secs(20)) {
+                    samples.pop_front();
+                }
+                let minutes = samples.front().and_then(|&(time, count)| {
+                    estimate_minutes(waiting, made.saturating_sub(count), now.duration_since(time))
+                });
+                tell_launcher(made, of, minutes);
+                let panel = progress_panel(made, of, minutes, elapsed);
+                if shown.as_ref() != Some(&panel) {
+                    crate::overlay::show_at_top(panel.clone());
+                    shown = Some(panel);
+                }
             }
         }
     });
@@ -1416,9 +1465,49 @@ fn progress() {
     }
 }
 
-/// The progress panel: the count, a bar under it, and what to do meanwhile.
-fn progress_panel(made: u64, of: u64) -> crate::overlay::vivid::Drawing {
-    use crate::overlay::vivid::{Drawing, Size, Values, colour};
+/// The VIvid launcher's progress file (`VIVID_PROGRESS_FILE`, set by the launcher): `made of minutes` while
+/// pipelines are made, `0 0 -` once the box is gone. Written at most once a second; errors are ignored.
+fn tell_launcher(made: u64, of: u64, minutes: Option<u64>) {
+    static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let Some(path) = PATH.get_or_init(|| std::env::var_os("VIVID_PROGRESS_FILE").map(Into::into)) else {
+        return;
+    };
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let done = of == 0;
+    if !done && last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        return;
+    }
+    *last = Some(Instant::now());
+    let minutes = minutes.map_or_else(|| "-".to_owned(), |m| m.to_string());
+    let _ = std::fs::write(path, format!("{made} {of} {minutes}\n"));
+}
+
+fn estimate_minutes(remaining: u64, completed: u64, elapsed: Duration) -> Option<u64> {
+    if completed == 0 || elapsed.is_zero() {
+        return None;
+    }
+    let minutes = remaining as f64 * elapsed.as_secs_f64() / (completed as f64 * 60.0);
+    Some((minutes.ceil() as u64).max(1))
+}
+
+/// The tip beside the count, in the user's words: from the cache one line; a first compile shows the
+/// crash warning, and once a rate is known it takes turns (6 s each) with the time it will take.
+fn progress_tip(from_cache: bool, minutes: Option<u64>, elapsed: Duration) -> String {
+    if from_cache {
+        return "Loading pipelines from cache.".to_owned();
+    }
+    match minutes {
+        Some(minutes) if elapsed.as_secs() / 6 % 2 == 1 => {
+            format!("Loading pipelines for the first time. This will take ~{minutes} mins, please let it finish.")
+        }
+        _ => "First time compiling pipelines - you might encounter crashes at first launch.".to_owned(),
+    }
+}
+
+/// The progress panel: a bar above the tip and count.
+fn progress_panel(made: u64, of: u64, minutes: Option<u64>, elapsed: Duration) -> crate::overlay::vivid::Drawing {
+    use crate::overlay::vivid::{Drawing, PIPELINE_ROW_SIZE, PIPELINE_ROW_WIDTH, Size, Values, colour, text_width};
     // Mostly taken from the cache (a start after the first, or an update that kept the shaders): said so, so a
     // load is not taken for a compile (from another tree (GPL-3.0)).
     let (loaded, made_blobs) = (
@@ -1427,21 +1516,20 @@ fn progress_panel(made: u64, of: u64) -> crate::overlay::vivid::Drawing {
     );
     let from_cache = loaded > 0 && loaded * 2 >= made_blobs.max(1);
     let title = if from_cache { "Loading pipelines from the cache" } else { larp_core::i18n::text("overlay.compiling_pipelines") };
-    let hint: &str = if from_cache {
-        "From the cache: quick, nothing is compiled."
-    } else {
-        "Compiled once; after an update 15+ minutes."
-    };
+    let count = format!("{made} / {of}");
+    let width = PIPELINE_ROW_WIDTH - text_width(&count, PIPELINE_ROW_SIZE, 0.0) - 8.0;
+    let hint = progress_tip(from_cache, minutes, elapsed);
     let share = if of == 0 { 1.0 } else { made as f32 / of as f32 };
     Drawing {
         size: Size::PipelineProgress,
         values: Values {
             texts: vec![
                 ("title", title.into(), None),
-                ("count", format!("{made} / {of}"), None),
-                ("hint", hint.into(), None),
+                ("count", count, None),
+                ("hint", hint, None),
             ],
-            meters: vec![("progress", share, colour::ORANGE)],
+            text_layouts: vec![("hint", 20.0, width, PIPELINE_ROW_SIZE)],
+            meters: vec![("progress", share, colour::STEP3)],
             ..Values::default()
         },
     }
@@ -1530,7 +1618,7 @@ const MAKING: u8 = 3;
 
 /// How far into a lane [`take_queued`] looks for a pipeline whose new
 /// shaders no other worker is compiling: a material's variants run to more
-/// than 64 in the world's load (an upstream model of the queue over 22,882
+/// than 64 in the world's load (larpcity's model of the queue over 22,882
 /// pipelines left 441 such starts at 64, 4 at 256).
 const SCAN: usize = 256;
 
@@ -1547,6 +1635,8 @@ struct Queue {
     /// Of those, the ones the first pipeline is still being made with, and
     /// by which worker: until that worker asks again ([`Queue::done`]).
     compiling: Vec<(usize, usize)>,
+    commit_checks: u64,
+    commit_throttled: bool,
 }
 
 /// The first entry of `lane` that still stands at `state`, taken off it.
@@ -1562,7 +1652,7 @@ fn take_at(lane: &mut VecDeque<Arc<Pending>>, state: u8) -> Option<Arc<Pending>>
 /// comes with and reuses it for every later one, and the title creates a
 /// material's variants one after another, so workers taking them in order
 /// start pipelines whose shader is still being compiled elsewhere, and the
-/// driver compiles it again (an upstream issue, 4434: 5,943 such starts of 22,882
+/// driver compiles it again (larpcity #4434: 5,943 such starts of 22,882
 /// pipelines with 12 workers on NVIDIA with a cold driver cache, 7 with
 /// this, and 14 % less process time). Only the order changes, never what is
 /// made.
@@ -1602,7 +1692,41 @@ impl Queue {
             requested: VecDeque::new(),
             started: BTreeSet::new(),
             compiling: Vec::new(),
+            commit_checks: 0,
+            commit_throttled: false,
         }
+    }
+
+    /// From another tree (GPL-3.0): sample Windows commit headroom every
+    /// 16 checks during bulk compilation. Pause extra workers below 4 GiB
+    /// and resume them at 6 GiB.
+    fn low_commit_headroom(&mut self) -> bool {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+        const LOW_BYTES: u64 = 4 << 30;
+        const RESUME_BYTES: u64 = 6 << 30;
+        const SAMPLE_STRIDE: u64 = 16;
+
+        if !self.commit_throttled {
+            let sample = self.commit_checks.is_multiple_of(SAMPLE_STRIDE);
+            self.commit_checks = self.commit_checks.wrapping_add(1);
+            if !sample {
+                return false;
+            }
+        }
+        let mut mem = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        // SAFETY: the buffer is initialized and dwLength gives its size.
+        let queried = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0;
+        let limit = if self.commit_throttled { RESUME_BYTES } else { LOW_BYTES };
+        let throttle = queried && mem.ullAvailPageFile < limit;
+        if throttle && !self.commit_throttled {
+            tracing::warn!(
+                avail_mb = mem.ullAvailPageFile >> 20,
+                "host pipeline workers: low Windows commit headroom; throttling bulk compilation to 2 workers"
+            );
+        }
+        self.commit_throttled = throttle;
+        throttle
     }
 
     /// Worker `worker` made what it took last (or leaves): its shaders are
@@ -1755,6 +1879,17 @@ fn next(index: usize, workers: usize) -> Option<(Arc<Pending>, bool)> {
             queue.done(index);
             return None;
         }
+        if index >= 2
+            && (holding_input() || AT_PHASES.load(Ordering::Relaxed))
+            && queue.low_commit_headroom()
+        {
+            // Release the lock before waiting and leave jobs in the queue for workers 0 and 1.
+            queue.done(index);
+            drop(queue);
+            std::thread::sleep(Duration::from_millis(100));
+            queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+            continue;
+        }
         if let Some(job) = queue.pop(role == Role::Any, index) {
             return Some(job);
         }
@@ -1803,7 +1938,7 @@ fn workers() -> bool {
         let workers = worker_count();
         for i in 0..workers {
             let spawned = std::thread::Builder::new()
-                .name(format!("larp-pipelines-{i}"))
+                .name(format!("vivid-pipelines-{i}"))
                 .spawn(move || {
                     use windows::Win32::System::Threading::{
                         GetCurrentThread, GetCurrentThreadId, OpenThread, SetThreadPriority,
@@ -1892,6 +2027,9 @@ fn say_drained() {
             kept_drawn_before = KEPT_DRAWN.load(Ordering::Relaxed),
             kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
             released_unasked = RELEASED.load(Ordering::Relaxed),
+            manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
+            manifest_checked = super::manifest::CHECKED.load(Ordering::Relaxed),
+            manifest_mismatched = super::manifest::MISMATCHED.load(Ordering::Relaxed),
             not_made_blob_on_disk = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
             lasting_waits_kept = KEPT[0].load(Ordering::Relaxed),
             lasting_waits_lost = KEPT[1].load(Ordering::Relaxed),
@@ -2058,6 +2196,33 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipeline_tips_are_the_full_texts_and_take_turns() {
+        use crate::overlay::vivid::{PIPELINE_ROW_SIZE, PIPELINE_ROW_WIDTH, text_width};
+        let warning = "First time compiling pipelines - you might encounter crashes at first launch.";
+        let estimate = "Loading pipelines for the first time. This will take ~12 mins, please let it finish.";
+        let (first, second) = (Duration::ZERO, Duration::from_secs(6));
+        assert_eq!(progress_tip(true, Some(12), second), "Loading pipelines from cache.");
+        assert_eq!(progress_tip(false, None, second), warning);
+        assert_eq!(progress_tip(false, Some(12), first), warning);
+        assert_eq!(progress_tip(false, Some(12), second), estimate);
+        assert_eq!(progress_tip(false, Some(12), Duration::from_secs(12)), warning);
+        // Both fit in full beside the widest count.
+        let room = PIPELINE_ROW_WIDTH - text_width("107356 / 107356", PIPELINE_ROW_SIZE, 0.0) - 8.0;
+        assert!(text_width(estimate, PIPELINE_ROW_SIZE, 0.0) <= room);
+        assert!(text_width(warning, PIPELINE_ROW_SIZE, 0.0) <= room);
+    }
+
+    #[test]
+    fn pipeline_estimates_round_up_and_require_a_rate() {
+        let window = Duration::from_secs(20);
+        assert_eq!(estimate_minutes(100, 0, window), None);
+        assert_eq!(estimate_minutes(100, 1, Duration::ZERO), None);
+        assert_eq!(estimate_minutes(100, 20, window), Some(2));
+        assert_eq!(estimate_minutes(120, 20, window), Some(2));
+        assert_eq!(estimate_minutes(1, 20, window), Some(1));
+    }
 
     #[test]
     fn parse_wait_budget_handles_opt_in_values() {

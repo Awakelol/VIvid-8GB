@@ -1,0 +1,34 @@
+/* Pages other than Home: only the design's own pieces (tokens, tiles, cards, buttons) arranged per page. */
+[hidden] { display: none !important; }
+.page { display: none; flex-direction: column; gap: 18px; flex: 1 0 auto; }
+[data-page="home"] .page[data-page-of="home"], [data-page="settings"] .page[data-page-of="settings"],
+[data-page="pccheck"] .page[data-page-of="pccheck"], [data-page="updates"] .page[data-page-of="updates"],
+[data-page="report"] .page[data-page-of="report"], [data-page="about"] .page[data-page-of="about"] { display: flex; }
+.grid1 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.card-plain { display: flex; flex-direction: column; gap: 12px; padding: 20px 24px; background: var(--surface); border: 1px solid var(--line); }
+.card-plain p { margin: 0; color: var(--text-2); line-height: 1.6; }
+.notes { margin: 0; max-height: 300px; overflow: auto; white-space: pre-wrap; font-family: var(--font); font-size: var(--fs-m); color: var(--text-2); }
+.error-line { padding: 10px 14px; border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger); font-size: var(--fs-m); overflow-wrap: anywhere; }
+.crash p { overflow-wrap: anywhere; }
+.check .muted.small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button { font-family: var(--font); cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+/* Running (opened while the game runs): the sidebar shows STOP and RUNNING, Home keeps the ready layout (design README). */
+[data-running="true"] .play { background: transparent; color: var(--accent-text); box-shadow: none; }
+[data-running="true"] .play .ico-play { display: none; }
+[data-running="true"] .play .ico-stop { display: block; }
+[data-running="true"] .status .dot { background: var(--accent); color: var(--accent); }
+
+.setting .seg { flex: none; flex-direction: row; margin: 0; gap: 3px; }
+.setting .seg-btn { flex: none; height: 30px; padding: 0 7px; white-space: nowrap; letter-spacing: normal; }
+.setting .muted.small { white-space: normal; }
+#before-game-status:empty { display: none; }
+.release { min-width: 0; overflow-wrap: anywhere; }
+#show-notes { align-self: flex-start; }
+.notes ul { margin: 0; padding-left: 18px; }
+.notes .label { display: block; }
+@media (max-width: 1120px) {
+  .setting { padding: 12px; gap: 8px; }
+  .setting .muted.small { font-size: var(--fs-xs); letter-spacing: -0.25px; }
+  .setting .seg-btn { padding: 0 4px; font-size: var(--fs-xs); }
+}

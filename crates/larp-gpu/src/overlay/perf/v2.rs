@@ -51,28 +51,28 @@ pub(super) fn size_from_env() -> Size {
 /// Colours by the design's scales.
 fn fps_colour(fps: f32) -> u32 {
     match fps {
-        f if f >= 55.0 => colour::YELLOW,
-        f if f >= 28.0 => colour::AMBER,
-        f if f >= 15.0 => colour::ORANGE,
-        _ => colour::RED,
+        f if f >= 55.0 => colour::STEP1,
+        f if f >= 28.0 => colour::STEP2,
+        f if f >= 15.0 => colour::STEP3,
+        _ => colour::STEP4,
     }
 }
 
 fn ms_colour(ms: f32) -> u32 {
     match ms {
-        m if m <= 16.7 => colour::YELLOW,
-        m if m <= 33.3 => colour::AMBER,
-        m if m <= 80.0 => colour::ORANGE,
-        _ => colour::RED,
+        m if m <= 16.7 => colour::STEP1,
+        m if m <= 33.3 => colour::STEP2,
+        m if m <= 80.0 => colour::STEP3,
+        _ => colour::STEP4,
     }
 }
 
 fn load_colour(share: f32) -> u32 {
     match share {
-        s if s < 0.70 => colour::YELLOW,
-        s if s < 0.85 => colour::AMBER,
-        s if s < 0.97 => colour::ORANGE,
-        _ => colour::RED,
+        s if s < 0.70 => colour::STEP1,
+        s if s < 0.85 => colour::STEP2,
+        s if s < 0.97 => colour::STEP3,
+        _ => colour::STEP4,
     }
 }
 
@@ -149,16 +149,6 @@ fn cpu_ticks() -> Option<(u64, u64, u64)> {
     ok.then(|| (t(k) + t(u), t(sk) + t(su) - t(idle), t(sk) + t(su)))
 }
 
-/// The PC's memory: available, and the commit left (bytes).
-fn memory() -> Option<(u64, u64)> {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // SAFETY: plain data the call fills in.
-    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-    // SAFETY: a sized structure.
-    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some((m.ullAvailPhys, m.ullAvailPageFile))
-}
-
 /// What the panel keeps while it shows.
 pub(super) struct Tracker {
     started: Instant,
@@ -175,12 +165,15 @@ pub(super) struct Tracker {
 /// What [`Tracker::values`] is given from the panel's sampler.
 pub(super) struct Inputs<'a> {
     pub(super) fps: Option<f32>,
+    pub(super) presented_fps: Option<f64>,
     /// The slowest hundredth of the last minute's frames, as a rate.
     pub(super) low: Option<f32>,
     pub(super) frame_ms: Option<f32>,
     pub(super) busy_percent: Option<f32>,
     pub(super) draws: Option<f32>,
     pub(super) installed: u64,
+    /// Available physical memory and commit left, in bytes.
+    pub(super) memory: Option<(u64, u64)>,
     pub(super) game_ram: u64,
     /// The card's own and shared memory: budget and use.
     pub(super) groups: Option<[[u64; 4]; 2]>,
@@ -303,7 +296,30 @@ impl Tracker {
 
         // Frames.
         match i.fps {
-            Some(fps) => text(&mut v, "fps_value", fps_text(fps), Some(fps_colour(fps))),
+            Some(fps) => {
+                let rate = fps_text(fps);
+                if let (Some(shown), Some((x, _, rate_size)), Some((suffix_x, suffix_slot, suffix_size))) = (
+                    i.presented_fps,
+                    vivid::text_layout(size, "fps_value"),
+                    vivid::text_layout(size, "fps_fg"),
+                ) {
+                    let suffix = format!("({shown:.0} FG)");
+                    let width = suffix_x + suffix_slot - x;
+                    let gap = 4.0;
+                    // Leave room for the title's rate even when the presented rate has many digits.
+                    let suffix_size = suffix_size.min(width * 0.42 / vivid::text_width(&suffix, 1.0, 0.0));
+                    let suffix_width = vivid::text_width(&suffix, suffix_size, 0.0);
+                    let rate_size = rate_size.min((width - suffix_width - gap) / vivid::text_width(&rate, 1.0, 0.0));
+                    let rate_width = vivid::text_width(&rate, rate_size, 0.0);
+                    v.text_layouts.push(("fps_value", x, rate_width, rate_size));
+                    v.text_layouts.push(("fps_fg", x + rate_width + gap, suffix_width, suffix_size));
+                    if size == Size::Mini {
+                        v.hidden.push("fps_label");
+                    }
+                    text(&mut v, "fps_fg", suffix, None);
+                }
+                text(&mut v, "fps_value", rate, Some(fps_colour(fps)));
+            }
             None => text(&mut v, "fps_value", "-".to_owned(), Some(colour::KEY)),
         }
         match i.low {
@@ -347,7 +363,7 @@ impl Tracker {
             "stutter_value",
             stutters.to_string(),
             Some(if stutters > 0 {
-                colour::RED
+                colour::STEP4
             } else {
                 colour::TEXT
             }),
@@ -366,9 +382,9 @@ impl Tracker {
         {
             let gpu = busy >= GPU_BOUND;
             let (word, c) = if gpu {
-                ("GPU", colour::ORANGE)
+                ("GPU", colour::STEP3)
             } else {
-                ("CPU", colour::AMBER)
+                ("CPU", colour::STEP2)
             };
             text(&mut v, "limit_value", word.to_owned(), Some(c));
             text(&mut v, "limit", word.to_owned(), Some(c));
@@ -465,9 +481,9 @@ impl Tracker {
             );
         }
         let shaders_colour = if i.shaders > 0 {
-            colour::ORANGE
+            colour::STEP3
         } else {
-            colour::YELLOW
+            colour::STEP1
         };
         text(
             &mut v,
@@ -479,7 +495,7 @@ impl Tracker {
         // Render.
         let on_off = |on: bool| {
             if on {
-                ("On".to_owned(), colour::YELLOW)
+                ("On".to_owned(), colour::STEP1)
             } else {
                 ("Off".to_owned(), colour::OFF)
             }
@@ -530,7 +546,7 @@ impl Tracker {
             format!("{:.1} GB", gib(i.game_ram)),
             None,
         );
-        if let Some((free, commit_left)) = memory() {
+        if let Some((free, commit_left)) = i.memory {
             text(&mut v, "free_value", format!("{:.1} GB", gib(free)), None);
             text(
                 &mut v,

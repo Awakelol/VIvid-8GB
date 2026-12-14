@@ -66,7 +66,7 @@ pub(crate) fn dir() -> Option<&'static PathBuf> {
 /// the process, which the host takes no other run's pipelines with
 /// (`crate::pix`), and under vkd3d-proton one for each host the blobs are
 /// made for ([`vkd3d_host`]).
-fn entries() -> Option<PathBuf> {
+pub(super) fn entries() -> Option<PathBuf> {
     static ENTRIES: OnceLock<PathBuf> = OnceLock::new();
     let dir = DIR.get()?;
     Some(
@@ -101,7 +101,7 @@ fn entries() -> Option<PathBuf> {
 /// 818 compute pipelines of one run were refused the blobs an earlier run
 /// of another interface key had written under their names, and compiled
 /// for 5 s each at the load.
-fn vkd3d_host() -> Option<&'static str> {
+pub(super) fn vkd3d_host() -> Option<&'static str> {
     static HOST: OnceLock<Option<String>> = OnceLock::new();
     HOST.get_or_init(|| {
         if !crate::host::on_wine() {
@@ -143,6 +143,9 @@ fn vkd3d_host() -> Option<&'static str> {
 /// Appends the title's creations the list on disk lacks
 /// (`super::created::save`), and says so.
 pub(crate) fn save_created() {
+    if let Some(Err(e)) = super::manifest::flush() {
+        tracing::warn!(error = %e, "pipeline warm manifest: not saved");
+    }
     match super::created::save() {
         Some(Ok((new, listed))) if new > 0 => {
             tracing::debug!(new, listed, "pipeline creations: listed for the next start")
@@ -515,6 +518,8 @@ fn header(blob: &[u8]) -> [u8; HEADER] {
 }
 
 thread_local! {
+    static LAST_NAME: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+
     /// This thread makes a pipeline only for its blob ([`unless_on_disk`]),
     /// and whether [`pipeline`] passed one over because it had one.
     static WARMING: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
@@ -542,7 +547,7 @@ pub(crate) fn passed_over() -> bool {
 
 /// Whether the entry named `name` is queued for the writer or on disk at
 /// its full header's length (a damaged one is found when it is read).
-fn on_disk(name: &str) -> bool {
+pub(super) fn on_disk(name: &str) -> bool {
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
@@ -658,6 +663,11 @@ static COUNTS: Counts = Counts {
 /// Blobs the host refused at creation, by result code.
 static REFUSED: Mutex<BTreeMap<i32, u64>> = Mutex::new(BTreeMap::new());
 
+/// The last blob name described on this worker, including a disk hit.
+pub(super) fn take_last_name() -> Option<String> {
+    LAST_NAME.take()
+}
+
 /// Pipelines not created because their entry was there ([`unless_on_disk`]).
 pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 
@@ -673,6 +683,9 @@ pub(crate) fn pipeline(
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
+    if super::manifest::mode() != super::manifest::Mode::Off {
+        LAST_NAME.set(Some(name.to_owned()));
+    }
     if WARMING.get().0 && kind != "compute" && on_disk(name) {
         WARMING.set((true, true));
         PASSED_OVER.fetch_add(1, Relaxed);
@@ -806,7 +819,7 @@ fn send(job: Job) -> bool {
     static WRITER: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
         let (sender, jobs) = channel::<Job>();
-        let spawned = std::thread::Builder::new().name("larp-pipeline-blobs".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("vivid-pipeline-blobs".into()).spawn(move || {
             // Below the title's threads and ours that it waits for.
             // SAFETY: a plain call on our own thread.
             unsafe {
@@ -901,6 +914,14 @@ pub(crate) fn end() {
     let began = Instant::now();
     while COUNTS.queue.load(Relaxed) > 0 && began.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(10));
+    }
+    if super::manifest::mode() != super::manifest::Mode::Off {
+        tracing::info!(
+            skipped = super::manifest::SKIPPED.load(Relaxed),
+            checked = super::manifest::CHECKED.load(Relaxed),
+            mismatched = super::manifest::MISMATCHED.load(Relaxed),
+            "pipeline warm manifest: totals"
+        );
     }
     say("the end");
 }

@@ -183,7 +183,7 @@ pub fn loop_report() -> bool {
 /// is exact, so the switch is for telling a translator fault from a
 /// clean-up fault, and for measuring what the clean-up is worth.
 /// `LARP_SHADER_OPT`:
-/// - unset: every pass.
+/// - unset: every standard pass.
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -193,12 +193,36 @@ pub fn loop_report() -> bool {
 ///   64 one read for one place of a buffer the program cannot change,
 ///   over the blocks above it.
 ///
+/// The experimental passes use separate switches and add their bits here
+/// only when enabled.
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PASSES.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
+// shader-cache: experimental begin
+    *PASSES.get_or_init(|| {
+        parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref())
+            | experimental_shader_opt(
+                std::env::var("LARP_SHADER_CFG_SIMPLIFY").ok().as_deref(),
+                std::env::var("LARP_SHADER_FOLD_DIAMONDS").ok().as_deref(),
+            )
+    })
 }
+
+fn experimental_shader_opt(cfg: Option<&str>, diamonds: Option<&str>) -> u32 {
+    use bitcode::opt::{CFG_SIMPLIFY, FOLD_DIAMONDS};
+    (u32::from(cfg == Some("1")) * CFG_SIMPLIFY) | (u32::from(diamonds == Some("1")) * FOLD_DIAMONDS)
+}
+
+/// The full translator source digest when experimental optimization is enabled.
+pub fn experimental_shader_sources() -> Option<&'static str> {
+    let switches = bitcode::opt::CFG_SIMPLIFY | bitcode::opt::FOLD_DIAMONDS;
+    (shader_opt() & switches != 0).then_some(env!("LARP_SHADER_EXPERIMENTAL_SOURCES"))
+}
+// shader-cache: experimental else
+//     *PASSES.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
+// }
+// shader-cache: experimental end
 
 /// `LARP_SHADER_OPT`'s value; every pass when it is unset or
 /// unreadable.

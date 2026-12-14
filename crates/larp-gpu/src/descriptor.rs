@@ -325,7 +325,7 @@ pub(crate) fn released(texture: &windows::Win32::Graphics::Direct3D12::ID3D12Res
     static THREAD: std::sync::Once = std::sync::Once::new();
     RELEASED.lock().unwrap_or_else(|e| e.into_inner()).push(texture.clone());
     THREAD.call_once(|| {
-        let _ = std::thread::Builder::new().name("larp-released-slots".into()).spawn(|| loop {
+        let _ = std::thread::Builder::new().name("vivid-released-slots".into()).spawn(|| loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             let gone = std::mem::take(&mut *RELEASED.lock().unwrap_or_else(|e| e.into_inner()));
             if gone.is_empty() {

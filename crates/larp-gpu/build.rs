@@ -13,8 +13,10 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shader_cache.rs");
     println!("cargo:rerun-if-changed=../larp-shader/src_hash.rs");
     let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let digest = src_hash::digest(&root, &[std::path::PathBuf::from("src/shader_cache.rs")])
-        .expect("src/shader_cache.rs read");
+    let files = [std::path::PathBuf::from("src/shader_cache.rs")];
+    let digest = src_hash::default_digest(&root, &files).expect("src/shader_cache.rs read");
+    let experimental = src_hash::digest(&root, &files).expect("src/shader_cache.rs read");
+    println!("cargo:rustc-env=LARP_SHADER_EXPERIMENTAL_CACHE_SOURCE={experimental}");
     println!("cargo:rustc-env=LARP_SHADER_CACHE_SOURCE={digest}");
     // The translation manifest verifies another shader_cache.rs: the shader
     // cache keys on the sources then (`shader_cache::keyed_by`).

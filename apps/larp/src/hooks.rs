@@ -4,6 +4,8 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use larp_hle::population::{CROWD_SCALE, TRAFFIC_SCALE};
+
 /// Patches the title's constant buffer uploads in the image at `base` to
 /// allocate on 256 bytes of the transient pool, if it is a build we have
 /// them for (`larp_game::hooks::Hooks::constant_alignments`): a table's
@@ -2688,4 +2690,65 @@ pub fn speech(blake3_hex: &str, base: usize) {
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e} (speech lines)", f.rva),
         }
     }
+}
+
+// From another tree (GPL-3.0)
+static ORIG_PED_DESIRED_SCALE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PED_SCENARIO_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_VEHICLE_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_VEHICLE_PARKED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+
+macro_rules! population_hook {
+    ($name:ident, $original:ident, $scale:ident) => {
+        #[unsafe(naked)]
+        extern "C" fn $name() {
+            core::arch::naked_asm!(
+                "pushfq",
+                "cmp dword ptr [rip + {scale}], {stock}",
+                "je 2f",
+                "sub rsp, 0x20",
+                "call qword ptr [rip + {original}]",
+                "vmulss xmm0, xmm0, dword ptr [rip + {scale}]",
+                "add rsp, 0x20",
+                "popfq",
+                "ret",
+                "2:",
+                "popfq",
+                "jmp qword ptr [rip + {original}]",
+                original = sym $original,
+                scale = sym $scale,
+                stock = const 1.0_f32.to_bits(),
+            )
+        }
+    };
+}
+
+population_hook!(ped_desired_scale_hook, ORIG_PED_DESIRED_SCALE, CROWD_SCALE);
+population_hook!(ped_density_hook, ORIG_PED_DENSITY, CROWD_SCALE);
+population_hook!(ped_scenario_density_hook, ORIG_PED_SCENARIO_DENSITY, CROWD_SCALE);
+population_hook!(vehicle_density_hook, ORIG_VEHICLE_DENSITY, TRAFFIC_SCALE);
+population_hook!(vehicle_parked_density_hook, ORIG_VEHICLE_PARKED_DENSITY, TRAFFIC_SCALE);
+
+/// Installs live population scaling before the title starts.
+pub fn population(blake3_hex: &str, base: usize) {
+    let Some(p) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.population) else {
+        tracing::warn!("hook: population getters unavailable for this build. Using stock density");
+        return;
+    };
+    for (f, hook, original) in [
+        (p.ped_desired_scale, ped_desired_scale_hook as *const () as usize, &ORIG_PED_DESIRED_SCALE),
+        (p.ped_density, ped_density_hook as *const () as usize, &ORIG_PED_DENSITY),
+        (p.ped_scenario_density, ped_scenario_density_hook as *const () as usize, &ORIG_PED_SCENARIO_DENSITY),
+        (p.vehicle_density, vehicle_density_hook as *const () as usize, &ORIG_VEHICLE_DENSITY),
+        (p.vehicle_parked_density, vehicle_parked_density_hook as *const () as usize, &ORIG_VEHICLE_PARKED_DENSITY),
+    ] {
+        // SAFETY: the hash identifies the mapped image, the prologues are verified,
+        // and no title threads have started.
+        if let Err(e) = unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+            tracing::warn!("hook: population getter at title+{:#x} failed ({e}). Using stock density", f.rva);
+            return;
+        }
+    }
+    larp_hle::population::enable();
 }

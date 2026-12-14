@@ -242,14 +242,15 @@ pub fn ask_generator(which: Option<u32>) {
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
-    // Intel's swap chain generates in this run (`crate::xefg`, chosen in the launcher at the start): the F10 entries
-    // for frame generation wait until a run without it.
     if crate::xefg::presents() {
+        if asked() == 0 {
+            return "Frame generation off (XeSS swap chain idle)".to_owned();
+        }
         return match crate::xefg::status() {
             Some((version, shown)) => {
-                format!("Intel XeSS {version} {shown}x generates (chosen in the launcher); these entries count in a run without it.")
+                format!("Intel XeSS {version} {shown}x generates (chosen in the launcher).")
             }
-            None => "Intel XeSS frame generation is on (chosen in the launcher), waiting for the upscaler's frames; these entries count in a run without it.".to_owned(),
+            None => "Intel XeSS frame generation is on (chosen in the launcher), waiting for the upscaler's frames.".to_owned(),
         };
     }
     let asked = asked();
@@ -297,7 +298,7 @@ pub(crate) fn fsr_version_made() -> Option<String> {
 }
 
 /// What was asked for.
-fn asked() -> u32 {
+pub(crate) fn asked() -> u32 {
     ASKED.load(Relaxed)
 }
 
@@ -674,7 +675,7 @@ pub(crate) fn submitted(lists: &[This]) {
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next: our copies of its depth
 /// and motion vectors (kept by the layer until the next dispatch), the part of the motion vectors used, their scale, the
 /// jitter, a reset, the flags, and the camera as world-to-view and view-to-clip matrices (row vectors, row-major), if
-/// the title's record is its camera. From another tree (GPL-3.0).
+/// the title's record is its camera. From MrEikka/jaxe.
 pub(crate) struct XefgInputs {
     pub(crate) depth: ID3D12Resource,
     pub(crate) vectors: ID3D12Resource,
@@ -691,6 +692,9 @@ pub(crate) struct XefgInputs {
 /// The inputs of the last frame submitted, taken. Our copies rest in [`INPUT_REST`] between lists.
 pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
     let i = held(&SUBMITTED).take()?;
+    if asked() == 0 {
+        return None;
+    }
     let camera = i.camera.as_ref().and_then(|c| View::of(c, &i)).map(|v| (single(&v.from_world), single(&v.to_clip)));
     Some(XefgInputs {
         depth: i.copies.depth.clone(),
@@ -1391,9 +1395,32 @@ fn make_ngx(list: &ID3D12GraphicsCommandList, picture: (u32, u32, i32), render: 
             render = format_args!("{}x{}", render[0], render[1]),
             "DLSS frame generation: the feature could not be made; the title's frames are presented as they are"
         );
+        if let Some(reason) = permanent_create_refusal(result) {
+            if std::env::var("LARP_DLSSFG_CREATE_FALLBACK").as_deref() != Ok("0") {
+                give_up(Generator::Dlss, format_args!("NGX refused feature creation: {reason} ({result:#x})"));
+            }
+        }
         return None;
     }
     Some(NgxFeature { handle: handle as usize, params: params as usize })
+}
+
+/// Other creation failures may clear with a different picture size or format.
+fn permanent_create_refusal(result: u32) -> Option<&'static str> {
+    match result {
+        0xBAD0_0001 => Some("FeatureNotSupported"),
+        0xBAD0_0004 => Some("FeatureNotFound"),
+        _ => None,
+    }
+}
+
+#[test]
+fn only_permanent_ngx_refusals_disable_dlss_for_the_run() {
+    assert_eq!(permanent_create_refusal(0xBAD0_0001), Some("FeatureNotSupported"));
+    assert_eq!(permanent_create_refusal(0xBAD0_0004), Some("FeatureNotFound"));
+    for result in [1, 0xBAD0_0000, 0xBAD0_0005, 0xBAD0_000D, 0xBAD0_000E] {
+        assert_eq!(permanent_create_refusal(result), None);
+    }
 }
 
 /// What one of NGX's evaluations is told, besides its index.
@@ -1568,7 +1595,7 @@ fn switch(
         static PACER: Once = Once::new();
         PACER.call_once(|| {
             PACING.store(true, Relaxed);
-            let _ = std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer);
+            let _ = std::thread::Builder::new().name("vivid-frame-pacer".into()).spawn(pacer);
         });
     }
     GENERATED_EACH.store(wanted, Relaxed);

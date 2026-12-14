@@ -127,6 +127,13 @@ fn host_values(hash: &mut blake3::Hasher) {
         hash.update(&[0]);
     }
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+// shader-cache: experimental begin
+    if let Some(sources) = larp_shader::emit::experimental_shader_sources() {
+        hash.update(b"experimental shader optimizer\0");
+        hash.update(sources.as_bytes());
+        hash.update(env!("LARP_SHADER_EXPERIMENTAL_CACHE_SOURCE").as_bytes());
+    }
+// shader-cache: experimental end
 }
 
 /// The digest (hex) of this host's translation settings ([`host_values`]):
@@ -331,7 +338,7 @@ fn spot_check(id: &'static str, container: &[u8], kept: &[u8]) {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     if queue.is_none() {
         let (send, receive) = std::sync::mpsc::channel::<SpotCheck>();
-        let spawned = std::thread::Builder::new().name("larp-shader-check".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("vivid-shader-check".into()).spawn(move || {
             // SAFETY: a plain call on our own thread.
             unsafe {
                 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};

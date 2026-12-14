@@ -1,5 +1,7 @@
 //! Exports the two data symbols the D3D12 loader reads to pick the Agility
-//! SDK's runtime (`src/agility.rs`), and compiles the replacement shaders.
+//! SDK's runtime (`src/agility.rs`), compiles the replacement shaders,
+//! and embeds the VIvid icon on Windows MSVC targets when the Windows
+//! Kits' resource compiler is available.
 //!
 //! The replacement shaders (`shaders/replace/`, its `README.md`) are loaded
 //! by the layer from `target/shader-replace/`, compiled. They are compiled
@@ -44,9 +46,14 @@ use std::time::SystemTime;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=vivid.rc");
+    println!("cargo:rerun-if-changed=vivid.ico");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+            vivid_icon();
+        }
     }
     // The build the command line and `zip-logs` name: the tag the checkout is
     // at, with -dirty for local changes (`git describe`);
@@ -118,22 +125,45 @@ fn dxc() -> PathBuf {
     if let Some(named) = std::env::var_os("DXC").filter(|d| !d.is_empty()) {
         return named.into();
     }
-    #[cfg(windows)]
-    {
-        let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
-        let mut found: Vec<PathBuf> = std::fs::read_dir(kits)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|version| version.path().join("x64").join("dxc.exe"))
-            .filter(|exe| exe.is_file())
-            .collect();
-        found.sort();
-        if let Some(newest) = found.pop() {
-            return newest;
-        }
+    windows_kit_tool("dxc.exe").unwrap_or_else(|| "dxc".into())
+}
+
+fn windows_kit_tool(name: &str) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
     }
-    "dxc".into()
+    let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    std::fs::read_dir(kits)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|version| version.path().join("x64").join(name))
+        .filter(|exe| exe.is_file())
+        .max()
+}
+
+fn vivid_icon() {
+    let Some(rc) = windows_kit_tool("rc.exe") else {
+        println!("cargo:warning=rc.exe was not found in the Windows Kits; building VIvid without its icon");
+        return;
+    };
+    let Some(out_dir) = std::env::var_os("OUT_DIR") else {
+        println!("cargo:warning=OUT_DIR is missing; building VIvid without its icon");
+        return;
+    };
+    let resource = PathBuf::from(out_dir).join("vivid.res");
+    match Command::new(rc)
+        .arg("/fo")
+        .arg(&resource)
+        .arg("vivid.rc")
+        .output()
+    {
+        Ok(run) if run.status.success() => {
+            println!("cargo:rustc-link-arg-bin=VIvid={}", resource.display());
+        }
+        Ok(run) => println!("cargo:warning=rc.exe exited with {}; building VIvid without its icon", run.status),
+        Err(e) => println!("cargo:warning=rc.exe did not start: {e}; building VIvid without its icon"),
+    }
 }
 
 /// One file compiled; written beside the output and renamed, so a reader

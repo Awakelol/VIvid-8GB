@@ -1,7 +1,7 @@
-//! `larp`: the command-line front end.
-//!
-//! Every command reads the user's own files and writes only to stdout or to
-//! the user's cache directory (outside the repository).
+// The command-line front end, also built as victory.exe for custom runners.
+//
+// Every command reads the user's own files and writes only to stdout or to
+// the user's cache directory (outside the repository).
 
 mod advisor;
 mod agility;
@@ -29,7 +29,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
-    name = "larp",
+    name = "VIvid",
     version = option_env!("LARP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
     about = "Run an Xbox Series title natively on Windows"
 )]
@@ -114,8 +114,8 @@ enum Command {
         #[arg(long)]
         execute: bool,
         /// The console model the title sees (device type, memory).
-        #[arg(long, value_enum, default_value_t = Console::SeriesX)]
-        console: Console,
+        #[arg(long, value_enum)]
+        console: Option<Console>,
         /// The title's budget for streamed memory (texture levels and
         /// geometry) in MB, in place of the one it sets for the console it
         /// sees: for a card with less memory than that console. Lower
@@ -145,10 +145,10 @@ enum Command {
         /// Set the shader heap to 1024 or 2048 MiB (requires Administrator).
         #[arg(long, value_name = "MB")]
         mb: Option<u32>,
-        /// Remove the "Larp (shader heap)" profile (requires Administrator).
+        /// Remove the VIvid shader heap profile (requires Administrator).
         #[arg(long)]
         remove: bool,
-        /// Extra executable names to include alongside `larp.exe`.
+        /// Extra executable names to include alongside `VIvid.exe`.
         #[arg(long = "exe", value_name = "EXE")]
         exes: Vec<String>,
     },
@@ -160,7 +160,7 @@ enum Unimplemented {
     Zero,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Console {
     SeriesX,
     SeriesS,
@@ -173,7 +173,7 @@ fn main() -> Result<()> {
     if let Some(vivid) = &vivid {
         tracing::info!("{}", vivid.line());
     }
-    larp_tracy::thread_name("larp-main");
+    larp_tracy::thread_name("vivid-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::parse();
     larp_core::i18n::initialize(cli.lang.as_deref());
@@ -284,7 +284,7 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     Ok(game.into_iter().collect())
 }
 
-/// Parses the diagnostic null-slot override. Trim shell-added whitespace, as other LARP switches do.
+/// Parses the diagnostic null-slot override. Trim shell-added whitespace, as other VIvid switches do.
 fn view_limit_from_env(value: Option<&str>) -> Option<u32> {
     value.and_then(|value| value.trim().parse().ok())
 }

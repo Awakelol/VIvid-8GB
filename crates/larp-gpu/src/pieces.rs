@@ -229,9 +229,14 @@ struct Piece {
     kind: Kind,
     /// A program was declared to write it.
     written: bool,
+    /// Digest of the initial upload of an RT reuse candidate. Cleared on a later fill.
+    rt_upload: Option<blake3::Hash>,
     /// The chunks of its buffer it lies on, where the buffer is a reserved
     /// one: they keep their memory while this is held.
     span: Option<crate::sparse::Span>,
+    /// Recorded RT builds that can still read this piece's units.
+    rt_pin: Option<Arc<()>>,
+    rt_refused: bool,
     /// A bind was answered from it (diagnostics).
     #[cfg(feature = "diagnostics")]
     bound: bool,
@@ -271,7 +276,7 @@ struct Upload {
 }
 
 /// Objects removed from `State` during [`State::settle`] to be dropped
-/// after releasing `STATE` (and offloaded to `larp-reaper` on the submit path).
+/// after releasing `STATE` (and offloaded to `vivid-reaper` on the submit path).
 #[allow(dead_code)]
 enum SettledDrop {
     Span(crate::sparse::Span),
@@ -293,7 +298,8 @@ struct State {
     by_system: crate::host::FastMap<usize, Vec<u64>>,
     /// A buffer object's piece.
     by_object: crate::host::FastMap<usize, u64>,
-    resting: VecDeque<(u64, Rest)>,
+    resting: VecDeque<(u64, Rest, Option<Arc<()>>)>,
+    pinned: Vec<(Rest, Arc<()>)>,
     /// Copies waiting for the next submission, and their bytes.
     copies: Vec<crate::host::CopyUp>,
     bytes: u64,
@@ -307,8 +313,8 @@ struct State {
 unsafe impl Send for State {}
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
-/// Lock-free mirrors of `State::copies` non-empty and the earliest
-/// `State::resting` submission number so [`take`] skips `STATE` when idle.
+/// Lock-free mirrors of pending copies and the next submission at which to
+/// check for reusable space. Zero means released RT pins can be checked now.
 static HAS_COPIES: AtomicBool = AtomicBool::new(false);
 static NEXT_REST: AtomicU64 = AtomicU64::new(u64::MAX);
 /// Signalled when a submission took what waited.
@@ -352,9 +358,25 @@ impl State {
     /// Returns detached buffers/spans so the caller drops them outside `STATE`.
     fn settle(&mut self) -> Vec<SettledDrop> {
         let finished = crate::host::submissions().1;
-        let mut dropped = Vec::new();
+        let mut ready = Vec::new();
         while self.resting.front().is_some_and(|r| r.0 <= finished) {
-            let Some((_, rest)) = self.resting.pop_front() else { break };
+            let Some((_, rest, pin)) = self.resting.pop_front() else { break };
+            if let Some(pin) = pin.filter(|pin| Arc::strong_count(pin) > 1) {
+                self.pinned.push((rest, pin));
+            } else {
+                ready.push(rest);
+            }
+        }
+        let mut i = 0;
+        while i < self.pinned.len() {
+            if Arc::strong_count(&self.pinned[i].1) == 1 {
+                ready.push(self.pinned.swap_remove(i).0);
+            } else {
+                i += 1;
+            }
+        }
+        let mut dropped = Vec::new();
+        for rest in ready {
             add(SETTLED, 1);
             match rest {
                 Rest::Units(slot, first, n, span) => {
@@ -384,7 +406,8 @@ impl State {
                 }
             }
         }
-        NEXT_REST.store(self.resting.front().map_or(u64::MAX, |r| r.0), Ordering::Release);
+        let next = if self.pinned.is_empty() { self.resting.front().map_or(u64::MAX, |r| r.0) } else { 0 };
+        NEXT_REST.store(next, Ordering::Release);
         dropped
     }
 
@@ -511,10 +534,9 @@ impl State {
         Some((slot, offset, span))
     }
 
-    /// The piece at `address` is released: its space rests until the
-    /// submissions started now have finished, and the staged views' entries
-    /// of the views the title made of it end
-    /// (`crate::descriptor::stage::left`).
+    /// The piece's staged views end at release (`crate::descriptor::stage::left`).
+    /// Its space waits until the submissions already started finish and the
+    /// recorded RT reads release their pins.
     fn release(&mut self, address: u64) {
         let Some(p) = self.pieces.remove(&address) else { return };
         crate::descriptor::stage::left(address, address + p.len.max(1));
@@ -532,8 +554,10 @@ impl State {
         let started = crate::host::submissions().0;
         let own = self.buffers.get(&p.slot).is_some_and(|b| b.free.is_none());
         let rest = if own { Rest::Own(p.slot) } else { Rest::Units(p.slot, (p.offset / UNIT) as u32, (p.len / UNIT) as u32, p.span) };
-        self.resting.push_back((started, rest));
-        NEXT_REST.store(self.resting.front().map_or(u64::MAX, |r| r.0), Ordering::Release);
+        self.resting.push_back((started, rest, p.rt_pin));
+        if self.pinned.is_empty() {
+            NEXT_REST.store(self.resting.front().map_or(u64::MAX, |r| r.0), Ordering::Release);
+        }
     }
 
     /// `len` bytes of upload memory, cut from the current upload buffer, or
@@ -734,7 +758,10 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
                 bind,
                 kind,
                 written: false,
+                rt_upload: None,
                 span,
+                rt_pin: None,
+                rt_refused: false,
                 #[cfg(feature = "diagnostics")]
                 bound: false,
             },
@@ -751,7 +778,10 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
     add(MADE + kind as usize, 1);
     #[cfg(feature = "diagnostics")]
     made_bind(bind, kind, vtable);
-    go_up(address, id, system, len, 0);
+    // The placed class also covers plain buffers. Fingerprint only vertex/index
+    // buffers without the title's unordered-access bind bit.
+    let rt_geometry = kind == Kind::Placed && bind & 3 != 0 && bind & 0x80 == 0;
+    go_up(address, id, system, len, 0, rt_geometry && crate::rt::rehydrate_reuse());
     add(MADE_BYTES, len as u64);
     #[cfg(feature = "diagnostics")]
     add(MADE_US, began.elapsed().as_micros() as u64);
@@ -790,7 +820,7 @@ pub fn ended(object: usize, system: usize) {
 /// `len` bytes of the system copy at `system` go up to `at` bytes into the
 /// piece `id` at `address`, queued for the next submission; dropped if the
 /// piece is gone by then.
-fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
+fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64, fingerprint: bool) {
     if len == 0 {
         return;
     }
@@ -804,7 +834,8 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     };
     // SAFETY: the upload memory cut for these `len` bytes.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len) };
-    if !crate::host::read_title(system as *const u8, into) {
+    let rt_upload = fingerprint.then(|| stage_rt_upload(system, into)).flatten();
+    if rt_upload.is_none() && !crate::host::read_title(system as *const u8, into) {
         add(UNREADABLE, 1);
     }
     let mut g = state();
@@ -815,6 +846,11 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
         return;
     };
     let (to, offset_in) = to;
+    if let Some(hash) = rt_upload
+        && let Some(p) = s.pieces.get_mut(&address)
+    {
+        p.rt_upload = Some(hash);
+    }
     s.copies.push(crate::host::CopyUp {
         class: crate::host::CopyClass::Pieces,
         to,
@@ -824,6 +860,22 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
         len: len as u64,
     });
     HAS_COPIES.store(true, Ordering::Release);
+}
+
+/// Stage and hash the same bytes without reading back from write-combined upload memory.
+fn stage_rt_upload(mut system: usize, into: &mut [u8]) -> Option<blake3::Hash> {
+    let mut hash = blake3::Hasher::new();
+    let mut staging = [0; 16 * 1024];
+    for dest in into.chunks_mut(staging.len()) {
+        let bytes = &mut staging[..dest.len()];
+        if !crate::host::read_title(system as *const u8, bytes) {
+            return None;
+        }
+        hash.update(bytes);
+        dest.copy_from_slice(bytes);
+        system += dest.len();
+    }
+    Some(hash.finalize())
 }
 
 /// Waits, if upload bytes over the bound wait for a submission, until one
@@ -898,6 +950,7 @@ pub(crate) fn filled(system: usize, len: usize) {
                     add(FILLED_BOUND, 1);
                     p.bound = false;
                 }
+                p.rt_upload = None;
                 let from = a.max(p.system);
                 let to = b.min(p.system + p.used);
                 (to > from).then(|| (address, p.id, from, to - from, (from - p.system) as u64))
@@ -908,7 +961,7 @@ pub(crate) fn filled(system: usize, len: usize) {
         add(FILLS_NO_PIECE, 1);
     }
     for (address, id, from, n, at) in found {
-        go_up(address, id, from, n, at);
+        go_up(address, id, from, n, at, false);
         add(FILLS, 1);
         add(FILL_BYTES, n as u64);
     }
@@ -948,6 +1001,59 @@ pub(crate) fn answer(address: u64) -> Option<Arc<Shadow>> {
         }
     }
     shadow
+}
+
+/// Resolves an RT input and pins its units until the recorded list is reset.
+/// A slot's shadow holds the buffer but does not hold the piece's suballocation.
+pub(crate) fn rt_input(address: u64, len: u64, bounded: bool) -> Option<(Arc<Shadow>, u64, Arc<()>)> {
+    let mut guard = state();
+    let s = guard.as_mut()?;
+    let (&start, _) = s.at(address)?;
+    let piece = s.pieces.get_mut(&start)?;
+    // The bounded index shaders accept a short source and preserve the
+    // triangle slots. Measure from the input, excluding allocation padding.
+    let left = if bounded {
+        (piece.used as u64).saturating_sub(address - start)
+    } else {
+        piece.len - (address - start)
+    };
+    if len > left {
+        piece.rt_refused = true;
+        return None;
+    }
+    let shadow = SHADOWS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(slot_of(address) as usize)?
+        .clone()?;
+    #[cfg(feature = "diagnostics")]
+    {
+        piece.bound = true;
+    }
+    let pin = piece.rt_pin.get_or_insert_with(|| Arc::new(())).clone();
+    Some((shadow, left, pin))
+}
+
+/// Resolve the suballocation behind a recorded address, never the whole
+/// reserved slot. Match the pin when present. For a slot-wide lookup the
+/// build guard takes its own pin so this snapshot stays valid through execution.
+pub(crate) fn build_piece(address: u64, copy: &Arc<Shadow>, pin: &mut Option<Arc<()>>) -> Option<(u64, u64, u64, bool)> {
+    let mut guard = state();
+    let s = guard.as_mut()?;
+    let (&start, _) = s.at(address)?;
+    let piece = s.pieces.get_mut(&start)?;
+    if let Some(held) = pin {
+        if !Arc::ptr_eq(held, piece.rt_pin.as_ref()?) {
+            return None;
+        }
+    } else {
+        let shadows = SHADOWS.read().unwrap_or_else(|e| e.into_inner());
+        if !Arc::ptr_eq(copy, shadows.get(slot_of(address) as usize)?.as_ref()?) {
+            return None;
+        }
+        *pin = Some(piece.rt_pin.get_or_insert_with(|| Arc::new(())).clone());
+    }
+    Some((start, piece.len, piece.id, piece.rt_refused))
 }
 
 /// Diagnostics: an address of the arena reached the card with no piece
@@ -1030,6 +1136,20 @@ pub(crate) fn readable_unwritten(at: u64, len: u64, reader: Reader) -> Option<u6
     }
     add(READS + reader as usize, 1);
     Some(p.system as u64 + (at - a))
+}
+
+/// Identity of a slice of an immutable, successfully staged placed piece.
+pub(crate) fn rt_upload(at: u64, len: u64) -> Option<(blake3::Hash, u64, u64)> {
+    if !holds(at, len) {
+        return None;
+    }
+    let g = state();
+    let (&base, p) = g.as_ref()?.at(at)?;
+    let offset = at - base;
+    if p.written || offset.checked_add(len)? > p.used as u64 {
+        return None;
+    }
+    Some((p.rt_upload?, offset, len))
 }
 
 /// Shaders were declared to write `[address, address + len)`, piece
@@ -1392,7 +1512,7 @@ pub(crate) fn report(frames: f64) {
             s.pieces.values().map(|p| p.len).sum::<u64>(),
             s.buffers.values().filter(|b| b.free.is_some()).count(),
             s.buffers.values().filter(|b| b.free.is_none()).count(),
-            s.resting.len(),
+            s.resting.len() + s.pinned.len(),
             s.bytes,
         )
     });

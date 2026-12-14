@@ -2204,6 +2204,8 @@ pub(crate) fn kept_bytes() -> u64 {
 
 /// The store's look at the card's memory once a submission
 /// (`Host::mips_send`).
+/// From another tree (GPL-3.0): placed mip textures must keep the priority
+/// of their owning heap. Setting priority on the texture can remove the device.
 pub(crate) fn submission() {
     with_mips(|m| m.store.trim());
 }

@@ -1,11 +1,16 @@
 [package]
-name = "larp"
+name = "vivid"
 description = "Command-line front end: inspect, census, convert, run."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "VIvid"
+
+[[bin]]
+name = "VIvid"
+path = "src/main.rs"
 
 [dependencies]
 larp-core.workspace = true

@@ -279,15 +279,15 @@ mod tests {
     #[test]
     fn the_root_is_the_parent_of_a_bin_folder() {
         assert_eq!(
-            root_of(Path::new(r"D:\VIvid\bin\larp.exe")),
+            root_of(Path::new(r"D:\VIvid\bin\VIvid.exe")),
             PathBuf::from(r"D:\VIvid")
         );
         assert_eq!(
-            root_of(Path::new(r"D:\VIvid\BIN\larp.exe")),
+            root_of(Path::new(r"D:\VIvid\BIN\VIvid.exe")),
             PathBuf::from(r"D:\VIvid")
         );
         assert_eq!(
-            root_of(Path::new(r"D:\VIvid\larp.exe")),
+            root_of(Path::new(r"D:\VIvid\VIvid.exe")),
             PathBuf::from(r"D:\VIvid")
         );
     }

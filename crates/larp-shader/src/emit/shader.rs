@@ -830,7 +830,12 @@ impl Shader {
         // The clean-up, before anything is declared about the code: a
         // feature whose last use it removed must not be declared (the
         // validator compares the flags with what the code uses).
-        let passes = super::shader_opt() & super::bitcode::opt::MODULE;
+// shader-cache: experimental begin
+        use super::bitcode::opt::{CFG_SIMPLIFY, FOLD_DIAMONDS, MODULE};
+        let passes = super::shader_opt() & (MODULE | CFG_SIMPLIFY | FOLD_DIAMONDS);
+// shader-cache: experimental else
+//         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
+// shader-cache: experimental end
         // (`LARP_HEAP_INDEX_APART`: kept apart only where there is a clean-up.)
         let passes = if passes != 0 && super::lower::heap_index_apart() {
             passes | super::bitcode::opt::APART

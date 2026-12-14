@@ -1,0 +1,32 @@
+[package]
+name = "vivid-launcher"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "VIvid launcher: set up once, pick a profile, play."
+publish = false
+
+# Its own workspace: kept out of the main one, so the game's offline build is not touched by the launcher's packages.
+[workspace]
+
+[[bin]]
+name = "VIvid-launcher"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

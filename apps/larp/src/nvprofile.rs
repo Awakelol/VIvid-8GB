@@ -1,4 +1,4 @@
-//! `larp nv-profile`: NVIDIA's shader heap for the game, through the driver's own profiles.
+//! `VIvid.exe nv-profile`: NVIDIA's shader heap for the game, through the driver's own profiles.
 //!
 //! Ported from Darner (`nvprofile.rs`, GPL-3.0-or-later).
 //! The driver keeps the compiled code of every pipeline in a heap of 512 MiB by default.
@@ -12,7 +12,8 @@ use anyhow::{Context, Result, bail};
 /// The driver setting: the size of the shader heap, in bytes (a DWORD).
 pub const SHADER_HEAP_SETTING: u32 = 0x001A_BC0F;
 /// Our profile's name.
-pub const PROFILE: &str = "Larp (shader heap)";
+pub const PROFILE: &str = "VIvid (shader heap)";
+const LEGACY_PROFILE: &str = "Larp (shader heap)";
 /// The sizes offered, MiB.
 pub const SIZES_MB: [u32; 2] = [1024, 2048];
 
@@ -89,7 +90,7 @@ pub fn bytes_of(mb: u32) -> u32 {
 
 pub fn exe_names(own: Option<&str>, extra: &[String]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    let candidates = std::iter::once("larp.exe")
+    let candidates = std::iter::once("VIvid.exe")
         .chain(own)
         .chain(extra.iter().map(String::as_str));
     for name in candidates {
@@ -345,20 +346,29 @@ pub fn query_heap_mb(exe: &str) -> Option<Option<u32>> {
     Some(bytes.map(|b| b >> 20))
 }
 
+// Reuse the existing driver profile so upgrades can still update and remove it.
+fn profile_name(drs: &Drs) -> Result<&'static str> {
+    if drs.find_profile(PROFILE)?.is_none() && drs.find_profile(LEGACY_PROFILE)?.is_some() {
+        return Ok(LEGACY_PROFILE);
+    }
+    Ok(PROFILE)
+}
+
 pub fn install(mb: u32, exes: &[String]) -> Result<()> {
     if !SIZES_MB.contains(&mb) {
         bail!("--mb {mb}: use 1024 or 2048");
     }
     let bytes = bytes_of(mb);
     let drs = Drs::open()?;
-    let ours = match drs.find_profile(PROFILE)? {
+    let profile = profile_name(&drs)?;
+    let ours = match drs.find_profile(profile)? {
         Some(handle) => handle,
-        None => drs.create_profile(PROFILE)?,
+        None => drs.create_profile(profile)?,
     };
     drs.set_heap(ours, bytes)?;
     for exe in exes {
         match drs.profile_of(exe)? {
-            Some((_, name)) if name == PROFILE => println!("{exe}: already in \"{PROFILE}\""),
+            Some((_, name)) if name == profile => println!("{exe}: already in \"{profile}\""),
             Some((handle, name)) => {
                 drs.set_heap(handle, bytes)?;
                 println!(
@@ -367,28 +377,29 @@ pub fn install(mb: u32, exes: &[String]) -> Result<()> {
             }
             None => {
                 drs.add_app(ours, exe)?;
-                println!("{exe}: added to \"{PROFILE}\"");
+                println!("{exe}: added to \"{profile}\"");
             }
         }
     }
     drs.save()?;
     println!(
-        "shader heap set to {mb} MiB. Start the game again for it to apply; `larp nv-profile --remove` takes it away."
+        "shader heap set to {mb} MiB. Start the game again for it to apply; `VIvid.exe nv-profile --remove` takes it away."
     );
     Ok(())
 }
 
 pub fn remove() -> Result<()> {
     let drs = Drs::open()?;
-    match drs.find_profile(PROFILE)? {
+    let profile = profile_name(&drs)?;
+    match drs.find_profile(profile)? {
         Some(handle) => {
             drs.delete_profile(handle)?;
             drs.save()?;
             println!(
-                "removed the profile \"{PROFILE}\"; the driver's own settings apply again"
+                "removed the profile \"{profile}\"; the driver's own settings apply again"
             );
         }
-        None => println!("there is no profile \"{PROFILE}\": nothing to remove"),
+        None => println!("there is no profile \"{profile}\": nothing to remove"),
     }
     Ok(())
 }
