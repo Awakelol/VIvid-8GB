@@ -91,6 +91,12 @@ const ALIAS_SHARE: EnvRow = EnvRow {
     help: "Let render targets share memory as on the console (on by default under 10 GiB). Off uses about 1.3 GB more.",
     choices: &[("", "Default (by card)"), ("0", "Off"), ("1", "On")],
 };
+const ALIAS_SHORELINE: EnvRow = EnvRow {
+    var: "LARP_ALIAS_SHORELINE",
+    label: "Keep water-edge buffers apart (fixes blue water outline)",
+    help: "Give water-edge textures separate memory when they overlap only partly on the console.",
+    choices: &[("", "Default (on)"), ("0", "Off"), ("1", "On")],
+};
 const ALIAS_SHARE_EXACT: EnvRow = EnvRow {
     var: "LARP_ALIAS_SHARE_EXACT",
     label: "Exact target sharing",
@@ -466,6 +472,7 @@ const PAGES: &[(&str, &[Item])] = &[
             Env(&KEPT_HOPELESS),
             Env(&ALIAS_POOL_RESIDENT),
             Env(&ALIAS_SHARE),
+            Env(&ALIAS_SHORELINE),
             Env(&ALIAS_SHARE_EXACT),
             Env(&HEAP_GIVE_BACK),
             Env(&TEXTURE_HEAP),
@@ -880,6 +887,7 @@ fn run_tool(s: &mut State, tool: Tool) {
                 KEPT_HOPELESS.var,
                 ALIAS_POOL_RESIDENT.var,
                 ALIAS_SHARE.var,
+                ALIAS_SHORELINE.var,
                 ALIAS_SHARE_EXACT.var,
                 HEAP_GIVE_BACK.var,
                 TEXTURE_HEAP.var,

@@ -1,6 +1,6 @@
 # VIvid-8GB
 
-Current version: **1.1.0** · Windows 10 and 11 · 64-bit
+Current version: **1.1.1** · Windows 10 and 11 · 64-bit
 
 VIvid runs an Xbox Series game on Windows. Bring your own legally obtained, unpacked copy. No game files are included.
 
@@ -46,7 +46,7 @@ Download the packaged Windows ZIP from **Releases** on this project’s GitHub p
 
 ### Step 2 — Extract the whole ZIP
 
-Choose a new folder you can write to, such as `D:\Games\VIvid-1.1.0`. Keep it outside the game folder and outside `Program Files`. Extract everything before you start the launcher.
+Choose a new folder you can write to, such as `D:\Games\VIvid-1.1.1`. Keep it outside the game folder and outside `Program Files`. Extract everything before you start the launcher.
 
 Keep `VIvid-launcher.exe` beside `options.ini` and the command scripts. Leave `VIvid.exe`, `launch.ps1` and `shader-replace\` inside `bin\`.
 
@@ -238,14 +238,14 @@ AMD Anti-Lag 2 pauses while frame generation is active. If a generated picture f
 
 ## Performance
 
-Version 1.1.0 on a Radeon RX 7600 8 GB, Ryzen 7 5700X, 32 GB RAM: Series S profile (1080p output, AMD FSR Quality), full ray tracing, frame generation off. Average frames per second and 1% lows over 4 to 13 minutes:
+Version 1.1.1 on a Radeon RX 7600 8 GB, Ryzen 7 5700X, 32 GB RAM: Series S profile (1080p output, AMD FSR Quality), full ray tracing, frame generation off. Average frames per second and 1% lows over 4 to 13 minutes:
 
 | Scene | Average FPS | 1% low |
 | --- | ---: | ---: |
-| Walking around the house (free roam) | 27-29 | 14-18 |
-| Road (free roam) | 28-31 | 18-24 |
-| Boat (open world, cutscenes) | 30-31.5 | 12-14 |
-| Prison (opening) | 29 | 16-18 |
+| Walking around the house (free roam) | 28-30 | 14-17 |
+| Road (free roam) | 29 | 19-20 |
+| Boat (open world, cutscenes) | 32-33 | 11-15 |
+| Prison (opening) | 30 | 17 |
 
 The Series X profile has not been re-measured for this version.
 
@@ -352,7 +352,6 @@ For repeated AMD device losses, leave `no_live_quads = default` and collect logs
 - Texture detail can switch between sharp and smooth on faces, clothes and cars while video memory is close to full.
 - Near the city, roads, buildings and people can appear plain or low-detail for a second before they load.
 - Faces and skin can look too smooth, and the picture has little sharpening.
-- A faint blue edge where water meets objects.
 - The map can get stuck.
 
 More details and workarounds are in the [known faults](docs/KNOWN-FAULTS.md). To report a problem, open an issue with your PC specs, the version and the build code (shown on the F3 panel), the profile, and the log zip made by `bin\VIvid.exe zip-logs` in the VIvid folder. VIvid will never ask you to paste a command from the internet; if someone in an issue does, do not run it.
@@ -385,7 +384,7 @@ The [launcher](launcher/) is a separate Rust workspace using Tauri 2. Its [Cargo
 
 ## Versions
 
-Current release **1.1.0**. See the [changelog](CHANGELOG.md) for earlier changes and **Updates** in the launcher for the packaged release notes.
+Current release **1.1.1**. See the [changelog](CHANGELOG.md) for earlier changes and **Updates** in the launcher for the packaged release notes.
 
 ## Credits and license
 

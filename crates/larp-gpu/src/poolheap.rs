@@ -398,7 +398,9 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
     let exact = exact();
     let shares = if exact { &byte_shares } else { &page_shares };
     let most = most();
-    let byte_counts = (limit_overlap || most != Most::Off)
+    static SHORELINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let shoreline = crate::perf_flags::env_bool(&SHORELINE, "LARP_ALIAS_SHORELINE", "keep water-edge buffers apart");
+    let byte_counts = (shoreline || limit_overlap || most != Most::Off)
         .then(|| shared_bytes(by_page.values(), ones.len()));
     // From another tree (GPL-3.0), issue #215 / an upstream issue #1816.
     // Bound the host overlap so retained bytes outside the common console
@@ -425,6 +427,29 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
         .enumerate()
         .map(|(i, o)| rules.iter().any(|r| r.takes(i, o.address, &o.desc)))
         .collect();
+    // Keep the guest sharing matrices intact for reporting. Both packings
+    // must exclude the same incompatible pairs, including in report mode.
+    let apart = shoreline.then(|| {
+        let (common, own) = byte_counts.as_ref().unwrap();
+        let mut apart = vec![vec![false; ones.len()]; ones.len()];
+        let mut pairs = 0usize;
+        for (i, a) in ones.iter().enumerate() {
+            for (j, b) in ones[..i].iter().enumerate() {
+                if shares[i][j]
+                    && a.heap == b.heap
+                    && !kept[i]
+                    && !kept[j]
+                    && incompatible_float_alias((&a.desc, own[i]), (&b.desc, own[j]), common[i][j])
+                {
+                    apart[i][j] = true;
+                    apart[j][i] = true;
+                    pairs += 1;
+                }
+            }
+        }
+        tracing::info!(pairs, "alias pool: water-edge pairs kept apart (LARP_ALIAS_SHORELINE)");
+        apart
+    });
     // Each member's offset, and per heap what is placed in it.
     let pack = |shares: &[Vec<bool>]| {
         let mut placed: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); heaps_n];
@@ -445,6 +470,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
                                 || (shares[i][j]
                                     && !kept[i]
                                     && !kept[j]
+                                    && apart.as_ref().is_none_or(|blocked| !blocked[i][j])
                                     && to.min(at + one.size) - from.max(at) <= allowed(i, j))
                         })
                 })
@@ -1145,9 +1171,142 @@ fn allowed_overlap(common: u64, bytes_a: u64, size_a: u64, bytes_b: u64, size_b:
     scaled(bytes_a, size_a).min(scaled(bytes_b, size_b))
 }
 
+// AMER / upstream PR #443 (shoreline), VODKA #729
+/// Quick format/dimension/flag check for the shoreline RGBA32F UAV and
+/// R11G11B10_FLOAT RT+UAV pair (PR #443, rison1337; issues #295 / #322 / #1816).
+fn is_shoreline_float_pair(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+    };
+    let (storage, target) = match (a.Format, b.Format) {
+        (DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT) => (a, b),
+        (DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT) => (b, a),
+        _ => return false,
+    };
+    storage.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && target.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && storage.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+        && target.Flags == (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+}
+
+/// The shoreline pass writes an RGBA32F UAV (691c456b95e4519f) and later
+/// samples it (ee153b918d4ef2c9). A packed-float render target aliases
+/// part of it on the console. On D3D12 those textures have opaque native
+/// layouts: even matching guest page offsets leaves a blue fringe (#322/#1816).
+fn incompatible_float_alias(
+    (a, bytes_a): (&D3D12_RESOURCE_DESC, u64),
+    (b, bytes_b): (&D3D12_RESOURCE_DESC, u64),
+    common: u64,
+) -> bool {
+    if common >= bytes_a && common >= bytes_b {
+        return false;
+    }
+    is_shoreline_float_pair(a, b)
+}
+
+// This pool only places textures. Keep the tiled rule with its regression tests.
+#[cfg(test)]
+/// Cross-format HDR writes through partially shared tiles can leave bright
+/// fringes on foliage and water (VODKA #729, adwen-007). Check descriptors
+/// before walking page spans; only equal-sized allocations can fully overlap.
+fn incompatible_tiled_2d_pair(
+    (a, bytes_a): (&D3D12_RESOURCE_DESC, u64),
+    (b, bytes_b): (&D3D12_RESOURCE_DESC, u64),
+    common: impl FnOnce() -> u64,
+) -> bool {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
+    };
+
+    if a.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || b.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D {
+        return false;
+    }
+    if a.Format == b.Format {
+        return false;
+    }
+    let rw = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    let is_hdr_float_rw = |d: &D3D12_RESOURCE_DESC| {
+        (d.Flags & rw).0 != 0
+            && matches!(
+                d.Format,
+                DXGI_FORMAT_R11G11B10_FLOAT
+                    | DXGI_FORMAT_R16G16B16A16_FLOAT
+                    | DXGI_FORMAT_R32G32B32A32_FLOAT
+            )
+    };
+    is_hdr_float_rw(a) && is_hdr_float_rw(b) && (bytes_a != bytes_b || common() < bytes_a)
+}
+
 #[cfg(test)]
 mod sharing_tests {
+    use super::{incompatible_float_alias, incompatible_tiled_2d_pair};
     use super::{Most, PAGE, allowed_overlap, in_page, most_sharing, parse_most, shared_bytes, sharing};
+
+    #[test]
+    fn shoreline_float_views_cannot_share_a_partial_allocation() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        let storage = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let target = D3D12_RESOURCE_DESC {
+            Format: DXGI_FORMAT_R11G11B10_FLOAT,
+            Flags: storage.Flags | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..storage
+        };
+        let full = 4 << 20;
+        let part = 960 << 10;
+        assert!(incompatible_float_alias((&storage, full), (&target, part), part));
+        assert!(incompatible_float_alias((&target, part), (&storage, full), part));
+        assert!(incompatible_float_alias((&storage, full), (&target, full), part));
+        assert!(!incompatible_float_alias((&storage, full), (&target, full), full));
+        assert!(incompatible_tiled_2d_pair((&storage, full), (&target, part), || part));
+        assert!(!incompatible_tiled_2d_pair((&storage, full), (&target, full), || full));
+        let mask = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT_R8_UNORM, ..target };
+        assert!(!incompatible_float_alias((&storage, full), (&mask, part), part));
+        let sampled = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..target };
+        assert!(!incompatible_float_alias((&storage, full), (&sampled, part), part));
+    }
+
+    #[test]
+    fn tiled_hdr_float_cross_format_pairs_cannot_partially_alias() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        let hdr16 = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..Default::default()
+        };
+        let hdr11 = D3D12_RESOURCE_DESC {
+            Format: DXGI_FORMAT_R11G11B10_FLOAT,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..hdr16
+        };
+        let full = 4 << 20;
+        let part = 2 << 20;
+        assert!(incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, full), || part));
+        assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, full), || full));
+        assert!(incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, part), || part));
+        assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&hdr16, part), || panic!("unneeded page scan")));
+        let volume = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D, ..hdr11 };
+        let r8 = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT_R8_UNORM, ..hdr11 };
+        let sampled = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..hdr11 };
+        for other in [r8, sampled, volume] {
+            assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&other, full), || panic!("unneeded page scan")));
+        }
+        // Placed heaps retain the narrower shoreline rule.
+        assert!(!incompatible_float_alias((&hdr16, full), (&hdr11, part), part));
+    }
 
     #[test]
     fn allowed_overlap_scales_common_console_bytes_to_host_size() {

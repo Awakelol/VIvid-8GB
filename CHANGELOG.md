@@ -3,6 +3,17 @@
 VIvid builds on `iceboerg00/larp-amd`, a fork of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## VIvid 1.1.1 - 2026-12-14
+
+### Performance
+- Radeon RX 7600, Series S profile, frame generation off, average FPS: boat 32-33, prison 30, road 29,
+  house 28-30.
+
+### Fixes
+- The blue outline along the edges of water is gone (two water buffers no longer share memory; fix from the upstream community via AMER).
+- The game no longer freezes while compiling shaders when Windows is low on free memory.
+- PCs with 12 GB of RAM or less compile shaders with 3 workers by default.
+
 ## VIvid 1.1.0 - 2026-12-14
 
 ### Performance

@@ -1635,8 +1635,6 @@ struct Queue {
     /// Of those, the ones the first pipeline is still being made with, and
     /// by which worker: until that worker asks again ([`Queue::done`]).
     compiling: Vec<(usize, usize)>,
-    commit_checks: u64,
-    commit_throttled: bool,
 }
 
 /// The first entry of `lane` that still stands at `state`, taken off it.
@@ -1692,41 +1690,7 @@ impl Queue {
             requested: VecDeque::new(),
             started: BTreeSet::new(),
             compiling: Vec::new(),
-            commit_checks: 0,
-            commit_throttled: false,
         }
-    }
-
-    /// From another tree (GPL-3.0): sample Windows commit headroom every
-    /// 16 checks during bulk compilation. Pause extra workers below 4 GiB
-    /// and resume them at 6 GiB.
-    fn low_commit_headroom(&mut self) -> bool {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-
-        const LOW_BYTES: u64 = 4 << 30;
-        const RESUME_BYTES: u64 = 6 << 30;
-        const SAMPLE_STRIDE: u64 = 16;
-
-        if !self.commit_throttled {
-            let sample = self.commit_checks.is_multiple_of(SAMPLE_STRIDE);
-            self.commit_checks = self.commit_checks.wrapping_add(1);
-            if !sample {
-                return false;
-            }
-        }
-        let mut mem = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-        // SAFETY: the buffer is initialized and dwLength gives its size.
-        let queried = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0;
-        let limit = if self.commit_throttled { RESUME_BYTES } else { LOW_BYTES };
-        let throttle = queried && mem.ullAvailPageFile < limit;
-        if throttle && !self.commit_throttled {
-            tracing::warn!(
-                avail_mb = mem.ullAvailPageFile >> 20,
-                "host pipeline workers: low Windows commit headroom; throttling bulk compilation to 2 workers"
-            );
-        }
-        self.commit_throttled = throttle;
-        throttle
     }
 
     /// Worker `worker` made what it took last (or leaves): its shaders are
@@ -1869,32 +1833,84 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
 }
 
+fn memory_status() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let mut mem = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: the buffer is initialized and dwLength gives its size.
+    (unsafe { GlobalMemoryStatusEx(&mut mem) } != 0).then_some(mem)
+}
+
+fn low_commit_headroom(available: u64, throttled: bool) -> bool {
+    let limit = if throttled { 6 << 30 } else { 4 << 30 };
+    available < limit
+}
+
+static COMMIT_THROTTLED: AtomicBool = AtomicBool::new(false);
+
+/// Sample outside the queue lock every 16 checks, or on every retry while throttled.
+fn sample_commit_headroom() {
+    static CHECKS: AtomicU64 = AtomicU64::new(0);
+    let throttled = COMMIT_THROTTLED.load(Ordering::Relaxed);
+    if !throttled && !CHECKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(16) {
+        return;
+    }
+    let available = memory_status().map_or(u64::MAX, |mem| mem.ullAvailPageFile);
+    let low = low_commit_headroom(available, throttled);
+    if low == throttled {
+        return;
+    }
+    let was_low = COMMIT_THROTTLED.swap(low, Ordering::Relaxed);
+    if low && !was_low {
+        tracing::warn!(
+            avail_mb = available >> 20,
+            "host pipeline workers: low Windows commit headroom; throttling bulk compilation to 2 workers"
+        );
+    }
+}
+
+fn bulk_worker(index: usize) -> bool {
+    index >= 2 && (holding_input() || AT_PHASES.load(Ordering::Relaxed))
+}
+
 /// The next pipeline worker `index` of `workers` makes ([`role`]), and
 /// whether it is of the rest; `None` when the worker is to end.
 fn next(index: usize, workers: usize) -> Option<(Arc<Pending>, bool)> {
-    let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
+        if bulk_worker(index) {
+            sample_commit_headroom();
+        }
+        let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let role = role(index, workers, background_workers(), DRAWN_RELEASED.load(Ordering::Relaxed));
         if role == Role::Leave {
             queue.done(index);
             return None;
         }
-        if index >= 2
-            && (holding_input() || AT_PHASES.load(Ordering::Relaxed))
-            && queue.low_commit_headroom()
-        {
-            // Release the lock before waiting and leave jobs in the queue for workers 0 and 1.
+        // AMER 0bb8a92 (PipelineWait deadlock in the commit-headroom throttle).
+        // Recheck before popping. We may have taken the only wake from start(),
+        // so wake workers 0 and 1 with the requested pipeline still in the queue.
+        if bulk_worker(index) && COMMIT_THROTTLED.load(Ordering::Relaxed) {
             queue.done(index);
             drop(queue);
-            std::thread::sleep(Duration::from_millis(100));
-            queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+            AVAILABLE.notify_all();
+            std::thread::sleep(Duration::from_millis(250));
             continue;
         }
         if let Some(job) = queue.pop(role == Role::Any, index) {
             return Some(job);
         }
-        queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+        drop(AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner()));
     }
+}
+
+fn default_workers(logical: usize, ram_gib: Option<u64>, amd: bool) -> usize {
+    // A PC sold with 12 GiB may report only 11 whole GiB.
+    let cap = match ram_gib {
+        Some(gb) if gb <= 12 => 3,
+        _ if amd => 8,
+        _ => 24,
+    };
+    (logical * 3 / 4).clamp(2, cap)
 }
 
 /// How many workers make pipelines: three quarters of the logical
@@ -1921,11 +1937,12 @@ fn worker_count() -> usize {
         Some("high") => (logical * 3 / 4).clamp(2, 24),
         Some("max" | "full") => logical.clamp(2, 32),
         Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)).unwrap_or((logical * 3 / 4).clamp(2, 24)),
-        None => (logical * 3 / 4).clamp(2, 24),
+        // Only cap defaults. The AMD compiler can crash under parallel load (gamingwithhomie/larp #208).
+        None => {
+            let ram_gib = memory_status().map(|mem| mem.ullTotalPhys >> 30);
+            default_workers(logical, ram_gib, larp_shader::emit::host_is_amd_now())
+        }
     };
-    // On AMD the default is at most 8: the driver's compiler (amdxc64) crashes under parallel
-    // load (gamingwithhomie/larp #208, v1.1.12-amd); LARP_PRELOAD_THREADS still wins.
-    let workers = if env_val.is_none() && larp_shader::emit::host_is_amd_now() { workers.min(8) } else { workers };
     tracing::info!(workers, "host pipeline workers: started");
     workers
 }
@@ -2421,6 +2438,23 @@ mod tests {
         // A single worker makes anything; more asked than there are, all stay.
         assert_eq!(role(0, 1, 2, true), Role::Any);
         assert_eq!(role(1, 2, 5, true), Role::Any);
+    }
+
+    #[test]
+    fn commit_throttle_resumes_only_at_six_gib() {
+        assert!(low_commit_headroom((4 << 30) - 1, false));
+        assert!(!low_commit_headroom(4 << 30, false));
+        assert!(low_commit_headroom((6 << 30) - 1, true));
+        assert!(!low_commit_headroom(6 << 30, true));
+    }
+
+    #[test]
+    fn default_workers_respect_ram_and_driver_limits() {
+        assert_eq!(default_workers(16, Some(11), false), 3);
+        assert_eq!(default_workers(16, Some(12), true), 3);
+        assert_eq!(default_workers(16, Some(13), true), 8);
+        assert_eq!(default_workers(16, None, false), 12);
+        assert_eq!(default_workers(2, Some(8), true), 2);
     }
 
     #[test]

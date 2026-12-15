@@ -169,7 +169,16 @@ if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr
 if ($opt['gpu_debug'] -eq 'on') { $env:LARP_D3D12_DRED = '1' }
 if ($opt['pipeline_wait'] -ne 'full') { $env:LARP_PIPELINE_WAIT_MS = $opt['pipeline_wait'] }
 if ($opt['cpu_cores'] -ne 'fast') { $env:LARP_CORES = $opt['cpu_cores'] }
-if ($opt['compile_threads'] -ne 'default') { $env:LARP_PRELOAD_THREADS = $opt['compile_threads'] }
+$compileThreads = $opt['compile_threads']
+if ($compileThreads -eq 'max') {
+    try {
+        $ram = (Get-CimInstance Win32_ComputerSystem -Property TotalPhysicalMemory).TotalPhysicalMemory
+        if ($ram -gt 0 -and $ram -le 12GB) { $compileThreads = '3' }
+    } catch {
+        # Keep max if Windows cannot report physical memory.
+    }
+}
+if ($compileThreads -ne 'default') { $env:LARP_PRELOAD_THREADS = $compileThreads }
 if ($opt['leave_out'] -ne 'none') { $env:LARP_LEAVE_OUT = $opt['leave_out'] }
 if ($opt['fg_hudless'] -eq 'off') { $env:LARP_FG_HUDLESS = '0' }
 if ($opt['heap_nonuniform'] -ne 'default') { $env:LARP_HEAP_NONUNIFORM = $opt['heap_nonuniform'] }
